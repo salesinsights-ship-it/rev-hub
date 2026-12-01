@@ -24,6 +24,9 @@ Nothing goes to Oracle, Vercel or any other cloud service, and it costs nothing.
    - click **Yes** whenever Windows asks for permission (it installs Git, Node.js and PostgreSQL, if they are missing);
    - if a **GitHub sign-in** window opens, sign in. The CRM is then copied to `C:\Users\<you>\SuraasaCRM\suraasa-crm`;
    - if it asks for the **Google sign-in values**, press **Enter** to skip for now (see step 4).
+   - if PostgreSQL was already installed on this computer, it asks once for the **PostgreSQL admin password**: the one
+     typed when PostgreSQL was installed. The CRM uses it only to create its own database, `suraasa_crm`, and does not
+     save it. Other databases are not touched, and a PostgreSQL on a port other than 5432 is found by itself.
 
 You can delete the downloaded ZIP and the extracted folder afterwards. The CRM now lives in the folder above.
 
@@ -74,7 +77,7 @@ The most likely ones:
 | Stopped while installing Git, Node.js or PostgreSQL | Run it again and click **Yes** when Windows asks. If it says the Windows installer tool (winget) is missing, open the Microsoft Store, install **App Installer**, and run it again. |
 | The browser says "This site can't be reached" | The black window was closed, so the CRM stopped. Double-click the **Suraasa CRM** shortcut. |
 | "Port 3000 ... is taken by another program" | Restart the computer and double-click the shortcut again. |
-| It asks for the "PostgreSQL admin password" | PostgreSQL was already on this computer before the CRM. Type the password chosen when it was installed. |
+| It asks for the "PostgreSQL admin password" | PostgreSQL was already on this computer before the CRM. Type the password chosen when it was installed (nothing shows while you type). You get three tries. If nobody knows it, tell the CRM team. |
 
 If it stops twice in the same place, send the CRM team the file `.local\setup.log` from the CRM folder and the
 file `windows-setup-log.txt` from `C:\Users\<you>\AppData\Local\SuraasaCRM`. They contain no passwords.

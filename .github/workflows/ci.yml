@@ -90,6 +90,10 @@ jobs:
           Start-Service -InputObject $svc
           New-Item -ItemType Directory -Force -Path "$env:LOCALAPPDATA\SuraasaCRM" | Out-Null
           Set-Content -Path "$env:LOCALAPPDATA\SuraasaCRM\postgres-admin-password.txt" -Value 'root' -NoNewline
+          # Like a computer where an earlier attempt left a database behind, owned by the admin login.
+          $env:PGPASSWORD = 'root'
+          & "$env:PGBIN\psql.exe" -h 127.0.0.1 -U postgres -c "CREATE DATABASE suraasa_crm"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Run Start CRM.bat (set up only)
         shell: cmd
         run: call "Start CRM.bat" -NoStart

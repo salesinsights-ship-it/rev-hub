@@ -76,7 +76,7 @@ pnpm install
 docker compose up -d postgres              # or your own PostgreSQL
 cp .env.example .env                       # fill in local values (see the table below)
 pnpm --filter @crm/db build
-MIGRATOR_DATABASE_URL=postgres://postgres:localdev@127.0.0.1:5432/crm pnpm db:migrate
+MIGRATOR_DATABASE_URL=postgres://postgres:localdev@127.0.0.1:5432/suraasa_crm pnpm db:migrate
 pnpm --filter @crm/api build && pnpm --filter @crm/api start   # API on :4000 (reads .env)
 pnpm --filter @crm/web dev                                     # website on :3000, forwards /api to :4000
 ```
@@ -87,9 +87,9 @@ says Google is not set up; "Browser checks" below shows how the tests sign in wi
 ### Sample data (local only)
 
 ```bash
-DATABASE_URL=postgres://postgres:localdev@127.0.0.1:5432/crm pnpm --filter @crm/db sample-data                   # 2,000 contacts
-DATABASE_URL=postgres://postgres:localdev@127.0.0.1:5432/crm pnpm --filter @crm/db sample-data --contacts=50000
-DATABASE_URL=postgres://postgres:localdev@127.0.0.1:5432/crm pnpm --filter @crm/db sample-data --remove
+DATABASE_URL=postgres://postgres:localdev@127.0.0.1:5432/suraasa_crm pnpm --filter @crm/db sample-data                   # 2,000 contacts
+DATABASE_URL=postgres://postgres:localdev@127.0.0.1:5432/suraasa_crm pnpm --filter @crm/db sample-data --contacts=50000
+DATABASE_URL=postgres://postgres:localdev@127.0.0.1:5432/suraasa_crm pnpm --filter @crm/db sample-data --remove
 ```
 
 Made-up schools, contacts, leads and deals, all marked "Sample data" with example.com addresses. The script refuses any
@@ -145,7 +145,7 @@ the deal stage; add and complete follow-ups; filter, sort and page; open linked 
 and a sales rep trying to edit someone else's record. It needs the API and website running on a database with sample data:
 
 ```bash
-E2E_DATABASE_URL=postgres://postgres:localdev@127.0.0.1:5432/crm BETTER_AUTH_SECRET=<same as the API> pnpm e2e
+E2E_DATABASE_URL=postgres://postgres:localdev@127.0.0.1:5432/suraasa_crm BETTER_AUTH_SECRET=<same as the API> pnpm e2e
 ```
 
 It signs in by writing a short-lived session row, so it refuses any database that is not on localhost. GitHub Actions
