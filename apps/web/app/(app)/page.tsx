@@ -9,7 +9,7 @@ export default async function Home() {
         <span>Signed in as <strong>{me.email}</strong></span>
         <span className="muted">Role: {me.role ?? 'none yet'}</span>
       </div>
-      <p className="muted" style={{ margin: 0 }}>Contacts, school branches, deals and pipelines are being built next.</p>
+      <div className="toolbar"><a className="btn" href="/records/contacts">Contacts</a><a className="btn" href="/records/school-branches">School branches</a><a className="btn" href="/records/leads?status=new">New leads</a><a className="btn btn-primary" href="/deals/board">Deal board</a></div>
     </>
   );
 }
