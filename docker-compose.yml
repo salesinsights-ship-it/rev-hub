@@ -1,0 +1,11 @@
+# Local development: MySQL 8.4 only. Run the API and web with pnpm (see README).
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: localdev
+      MYSQL_DATABASE: crm
+    ports: ["3306:3306"]
+    volumes: [mysql-data:/var/lib/mysql]
+volumes:
+  mysql-data:

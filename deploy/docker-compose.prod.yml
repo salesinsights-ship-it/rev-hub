@@ -1,0 +1,27 @@
+# Live: runs on the free Oracle VM. The database is Oracle MySQL HeatWave (not in this file).
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment: { CRM_HOST: "${CRM_HOST}" }
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy-data:/data"]
+    depends_on: [web, api]
+  api:
+    build: { context: .., dockerfile: deploy/Dockerfile.api }
+    restart: unless-stopped
+    env_file: ../.env
+    mem_limit: 1g
+  web:
+    build: { context: .., dockerfile: deploy/Dockerfile.web }
+    restart: unless-stopped
+    environment: { API_INTERNAL_URL: "http://api:4000", PORT: "3000", HOSTNAME: "0.0.0.0" }
+    mem_limit: 768m
+  valkey:
+    image: valkey/valkey:8
+    restart: unless-stopped
+    command: ["valkey-server", "--appendonly", "yes", "--maxmemory", "256mb"]
+    volumes: ["valkey-data:/data"]
+volumes:
+  caddy-data:
+  valkey-data:
