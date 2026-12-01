@@ -139,7 +139,26 @@ if ($pgService.Status -ne 'Running') {
     Stop-Setup 'The PostgreSQL service is installed but not running' 'Press the Windows key, type Services, open it, find the service whose name starts with postgresql, right-click it and choose Start. Then run Start CRM again.'
   }
 }
-Say "OK: PostgreSQL service $($pgService.Name) is running" 'Green'
+# Where an existing PostgreSQL listens and what its admin login is called. The PostgreSQL installer records both
+# in the registry; otherwise the port comes from postgresql.conf in its data folder. Defaults: 5432 and postgres.
+$PgPort = '5432'
+$PgSuper = 'postgres'
+try {
+  $reg = Get-ItemProperty -Path "HKLM:\SOFTWARE\PostgreSQL\Services\$($pgService.Name)" -ErrorAction Stop
+  if ($reg.Port) { $PgPort = [string]$reg.Port }
+  if ($reg.'Database Superuser') { $PgSuper = [string]$reg.'Database Superuser' }
+} catch {
+  try {
+    $cmdLine = (Get-CimInstance Win32_Service -Filter "Name='$($pgService.Name)'").PathName
+    if ($cmdLine -match '-D\s+"?([^"]+?)"?(\s+-|$)') {
+      $conf = Join-Path $Matches[1] 'postgresql.conf'
+      $line = Select-String -Path $conf -Pattern '^\s*port\s*=\s*(\d+)' | Select-Object -First 1
+      if ($line) { $PgPort = $line.Matches[0].Groups[1].Value }
+    }
+  } catch { }
+}
+$env:CRM_PG_PORT = $PgPort
+Say "OK: PostgreSQL service $($pgService.Name) is running (port $PgPort)" 'Green'
 
 # ---------------------------------------------------------------- 5. The CRM itself
 Step 'The CRM code'
@@ -199,21 +218,36 @@ if (-not $googleSet -and -not $env:CI) {
 
 # ---------------------------------------------------------------- 7. Database, tests, build (scripts\local\setup.mjs)
 Step 'Database, checks and build'
-if (Test-Path $PgPassFile) {
-  $env:CRM_PG_ADMIN_URL = 'postgres://postgres:' + [uri]::EscapeDataString((Get-Content $PgPassFile -Raw).Trim()) + '@127.0.0.1:5432/postgres'
+function Admin-Url([string]$Password) {
+  return 'postgres://' + [uri]::EscapeDataString($PgSuper) + ':' + [uri]::EscapeDataString($Password) + "@127.0.0.1:$PgPort/postgres"
 }
+if (Test-Path $PgPassFile) { $env:CRM_PG_ADMIN_URL = Admin-Url ((Get-Content $PgPassFile -Raw).Trim()) }
 $setupArgs = @('scripts\local\setup.mjs')
 if ($Force) { $setupArgs += '--force' }
 $code = Invoke-Native 'node' $setupArgs
-if ($code -eq 3) {
-  # PostgreSQL was already on this computer before the CRM: its admin password is needed once.
+# 3 = the CRM's database is not made yet and the admin password is needed; 4 = the password typed was wrong.
+$tries = 0
+while (($code -eq 3 -or $code -eq 4) -and $tries -lt 3) {
+  $tries++
   Say ''
-  Say 'PostgreSQL was already installed on this computer, so the CRM needs its admin ("postgres") password once,' 'Yellow'
-  Say 'to create its own database. It is not saved anywhere.' 'Yellow'
-  $sec = Read-Host 'PostgreSQL admin password' -AsSecureString
+  if ($code -eq 3) {
+    Say "PostgreSQL was already on this computer, so the CRM needs its admin (`"$PgSuper`") password once," 'Yellow'
+    Say 'to create its own database (suraasa_crm). Nothing else in PostgreSQL is changed, and the password is not saved.' 'Yellow'
+    Say 'It is the password typed when PostgreSQL was installed. Nothing shows on screen while you type it.' 'Yellow'
+  } else {
+    Say "That password was not accepted. Try again ($tries of 3)." 'Yellow'
+  }
+  $sec = Read-Host "PostgreSQL admin password for `"$PgSuper`"" -AsSecureString
   $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
-  $env:CRM_PG_ADMIN_URL = 'postgres://postgres:' + [uri]::EscapeDataString($plain) + '@127.0.0.1:5432/postgres'
+  if (-not $plain) { $code = 4; continue }
+  $env:CRM_PG_ADMIN_URL = Admin-Url $plain
+  $plain = $null
   $code = Invoke-Native 'node' $setupArgs
+}
+if ($code -eq 3 -or $code -eq 4) {
+  $env:CRM_PG_ADMIN_URL = ''
+  Pop-Location
+  Stop-Setup 'The PostgreSQL admin password was not accepted' "If nobody remembers it, tell the CRM team: it can be reset, or PostgreSQL can be uninstalled (Settings > Apps) so that Start CRM installs a fresh copy with its own password. Nothing was changed in PostgreSQL."
 }
 $env:CRM_PG_ADMIN_URL = ''
 $env:CRM_GOOGLE_CLIENT_SECRET = ''

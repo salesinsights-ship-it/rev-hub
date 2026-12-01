@@ -7,6 +7,7 @@
 // Optional inputs, passed by the Windows script:
 //   CRM_PG_ADMIN_URL          postgres://postgres:<password>@127.0.0.1:5432/postgres  (only needed the first time,
 //                             to create the CRM's own database user and database)
+//   CRM_PG_PORT               the port PostgreSQL listens on, if not 5432 (the Windows script reads it from the install)
 //   CRM_GOOGLE_CLIENT_ID      the two values from the Google sign-in app (docs/google-sign-in.md)
 //   CRM_GOOGLE_CLIENT_SECRET
 import pg from 'pg';
@@ -25,7 +26,8 @@ async function main() {
   const had = env.size > 0;
   const keep = (k, v) => { if (!env.get(k)) env.set(k, v); };
   const dbPassword = secret(18);
-  keep('DATABASE_URL', `postgres://crm:${dbPassword}@${PG_HOST}:${PG_PORT}/crm`);
+  // A name no other program is likely to use, so an existing PostgreSQL with its own databases is left alone.
+  keep('DATABASE_URL', `postgres://suraasa_crm:${dbPassword}@${PG_HOST}:${PG_PORT}/suraasa_crm`);
   keep('MIGRATOR_DATABASE_URL', env.get('DATABASE_URL'));
   keep('APP_URL', 'http://localhost:3000');
   keep('BETTER_AUTH_SECRET', secret(36));
@@ -104,33 +106,57 @@ async function ensureDatabase(url) {
   const password = decodeURIComponent(target.password);
   const dbName = target.pathname.slice(1);
   const first = await tryConnect(url);
-  if (first.ok) { ok(`connected to database "${dbName}"`); return; }
+  if (first.ok) { ok(`connected to database "${dbName}"`); await checkVersion(url); return; }
   if (first.code === 'ECONNREFUSED' || first.code === 'ETIMEDOUT') {
-    throw new Problem(`PostgreSQL is not answering on ${target.host}`, 'Start the "postgresql" service: press the Windows key, type Services, find the one whose name starts with postgresql, right-click it and choose Start. Then run the setup again.');
+    throw new Problem(
+      `PostgreSQL is not answering on ${target.host}`,
+      'Make sure the PostgreSQL service is running: press the Windows key, type Services, find the one whose name starts with ' +
+        `postgresql, right-click it and choose Start. If PostgreSQL uses a port other than ${target.port || '5432'}, put that number ` +
+        `after "${target.hostname}:" in DATABASE_URL and MIGRATOR_DATABASE_URL in the .env file. Then run the setup again.`,
+    );
   }
   const adminUrl = process.env.CRM_PG_ADMIN_URL;
   // Exit code 3 tells the Windows script to ask for the PostgreSQL admin password and run this again.
   if (!adminUrl) throw new Problem(`The CRM database is not ready yet (${first.message})`, 'Run "Start CRM" again; it asks for the PostgreSQL admin password when it needs it.', 3);
-  const admin = new pg.Client({ connectionString: adminUrl });
+  const admin = new pg.Client({ connectionString: adminUrl, connectionTimeoutMillis: 8000 });
   try { await admin.connect(); } catch (e) {
-    if (e.code === '28P01') throw new Problem('The PostgreSQL admin password was not accepted', 'Run the setup again and type the password you chose when PostgreSQL was installed.');
+    // Exit code 4 tells the Windows script the password was wrong, so it can ask again.
+    if (e.code === '28P01') throw new Problem('The PostgreSQL admin password was not accepted', 'Type the password chosen when PostgreSQL was installed on this computer.', 4);
     throw new Problem(`Could not sign in to PostgreSQL as admin (${e.message})`, 'Check that PostgreSQL is running, then run the setup again.');
   }
   try {
+    const su = await admin.query('SELECT rolsuper OR rolcreaterole AS can FROM pg_roles WHERE rolname = current_user');
+    if (!su.rows[0]?.can) throw new Problem('That PostgreSQL login is not an admin', 'Use the admin login made when PostgreSQL was installed (usually "postgres").');
     const role = await admin.query('SELECT 1 FROM pg_roles WHERE rolname = $1', [user]);
     const pw = admin.escapeLiteral(password);
-    if (role.rowCount) await admin.query(`ALTER ROLE ${admin.escapeIdentifier(user)} WITH LOGIN CREATEDB PASSWORD ${pw}`);
-    else await admin.query(`CREATE ROLE ${admin.escapeIdentifier(user)} WITH LOGIN CREATEDB PASSWORD ${pw}`);
+    const who = admin.escapeIdentifier(user);
+    if (role.rowCount) await admin.query(`ALTER ROLE ${who} WITH LOGIN CREATEDB PASSWORD ${pw}`);
+    else await admin.query(`CREATE ROLE ${who} WITH LOGIN CREATEDB PASSWORD ${pw}`);
     ok(role.rowCount ? `database user "${user}" already existed; password set to the one in .env` : `created database user "${user}"`);
-    const db = await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [dbName]);
-    if (db.rowCount) ok(`database "${dbName}" already existed`);
-    else {
-      await admin.query(`CREATE DATABASE ${admin.escapeIdentifier(dbName)} OWNER ${admin.escapeIdentifier(user)} ENCODING 'UTF8' TEMPLATE template0`);
+    const db = await admin.query('SELECT pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname = $1', [dbName]);
+    if (!db.rowCount) {
+      await admin.query(`CREATE DATABASE ${admin.escapeIdentifier(dbName)} OWNER ${who} ENCODING 'UTF8' TEMPLATE template0`);
       ok(`created database "${dbName}"`);
-    }
+    } else if (db.rows[0].owner !== user) {
+      // Only the CRM uses this name; an earlier attempt may have created it under the admin login.
+      await admin.query(`ALTER DATABASE ${admin.escapeIdentifier(dbName)} OWNER TO ${who}`);
+      ok(`database "${dbName}" already existed; it now belongs to "${user}"`);
+    } else ok(`database "${dbName}" already existed`);
   } finally { await admin.end(); }
   const again = await tryConnect(url);
   if (!again.ok) throw new Problem(`Still cannot open the CRM database (${again.message})`, 'Send the setup log to the CRM team.');
+  await checkVersion(url);
+}
+
+/** The tables need PostgreSQL 13 or newer (extensions the CRM's own user may add). */
+async function checkVersion(url) {
+  const c = new pg.Client({ connectionString: url });
+  await c.connect();
+  try {
+    const { rows } = await c.query("SELECT current_setting('server_version_num')::int AS n, current_setting('server_version') AS v");
+    if (rows[0].n < 130000) throw new Problem(`This computer has PostgreSQL ${rows[0].v}, which is too old for the CRM`, 'Install PostgreSQL 17 from https://www.postgresql.org/download/windows/ (or uninstall the old one and run Start CRM, which installs it), then run Start CRM again.');
+    ok(`PostgreSQL ${rows[0].v}`);
+  } finally { await c.end(); }
 }
 
 async function tryConnect(url) {
