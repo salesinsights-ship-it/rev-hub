@@ -1,10 +1,13 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Put, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   addLink, addStage, convertLead, createPipeline, createRecord, createTeam, deactivateUser, dealBoard, deleteRecord,
   findDuplicates, getMe, getRecord, inviteUser, linkTypes, listAudit, listPipelines, listProducts, listRecords,
   listRoles, listTeams, listUsersAdmin, objectFields, ping, reactivateUser, recordHistory, removeLink, removeStage,
   renamePipeline, reorderStages, restoreRecord, updateRecord, updateStage, updateTeam, updateUser,
-  type Actor, type Db, type Row, type TenantDb,
+  bulkAction, createTask, createView, deleteTask, deleteView, exportCsv, getImport, importErrorsCsv, listImports,
+  listTasks, listViews, previewCsv, startImport, updateTask, updateView,
+  type Actor, type BulkInput, type Db, type ImportRequest, type Row, type TaskInput, type TaskListOptions, type TenantDb, type ViewInput,
 } from '@crm/db';
 import { Act, Can, Ctx, Public, Tenant } from './session.guard';
 import { DB, type RequestContext } from './tokens';
@@ -85,14 +88,40 @@ export class UsersController {
 const KEYS: Record<string, string> = { 'school-groups': 'school_group', 'school-branches': 'school_branch', contacts: 'contact', leads: 'lead', deals: 'deal' };
 const keyOf = (type: string) => KEYS[type] ?? '__unknown__';
 
+function listOpts(q: Record<string, string>) {
+  const { q: search, limit, offset, sort, dir, deleted, ids, ...filters } = q;
+  return { q: search, limit: Number(limit), offset: Number(offset), sort, dir: dir === 'asc' ? 'asc' as const : 'desc' as const, deleted: deleted === '1', filters, ids: ids ? ids.split(',').filter(Boolean) : undefined };
+}
+
 /** Stage 7 records: /api/records/{contacts|school-branches|school-groups|leads|deals}. */
 @Controller('records/:type')
 export class RecordsController {
   @Get()
   list(@Tenant() t: TenantDb, @Act() a: Actor, @Param('type') type: string, @Query() q: Record<string, string>) {
-    const { q: search, limit, offset, sort, dir, deleted, ...filters } = q;
-    return listRecords(t, a, keyOf(type), { q: search, limit: Number(limit), offset: Number(offset), sort, dir: dir === 'asc' ? 'asc' : 'desc', deleted: deleted === '1', filters });
+    return listRecords(t, a, keyOf(type), listOpts(q));
   }
+
+  /** CSV download of the filtered table, or of ?ids=a,b,c. */
+  @Get('export')
+  async export(@Tenant() t: TenantDb, @Act() a: Actor, @Param('type') type: string, @Query() q: Record<string, string>, @Res() res: Response) {
+    const out = await exportCsv(t, a, keyOf(type), listOpts(q));
+    res.setHeader('content-type', 'text/csv; charset=utf-8');
+    res.setHeader('content-disposition', `attachment; filename="${out.fileName}"`);
+    res.setHeader('x-row-count', String(out.rows));
+    res.send('\uFEFF' + out.csv);
+  }
+
+  /** Change or delete the selected rows (ids) or all rows matching the filters. */
+  @Post('bulk') @HttpCode(200)
+  bulk(@Tenant() t: TenantDb, @Act() a: Actor, @Param('type') type: string, @Body() b: BulkInput & { filters?: Record<string, string> }) {
+    return bulkAction(t, a, keyOf(type), b);
+  }
+
+  @Get('views')
+  views(@Tenant() t: TenantDb, @Act() a: Actor, @Param('type') type: string) { return listViews(t, a, keyOf(type)); }
+
+  @Post('views')
+  async createView(@Tenant() t: TenantDb, @Act() a: Actor, @Param('type') type: string, @Body() b: ViewInput) { return { id: await createView(t, a, keyOf(type), b) }; }
 
   @Get('fields')
   fields(@Param('type') type: string) { return objectFields(keyOf(type)); }
@@ -167,4 +196,54 @@ export class SalesController {
 
   @Get('link-types')
   linkTypes(@Tenant() t: TenantDb) { return linkTypes(t); }
+}
+
+@Controller('views')
+export class ViewsController {
+  @Patch(':id') @HttpCode(204)
+  async update(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string, @Body() b: ViewInput) { await updateView(t, a, id, b); }
+
+  @Delete(':id') @HttpCode(204)
+  async remove(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string) { await deleteView(t, a, id); }
+}
+
+@Controller('tasks')
+export class TasksController {
+  @Get()
+  list(@Tenant() t: TenantDb, @Act() a: Actor, @Query() q: TaskListOptions & { recordType?: string }) {
+    return listTasks(t, a, { ...q, objectType: q.recordType ? keyOf(q.recordType) : q.objectType });
+  }
+
+  @Post()
+  async create(@Tenant() t: TenantDb, @Act() a: Actor, @Body() b: TaskInput) { return { id: await createTask(t, a, b) }; }
+
+  @Patch(':id') @HttpCode(204)
+  async update(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string, @Body() b: TaskInput) { await updateTask(t, a, id, b); }
+
+  @Delete(':id') @HttpCode(204)
+  async remove(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string) { await deleteTask(t, a, id); }
+}
+
+@Controller('imports')
+export class ImportsController {
+  @Get()
+  list(@Tenant() t: TenantDb, @Act() a: Actor) { return listImports(t, a); }
+
+  /** Headers, sample rows and suggested column matches for the first part of a file. */
+  @Post('preview') @HttpCode(200)
+  preview(@Body() b: { objectType: string; csv: string }) { return previewCsv(keyOf(b.objectType), String(b.csv ?? '')); }
+
+  /** Starts an import and returns at once; the screen polls GET /imports/:id for progress. */
+  @Post()
+  async start(@Tenant() t: TenantDb, @Act() a: Actor, @Body() b: ImportRequest) {
+    const job = await startImport(t, a, { ...b, objectType: keyOf(b.objectType) });
+    void job.run();
+    return { id: job.id };
+  }
+
+  @Get(':id')
+  get(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string) { return getImport(t, a, id); }
+
+  @Get(':id/errors.csv') @Header('content-type', 'text/csv; charset=utf-8')
+  errors(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string) { return importErrorsCsv(t, a, id); }
 }

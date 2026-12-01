@@ -3,9 +3,9 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { authClient } from '@/lib/auth-client';
 
-const RECORDS: [string, string][] = [['/records/contacts', 'Contacts'], ['/records/school-branches', 'School branches'], ['/records/school-groups', 'School groups'], ['/records/leads', 'Leads'], ['/deals/board', 'Deals']];
+const RECORDS: [string, string][] = [['/tasks', 'Tasks'], ['/records/contacts', 'Contacts'], ['/records/school-branches', 'School branches'], ['/records/school-groups', 'School groups'], ['/records/leads', 'Leads'], ['/deals/board', 'Deals']];
 // Arrive in later stages; listed so people see where things will be.
-const LATER = ['Tasks', 'Segments', 'Reports'];
+const LATER = ['Segments', 'Reports'];
 
 export function Nav({ isAdmin, name }: { isAdmin: boolean; name: string }) {
   const path = usePathname();

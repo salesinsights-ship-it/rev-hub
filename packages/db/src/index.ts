@@ -8,3 +8,7 @@ export * from './access';
 export * from './admin';
 export * from './records';
 export * from './pipelines';
+export * from './tasks';
+export * from './table-tools';
+export * from './imports';
+export { parseCsv, csvLine } from './csv';

@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { RecordForm } from '@/components/record-form';
 import { RefPicker } from '@/components/ref-picker';
+import { NewTask, TaskRow, type Task } from '@/components/tasks';
 import { isAdminRole, useFields, useMe, type Field } from '@/components/lookups';
 import { api, ApiError } from '@/lib/client';
 import { byKey, bySlug, cell, LEAD_STATUS, money, when, type Refs, type Row } from '@/lib/objects';
@@ -38,14 +39,18 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
   const fields = useFields(slug);
   const [data, setData] = useState<RecordData | null>(null);
   const [history, setHistory] = useState<{ rows: HistoryRow[]; refs: Refs } | null>(null);
+  const [tasks, setTasks] = useState<Task[]>([]);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
   const load = useCallback(async () => {
     try {
-      const [d, h] = await Promise.all([api<RecordData>('GET', `/records/${slug}/${id}`), api<{ rows: HistoryRow[]; refs: Refs }>('GET', `/records/${slug}/${id}/history`)]);
-      setData(d); setHistory(h); setError('');
+      const [d, h, ts] = await Promise.all([
+        api<RecordData>('GET', `/records/${slug}/${id}`), api<{ rows: HistoryRow[]; refs: Refs }>('GET', `/records/${slug}/${id}/history`),
+        api<Task[]>('GET', `/tasks?recordType=${slug}&recordId=${id}`).catch(() => [] as Task[]),
+      ]);
+      setData(d); setHistory(h); setTasks(ts); setError('');
     } catch (e) { setError(e instanceof ApiError && e.status === 404 ? 'This record does not exist, or your role cannot see it.' : (e as Error).message); }
   }, [slug, id]);
   useEffect(() => { load(); }, [load]);
@@ -100,8 +105,11 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
         </section>
 
         <section className="card" aria-label="Timeline">
-          <h2 style={{ marginBottom: 12 }}>Timeline</h2>
-          <p className="muted" style={{ marginTop: 0 }}>Calls, emails, meetings and tasks arrive with Stage 9. Every change is listed here now.</p>
+          <h2 style={{ marginBottom: 8 }}>Tasks</h2>
+          <ul className="task-list">{tasks.map((t) => <TaskRow key={t.id} task={t} onChange={load} />)}{tasks.length === 0 && <li className="muted">No tasks yet.</li>}</ul>
+          {me?.role !== 'Read Only' && me?.role !== 'Manager' && <NewTask link={{ objectType: o.key, recordId: id }} onCreated={load} />}
+          <h2 style={{ margin: '20px 0 8px' }}>Timeline</h2>
+          <p className="muted" style={{ marginTop: 0 }}>Logged calls, emails and meetings arrive with Stage 9. Every change is listed here now.</p>
           {o.key === 'deal' && Array.isArray(data.related.stageHistory) && (
             <ol className="timeline">
               {(data.related.stageHistory as unknown as { id: string; toStageId: string; enteredAt: string; exitedAt: string | null }[]).slice().reverse().map((h) => (

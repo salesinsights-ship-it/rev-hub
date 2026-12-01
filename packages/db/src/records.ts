@@ -3,7 +3,7 @@
 // history of every change, writes the audit log, and uses a recycle bin instead of hard deletes.
 import { and, asc, desc, eq, inArray, isNotNull, isNull, like, or, type SQL } from 'drizzle-orm';
 import type { MySqlColumn } from 'drizzle-orm/mysql-core';
-import { conflict, forbidden, invalid, notFound, ownerInScope, ownerWhere, requireScope, scopeFor, type Actor } from './access';
+import { conflict, forbidden, invalid, notFound, ownerInScope, ownerWhere, requireScope, scopeFor, type Action, type Actor } from './access';
 import { newId } from './ids';
 import {
   associations, associationTypes, contacts, deals, dealStageHistory, leads, pipelineStages, pipelines, products,
@@ -18,7 +18,7 @@ export type Row = Record<string, unknown>;
 export type ChangeSource = 'ui' | 'import' | 'workflow' | 'api' | 'agent' | 'system';
 
 type FieldType = 'text' | 'email' | 'phone' | 'enum' | 'int' | 'money' | 'date' | 'ref' | 'user' | 'domain';
-interface Field { type: FieldType; max?: number; values?: readonly string[]; ref?: ObjectKey | 'product' | 'pipeline' | 'stage'; required?: boolean; label: string }
+export interface Field { type: FieldType; max?: number; values?: readonly string[]; ref?: ObjectKey | 'product' | 'pipeline' | 'stage'; required?: boolean; label: string }
 
 export const DESIGNATIONS = ['Principal', 'School Head', 'Vice Principal', 'HR Head', 'MD', 'CEO', 'Director', 'Trustee', 'Other'] as const;
 export const BOARDS = ['CBSE', 'ICSE', 'IB', 'Cambridge', 'State', 'Other'] as const;
@@ -34,7 +34,7 @@ const common: Record<string, Field> = {
   latestSource: { type: 'enum', values: SOURCES, label: 'Latest source' },
 };
 
-interface ObjectDef {
+export interface ObjectDef {
   key: ObjectKey;
   table: OrgTable;
   fields: Record<string, Field>;
@@ -144,8 +144,8 @@ export function objectFields(key: string) {
   return Object.entries(d.fields).map(([name, f]) => ({ name, label: f.label, type: f.type, required: !!f.required, values: f.values ?? null, ref: f.ref ?? null }));
 }
 
-const col = (table: OrgTable, key: string) => (table as unknown as Record<string, MySqlColumn>)[key];
-const cols = (table: OrgTable) => table as unknown as Record<string, MySqlColumn> & { id: MySqlColumn; ownerId: MySqlColumn; deletedAt: MySqlColumn };
+export const col = (table: OrgTable, key: string) => (table as unknown as Record<string, MySqlColumn>)[key];
+export const cols = (table: OrgTable) => table as unknown as Record<string, MySqlColumn> & { id: MySqlColumn; ownerId: MySqlColumn; deletedAt: MySqlColumn };
 
 // ---------------------------------------------------------------- validation
 
@@ -170,8 +170,24 @@ async function refExists(t: TenantDb, ref: NonNullable<Field['ref']>, id: string
   return (await t.count(tb, and(eq(cols(tb).id, id), isNull(cols(tb).deletedAt)))) > 0;
 }
 
+/** How references are checked: one query per value for screens, cached lookups for imports. */
+export interface Resolver {
+  ref(ref: NonNullable<Field['ref']>, value: string): Promise<string | null>;
+  user(value: string): Promise<string | null>;
+}
+
+function dbResolver(t: TenantDb): Resolver {
+  return {
+    ref: async (ref, v) => ((await refExists(t, ref, v)) ? v : null),
+    user: async (v) => {
+      const [u] = await t.select(users, eq(users.id, v)).limit(1);
+      return u && u.status !== 'deactivated' ? u.id : null;
+    },
+  };
+}
+
 /** Checks and cleans the input for this object; unknown keys are refused. */
-async function clean(t: TenantDb, def: ObjectDef, input: Row): Promise<Row> {
+export async function clean(t: TenantDb, def: ObjectDef, input: Row, resolver: Resolver = dbResolver(t)): Promise<Row> {
   const out: Row = {};
   for (const [k, raw] of Object.entries(input ?? {})) {
     if (k === 'props') {
@@ -224,15 +240,17 @@ async function clean(t: TenantDb, def: ObjectDef, input: Row): Promise<Row> {
         out[k] = v;
         break;
       case 'user': {
-        const [u] = await t.select(users, eq(users.id, String(v))).limit(1);
-        if (!u || u.status === 'deactivated') throw invalid(`${f.label} must be an active user`);
-        out[k] = u.id;
+        const id = await resolver.user(String(v));
+        if (!id) throw invalid(`${f.label} must be an active user`);
+        out[k] = id;
         break;
       }
-      case 'ref':
-        if (!(await refExists(t, f.ref!, String(v)))) throw invalid(`${f.label} was not found`);
-        out[k] = String(v);
+      case 'ref': {
+        const id = await resolver.ref(f.ref!, String(v));
+        if (!id) throw invalid(`${f.label} "${v}" was not found`);
+        out[k] = id;
         break;
+      }
     }
   }
   if (out.country && typeof out.country === 'string') out.country = out.country.toUpperCase();
@@ -246,24 +264,36 @@ export interface ListOptions {
   filters?: Record<string, string | undefined>; deleted?: boolean;
 }
 
-/** Record table: search, filter, sort and page, limited to what the actor's role may see. */
-export async function listRecords(t: TenantDb, actor: Actor, key: string, opts: ListOptions = {}) {
-  const def = objectDef(key);
+/**
+ * The WHERE clause for a record table: not deleted (or only deleted), inside the actor's scope for the
+ * action, matching the search and filters, and limited to `ids` when given. Used by lists, export and bulk edit.
+ */
+export async function listWhere(t: TenantDb, actor: Actor, def: ObjectDef, opts: ListOptions & { ids?: string[] }, action: Action): Promise<SQL> {
   const c = cols(def.table);
-  const scope = await requireScope(t, actor, def.key, opts.deleted ? 'delete' : 'view');
+  const scope = await requireScope(t, actor, def.key, action);
   const parts: (SQL | undefined)[] = [opts.deleted ? isNotNull(c.deletedAt) : isNull(c.deletedAt), await ownerWhere(t, actor, scope, c.ownerId)];
+  if (action !== 'view' && !opts.deleted) parts.push(await ownerWhere(t, actor, await requireScope(t, actor, def.key, 'view'), c.ownerId));
+  if (opts.ids) parts.push(opts.ids.length ? inArray(c.id, opts.ids) : eq(c.id, '-'));
   const q = opts.q?.trim();
   if (q) {
     const term = `%${q.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
     const digits = q.replace(/\D/g, '');
-    parts.push(or(...def.search.map((s) => like(col(def.table, s), term)), ...(digits.length >= 6 && def.search.some((s) => ['phone', 'mobile'].includes(s)) ? def.search.filter((s) => ['phone', 'mobile'].includes(s)).map((s) => like(col(def.table, s), `%${digits.slice(-10)}%`)) : [])));
+    const phoneCols = def.search.filter((s) => ['phone', 'mobile'].includes(s));
+    parts.push(or(...def.search.map((s) => like(col(def.table, s), term)), ...(digits.length >= 6 ? phoneCols.map((s) => like(col(def.table, s), `%${digits.slice(-10)}%`)) : [])));
   }
   for (const [k, v] of Object.entries(opts.filters ?? {})) {
     if (v === undefined || v === '') continue;
     if (!def.filters.includes(k)) throw invalid(`Cannot filter on "${k}"`);
     parts.push(v === 'none' ? isNull(col(def.table, k)) : eq(col(def.table, k), v));
   }
-  const where = and(...parts.filter(Boolean)) as SQL;
+  return and(...parts.filter(Boolean)) as SQL;
+}
+
+/** Record table: search, filter, sort and page, limited to what the actor's role may see. */
+export async function listRecords(t: TenantDb, actor: Actor, key: string, opts: ListOptions = {}) {
+  const def = objectDef(key);
+  const c = cols(def.table);
+  const where = await listWhere(t, actor, def, opts, opts.deleted ? 'delete' : 'view');
   const limit = [25, 50, 100, 200].includes(Number(opts.limit)) ? Number(opts.limit) : 50;
   const offset = Math.max(0, Number(opts.offset) || 0);
   const sortKey = opts.sort && (def.fields[opts.sort] || ['createdAt', 'updatedAt'].includes(opts.sort)) ? opts.sort : 'updatedAt';
@@ -300,13 +330,13 @@ async function loadVisible(t: TenantDb, actor: Actor, def: ObjectDef, id: string
   return publicRow(row as Row);
 }
 
-function publicRow(r: Row): Row {
+export function publicRow(r: Row): Row {
   const { orgId: _o, ...rest } = r;
   return rest;
 }
 
 /** Names for every id a screen needs to show (owners, branches, groups, contacts, products, pipelines, stages). */
-async function refsFor(t: TenantDb, rows: Row[]) {
+export async function refsFor(t: TenantDb, rows: Row[]) {
   const pick = (...keys: string[]) => [...new Set(rows.flatMap((r) => keys.map((k) => r[k]).filter((v): v is string => typeof v === 'string')))];
   const userIds = pick('ownerId', 'createdBy', 'updatedBy', 'changedBy');
   const branchIds = pick('primaryBranchId', 'branchId', 'toBranchId');
@@ -521,12 +551,12 @@ export async function recordHistory(t: TenantDb, actor: Actor, key: string, id: 
   return { rows, refs: await refsFor(t, rows as unknown as Row[]) };
 }
 
-function normalise(v: unknown) {
+export function normalise(v: unknown) {
   if (v instanceof Date) return v.toISOString();
   return v === undefined ? null : v;
 }
 
-function duplicateError(e: unknown, key: ObjectKey): Error {
+export function duplicateError(e: unknown, key: ObjectKey): Error {
   const err = e as { code?: string; cause?: { code?: string } };
   if (err?.code === 'ER_DUP_ENTRY' || err?.cause?.code === 'ER_DUP_ENTRY') {
     return conflict(key === 'contact' ? 'A contact with this email already exists' : 'This school branch already exists (same name, branch and PIN code)');
@@ -534,13 +564,13 @@ function duplicateError(e: unknown, key: ObjectKey): Error {
   return e as Error;
 }
 
-async function checkLeadStatus(data: Row, before: Row) {
+export async function checkLeadStatus(data: Row, before: Row) {
   const status = (data.status ?? before.status) as string | undefined;
   const reason = 'disqualifyReason' in data ? data.disqualifyReason : before.disqualifyReason;
   if (status === 'disqualified' && !reason) throw invalid('Give a reason for disqualifying this lead');
 }
 
-async function recountBranches(t: TenantDb, groupIds: string[]) {
+export async function recountBranches(t: TenantDb, groupIds: string[]) {
   for (const g of new Set(groupIds)) {
     const n = await t.count(schoolBranches, and(eq(schoolBranches.schoolGroupId, g), isNull(schoolBranches.deletedAt)) as SQL);
     await t.update(schoolGroups, { branchCount: n }, eq(schoolGroups.id, g));

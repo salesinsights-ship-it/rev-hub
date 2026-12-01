@@ -307,3 +307,92 @@ export const dealStageHistory = mysqlTable('deal_stage_history', {
   exitedAt: ts('exited_at'),
   changedBy: id('changed_by'),
 });
+
+// ---- Stage 7 (continued): tasks, saved views, import and export ----
+
+export const objectTypes = mysqlTable('object_types', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  key: varchar('key', { length: 64 }).notNull(),
+  singular: varchar('singular', { length: 80 }).notNull(),
+  plural: varchar('plural', { length: 80 }).notNull(),
+});
+
+export const activities = mysqlTable('activities', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  type: mysqlEnum('type', ['note', 'call', 'meeting', 'email', 'whatsapp', 'task']).notNull(),
+  subject: varchar('subject', { length: 500 }),
+  body: text('body'),
+  occurredAt: ts('occurred_at'),
+  dueAt: ts('due_at'),
+  status: varchar('status', { length: 40 }),
+  priority: mysqlEnum('priority', ['low', 'normal', 'high']),
+  ownerId: id('owner_id'),
+  metadata: json('metadata').$type<Record<string, unknown>>(),
+  createdBy: id('created_by'),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+  updatedAt: ts('updated_at').notNull().$defaultFn(() => new Date()),
+  deletedAt: ts('deleted_at'),
+});
+
+export const activityLinks = mysqlTable('activity_links', {
+  orgId: id('org_id').notNull(),
+  activityId: id('activity_id').notNull(),
+  objectType: varchar('object_type', { length: 64 }).notNull(),
+  recordId: id('record_id').notNull(),
+}, (t) => [primaryKey({ columns: [t.activityId, t.objectType, t.recordId] })]);
+
+export const savedViews = mysqlTable('saved_views', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  objectTypeId: id('object_type_id').notNull(),
+  ownerId: id('owner_id'),
+  teamId: id('team_id'),
+  visibility: mysqlEnum('visibility', ['private', 'team', 'everyone']).notNull().default('private'),
+  name: varchar('name', { length: 160 }).notNull(),
+  viewColumns: json('view_columns').$type<string[]>().notNull(),
+  filter: json('filter').$type<Record<string, string>>(),
+  sort: json('sort').$type<{ key: string; dir: 'asc' | 'desc' }>(),
+  isDefault: boolean('is_default').notNull().default(false),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+  updatedAt: ts('updated_at').notNull().$defaultFn(() => new Date()),
+});
+
+export const imports = mysqlTable('imports', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  objectTypeId: id('object_type_id').notNull(),
+  fileKey: varchar('file_key', { length: 500 }).notNull(),
+  fileName: varchar('file_name', { length: 255 }).notNull(),
+  mapping: json('mapping').$type<Record<string, string>>().notNull(),
+  mode: mysqlEnum('mode', ['create', 'update', 'both']).notNull().default('both'),
+  matchOn: varchar('match_on', { length: 64 }),
+  status: mysqlEnum('status', ['pending', 'running', 'done', 'failed', 'undone']).notNull().default('pending'),
+  rowsTotal: int('rows_total').notNull().default(0),
+  rowsCreated: int('rows_created').notNull().default(0),
+  rowsUpdated: int('rows_updated').notNull().default(0),
+  rowsFailed: int('rows_failed').notNull().default(0),
+  undoUntil: ts('undo_until'),
+  createdBy: id('created_by'),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+});
+
+export const importErrors = mysqlTable('import_errors', {
+  id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+  orgId: id('org_id').notNull(),
+  importId: id('import_id').notNull(),
+  rowNo: int('row_no').notNull(),
+  errors: json('errors').$type<string[]>().notNull(),
+});
+
+export const exportsLog = mysqlTable('exports', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  objectTypeId: id('object_type_id').notNull(),
+  filter: json('filter').$type<Record<string, unknown>>(),
+  rowCount: int('row_count'),
+  fileKey: varchar('file_key', { length: 500 }),
+  createdBy: id('created_by'),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+});
