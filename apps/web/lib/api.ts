@@ -1,7 +1,7 @@
 import 'server-only';
 import { cookies } from 'next/headers';
 
-const API = process.env.API_INTERNAL_URL ?? 'http://localhost:4000';
+const API = (process.env.API_INTERNAL_URL ?? 'http://localhost:4000').replace(/\/$/, '');
 
 export interface Me { id: string; orgId: string; email: string; name: string; image: string | null; status: string; role: string | null }
 

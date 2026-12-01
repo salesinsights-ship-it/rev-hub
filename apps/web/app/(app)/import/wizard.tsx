@@ -10,7 +10,10 @@ interface Preview { headers: string[]; sample: string[][]; fields: { name: strin
 interface Status { id: string; status: string; fileName: string; rowsTotal: number; rowsCreated: number; rowsUpdated: number; rowsFailed: number; errors: { rowNo: number; errors: string[] }[] }
 interface Past { id: string; fileName: string; objectType: string; status: string; rowsTotal: number; rowsCreated: number; rowsUpdated: number; rowsFailed: number; createdAt: string }
 
-const MAX_BYTES = 25 * 1024 * 1024;
+// The largest file the server accepts. 25 MB on a server of our own; on Vercel each request is capped at 4.5 MB, so
+// NEXT_PUBLIC_IMPORT_MAX_MB is set to 4 there (docs/vercel.md). Larger files have to be split.
+const MAX_MB = Number(process.env.NEXT_PUBLIC_IMPORT_MAX_MB) || 25;
+const MAX_BYTES = MAX_MB * 1024 * 1024;
 
 /** Import a CSV file: pick the record type and file, match columns, run, and read the error report. */
 export function ImportWizard() {
@@ -38,8 +41,11 @@ export function ImportWizard() {
   async function choose(f: File | undefined) {
     setError(''); setPreview(null); setStatus(null);
     if (!f) return;
-    if (f.size > MAX_BYTES) { setError('The file is larger than 25 MB. Split it into smaller files.'); return; }
+    const tooBig = `The file is larger than ${MAX_MB} MB. Split it into smaller files and import them one after another.`;
+    if (f.size > MAX_BYTES) { setError(tooBig); return; }
     const text = await f.text();
+    // The file travels inside a JSON request, which adds a little (quotes and line breaks are written twice).
+    if (new Blob([JSON.stringify(text)]).size > MAX_BYTES) { setError(tooBig); return; }
     setFile({ name: f.name, text });
     try {
       const p = await api<Preview>('POST', '/imports/preview', { objectType: slug, csv: text.slice(0, 200_000) });
@@ -79,7 +85,7 @@ export function ImportWizard() {
               onDrop={(e) => { e.preventDefault(); setOver(false); choose(e.dataTransfer.files?.[0]); }}>
               <Icon name="upload" size={22} />
               {file ? <><strong>{file.name}</strong><span>{(file.text.split('\n').length - 1).toLocaleString('en-IN')} rows (about). Choose another file to replace it.</span></>
-                : <><strong>Drop a CSV file here, or click to choose</strong><span>Up to 25 MB and 100,000 rows</span></>}
+                : <><strong>Drop a CSV file here, or click to choose</strong><span>Up to {MAX_MB} MB and 100,000 rows</span></>}
               <input key={slug} className="sr-only" type="file" accept=".csv,text/csv" onChange={(e) => choose(e.target.files?.[0])} />
             </label>
             {error && <Alert>{error}</Alert>}
