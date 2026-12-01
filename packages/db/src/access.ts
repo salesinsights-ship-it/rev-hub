@@ -1,7 +1,7 @@
 // Role permissions (PRD section 5), enforced on the server for every record read and write.
 // role_permissions rows give a scope per object and action: all, team, own or none.
 import { eq, inArray, or, type SQL } from 'drizzle-orm';
-import type { MySqlColumn } from 'drizzle-orm/mysql-core';
+import type { PgColumn } from 'drizzle-orm/pg-core';
 import { rolePermissions, teamMembers, userRoles } from './schema';
 import type { TenantDb } from './tenant';
 
@@ -51,7 +51,7 @@ export async function teamMateIds(t: TenantDb, userId: string): Promise<string[]
 }
 
 /** Row filter for a scope: undefined = every row; throws when the scope is none. */
-export async function ownerWhere(t: TenantDb, actor: Actor, scope: Scope, ownerCol: MySqlColumn): Promise<SQL | undefined> {
+export async function ownerWhere(t: TenantDb, actor: Actor, scope: Scope, ownerCol: PgColumn): Promise<SQL | undefined> {
   if (scope === 'none') throw forbidden();
   if (scope === 'all') return undefined;
   if (scope === 'own') return eq(ownerCol, actor.userId);

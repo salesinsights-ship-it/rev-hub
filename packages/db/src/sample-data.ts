@@ -157,7 +157,7 @@ async function cli() {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error('Set DATABASE_URL to your local database');
   const host = new URL(url).hostname;
-  if (!['localhost', '127.0.0.1', '::1', 'mysql'].includes(host)) throw new Error(`Refusing to load sample data into ${host}: local databases only`);
+  if (!['localhost', '127.0.0.1', '::1', 'postgres'].includes(host)) throw new Error(`Refusing to load sample data into ${host}: local databases only`);
   const arg = (k: string) => process.argv.find((a) => a.startsWith(`--${k}=`))?.split('=')[1];
   const { db, pool } = createDb(url);
   const t = new TenantDb(db, SUR);

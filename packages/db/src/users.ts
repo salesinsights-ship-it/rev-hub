@@ -18,7 +18,7 @@ export async function checkSignIn(db: Db, rawEmail: string): Promise<SignInCheck
   const orgs = await db
     .select({ id: organizations.id })
     .from(organizations)
-    .where(sql`JSON_CONTAINS(${organizations.allowedEmailDomains}, JSON_QUOTE(${domain}))`);
+    .where(sql`${organizations.allowedEmailDomains} @> ${JSON.stringify([domain])}::jsonb`);
   if (orgs.length === 0) return { ok: false, reason: 'domain_not_allowed' };
   if (!user || !orgs.some((o) => o.id === user.orgId)) return { ok: false, reason: 'not_invited' };
   if (user.status === 'deactivated') return { ok: false, reason: 'deactivated' };

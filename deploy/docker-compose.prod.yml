@@ -1,4 +1,4 @@
-# Live: runs on the free Oracle VM. The database is Oracle MySQL HeatWave (not in this file).
+# Live on a server (optional; today the CRM runs on one Windows computer, see docs/windows-setup.md). The database is PostgreSQL, reached through DATABASE_URL (not in this file).
 # Start: docker compose -f deploy/docker-compose.prod.yml up -d --build   (see README, "Deploy")
 name: crm
 services:

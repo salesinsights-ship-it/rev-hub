@@ -1,12 +1,12 @@
-import { drizzle } from 'drizzle-orm/mysql2';
-import mysql from 'mysql2/promise';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { Pool } from 'pg';
 import * as schema from './schema';
 
 export type Db = ReturnType<typeof createDb>['db'];
 
-/** One pool per process. Times are stored and read as UTC. */
+/** One pool per process. Times are stored as timestamptz and come back as JS Dates (UTC inside). */
 export function createDb(url: string) {
-  const pool = mysql.createPool({ uri: url, timezone: 'Z', connectionLimit: 10, dateStrings: false });
-  const db = drizzle(pool, { schema, mode: 'default' });
+  const pool = new Pool({ connectionString: url, max: 10 });
+  const db = drizzle(pool, { schema });
   return { db, pool };
 }

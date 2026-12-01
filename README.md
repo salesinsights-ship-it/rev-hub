@@ -1,8 +1,11 @@
 # Suraasa CRM
 
 Internal CRM for Suraasa's sales teams: contacts, school branches and groups, leads, deals for TDC, SURE, HIRE and CPAT,
-tasks, CSV import and export, saved views and bulk edit. It costs nothing to run: open-source software on Oracle Cloud's
-Always Free tier. It is for Suraasa staff only.
+tasks, CSV import and export, saved views and bulk edit. It costs nothing to run: open-source software with a
+PostgreSQL database, running on one Windows computer. It is for Suraasa staff only.
+
+**To run it on a Windows computer, follow [docs/windows-setup.md](docs/windows-setup.md)**: download, double-click
+`Start CRM.bat`, done.
 
 Design documents, approvals and decisions are in the project's approval register.
 
@@ -16,7 +19,7 @@ Design documents, approvals and decisions are in the project's approval register
   and close date; Closed lost needs a reason).
 - **Tasks:** calls, emails, WhatsApp follow-ups and to-dos with due times in India time, on records and on a Tasks page.
 - **Home:** your overdue and due-today tasks, new leads assigned to you, and your open deals by stage.
-- **Data:** CSV import with column matching and an error report (50,000 rows in about 6 seconds), CSV export, saved
+- **Data:** CSV import with column matching and an error report (50,000 rows in about 9 seconds), CSV export, saved
   views and bulk edit.
 - **Working fast:** Ctrl+K (Cmd+K on Mac) searches every record type; `N` new record, `/` search the list,
   `G` then `H/T/C/S/G/L/D` to jump, `?` lists every shortcut.
@@ -29,8 +32,8 @@ Design documents, approvals and decisions are in the project's approval register
 | Website | Next.js (App Router) with React | 15.5 / 19.1 |
 | API | NestJS on Node.js | 11 / 22 |
 | Sign-in | Better Auth with Google (Workspace accounts only) | 1.3 |
-| Database | MySQL (Oracle MySQL HeatWave Always Free in live) through Drizzle ORM | 8.4 / 0.44 |
-| Hosting | One Oracle Always Free VM: Docker Compose, Caddy for HTTPS | |
+| Database | PostgreSQL through Drizzle ORM and node-postgres | 17 / 0.44 / 8.23 |
+| Hosting | One Windows computer (`Start CRM.bat`); optional server copy with Docker Compose and Caddy | |
 | Checks | ESLint, TypeScript, Vitest (database and API), Playwright (browser workflows), GitHub Actions | |
 
 The design system (colours, type, spacing, components) lives in `apps/web/app/globals.css` and
@@ -44,13 +47,14 @@ The design system (colours, type, spacing, components) lives in `apps/web/app/gl
 | `apps/api` | The server the website talks to, including Google sign-in. All routes are under `/api` |
 | `packages/db` | Everything that touches the database: tables, numbered SQL migrations, permissions, record rules, import and export |
 | `e2e` | Browser checks of the main workflows |
-| `ops/mysql` | One-time MySQL setup script for a new database server (users and grants) |
-| `deploy` | Docker, Docker Compose and Caddy files for the Oracle VM, plus the optional staging copy |
+| `ops/postgres` | One-time PostgreSQL setup script for a shared database server (users and grants) |
+| `scripts/local`, `scripts/windows` | The one-click setup: `Start CRM.bat` runs `setup-crm.ps1`, which runs `setup.mjs` and `start.mjs` |
+| `deploy` | Docker, Docker Compose and Caddy files for an optional server, plus a staging copy |
 | `docs` | How-to notes, such as the Google sign-in setup |
 
 ## Rules the code follows
 
-- **Org isolation without row-level security.** Every query goes through `TenantDb` (`packages/db/src/tenant.ts`), which
+- **Org isolation in the app.** Every query goes through `TenantDb` (`packages/db/src/tenant.ts`), which
   always adds `org_id`. A lint rule stops code outside `packages/db` from importing the database driver or writing raw SQL.
 - **Sign-in:** Google only, `suraasa.com` accounts only, and only people an admin has added. Sign-in never creates accounts.
   No passwords are stored.
@@ -62,26 +66,30 @@ The design system (colours, type, spacing, components) lives in `apps/web/app/gl
 
 ## Run it on your computer
 
-Needs Node 22, pnpm 10 and MySQL 8 (or Docker).
+On Windows, `Start CRM.bat` does everything below by itself ([docs/windows-setup.md](docs/windows-setup.md)).
+`node scripts/local/setup.mjs` and `node scripts/local/start.mjs` do the same on Mac or Linux once PostgreSQL runs.
+
+By hand: needs Node 22, pnpm 10 and PostgreSQL 16 or 17 (or Docker).
 
 ```bash
 pnpm install
-docker compose up -d mysql                 # or your own MySQL 8
+docker compose up -d postgres              # or your own PostgreSQL
 cp .env.example .env                       # fill in local values (see the table below)
 pnpm --filter @crm/db build
-MIGRATOR_DATABASE_URL=mysql://root:localdev@127.0.0.1:3306/crm pnpm db:migrate
+MIGRATOR_DATABASE_URL=postgres://postgres:localdev@127.0.0.1:5432/crm pnpm db:migrate
 pnpm --filter @crm/api build && pnpm --filter @crm/api start   # API on :4000 (reads .env)
 pnpm --filter @crm/web dev                                     # website on :3000, forwards /api to :4000
 ```
 
-Google sign-in needs a real OAuth client. For local work without one, see "Browser checks" below for how the tests sign in.
+Google sign-in needs a real OAuth client (`docs/google-sign-in.md`). Without one the CRM still starts and its sign-in page
+says Google is not set up; "Browser checks" below shows how the tests sign in without Google.
 
 ### Sample data (local only)
 
 ```bash
-DATABASE_URL=mysql://root:localdev@127.0.0.1:3306/crm pnpm --filter @crm/db sample-data                   # 2,000 contacts
-DATABASE_URL=mysql://root:localdev@127.0.0.1:3306/crm pnpm --filter @crm/db sample-data --contacts=50000
-DATABASE_URL=mysql://root:localdev@127.0.0.1:3306/crm pnpm --filter @crm/db sample-data --remove
+DATABASE_URL=postgres://postgres:localdev@127.0.0.1:5432/crm pnpm --filter @crm/db sample-data                   # 2,000 contacts
+DATABASE_URL=postgres://postgres:localdev@127.0.0.1:5432/crm pnpm --filter @crm/db sample-data --contacts=50000
+DATABASE_URL=postgres://postgres:localdev@127.0.0.1:5432/crm pnpm --filter @crm/db sample-data --remove
 ```
 
 Made-up schools, contacts, leads and deals, all marked "Sample data" with example.com addresses. The script refuses any
@@ -97,23 +105,25 @@ host other than localhost, so it cannot touch the live database.
 | `CRM_HOST` | Host name Caddy serves and gets a free HTTPS certificate for | Live only | No | `.env` (read by Docker Compose) |
 | `STAGING_HOST` | Host name of the optional staging copy | No | No | `.env` |
 | `BETTER_AUTH_SECRET` | Signs session cookies; 32+ random characters, different per environment | Yes | Yes | `.env` |
-| `GOOGLE_CLIENT_ID` | Google OAuth client for sign-in | Yes | No | `.env` |
-| `GOOGLE_CLIENT_SECRET` | Google OAuth client secret | Yes | Yes | `.env` |
+| `GOOGLE_CLIENT_ID` | Google OAuth client for sign-in; while unset, the CRM runs but nobody can sign in | To sign in | No | `.env` |
+| `GOOGLE_CLIENT_SECRET` | Google OAuth client secret | To sign in | Yes | `.env` |
 | `GOOGLE_HOSTED_DOMAIN` | Shows only `suraasa.com` accounts on Google's picker (the server still checks) | Recommended | No | `.env` |
 | `API_INTERNAL_URL` | How the website's server reaches the API (`http://api:4000` in Docker) | Yes | No | Set in `deploy/docker-compose.*.yml` |
 | `PORT` | API port | No (4000) | No | `.env` |
-| `TEST_DATABASE_URL` | MySQL server for the automated tests (they create and drop their own databases) | Tests only | Local only | Your shell; CI sets it |
+| `HOST` | Address the API answers on; the Windows setup uses `127.0.0.1` (this computer only) | No (all) | No | `.env` |
+| `TEST_DATABASE_URL` | PostgreSQL server for the automated tests (any database on it; the login needs CREATEDB) (they create and drop their own databases) | Tests only | Local only | Your shell; CI sets it |
 | `E2E_DATABASE_URL`, `E2E_BASE_URL` | Database and address for the browser checks (local databases only) | Browser checks only | Local only | Your shell; CI sets it |
-| `PROXY_API` | `1` makes a production build of the website forward `/api` itself (CI only; live uses Caddy) | No | No | CI |
+| `PROXY_API` | `1` makes a production build of the website forward `/api` itself (Windows setup and CI; a server uses Caddy) | No | No | Setup, CI |
+| `NEXT_STANDALONE` | `1` builds the self-contained website used by the server image | No | No | `deploy/Dockerfile.web` |
 
 Nothing is prefixed `NEXT_PUBLIC_`, so no setting reaches the browser. Keep real values in a password manager and in the
-server's `.env` file only. `.env` files are ignored by Git and Docker.
+server's or computer's `.env` file only. `.env` files are ignored by Git and Docker.
 
 ## Database changes
 
 Add a new numbered file in `packages/db/migrations` (for example `0003_add_x.sql`). Never edit a file that has already
-run: the migrator checks each file's checksum and refuses changed files. MySQL cannot roll back table changes, so keep
-each file small, make it safe to re-run, and take a backup (below) before applying it to the live database.
+run: the migrator checks each file's checksum and refuses changed files. Each file runs in one transaction, so a failed
+migration changes nothing. Keep each file small, make it safe to re-run, and take a backup (below) before applying it.
 
 ```bash
 MIGRATOR_DATABASE_URL=... pnpm db:migrate
@@ -124,7 +134,7 @@ MIGRATOR_DATABASE_URL=... pnpm db:migrate
 ```bash
 pnpm lint
 pnpm typecheck
-TEST_DATABASE_URL=mysql://root:localdev@127.0.0.1:3306 pnpm test   # database and API tests on throwaway databases
+TEST_DATABASE_URL=postgres://postgres:localdev@127.0.0.1:5432/postgres pnpm test   # database and API tests on throwaway databases
 pnpm build
 ```
 
@@ -135,7 +145,7 @@ the deal stage; add and complete follow-ups; filter, sort and page; open linked 
 and a sales rep trying to edit someone else's record. It needs the API and website running on a database with sample data:
 
 ```bash
-E2E_DATABASE_URL=mysql://root:localdev@127.0.0.1:3306/crm BETTER_AUTH_SECRET=<same as the API> pnpm e2e
+E2E_DATABASE_URL=postgres://postgres:localdev@127.0.0.1:5432/crm BETTER_AUTH_SECRET=<same as the API> pnpm e2e
 ```
 
 It signs in by writing a short-lived session row, so it refuses any database that is not on localhost. GitHub Actions
@@ -148,56 +158,53 @@ runs all of the above, including the browser checks, on every pull request.
 - Never force-push `main` or commit `.env` files. If a secret is ever committed, change it at its source (Google, the
   database) at once: deleting the file is not enough, because it stays in the history.
 
-## Deploy (Oracle Always Free VM)
+## Where it runs
 
-Decided 1 Dec 2026: the live CRM runs on one Oracle Always Free VM, with the database on Oracle MySQL HeatWave Always Free.
-Both stay inside one private Oracle network; only Caddy (ports 80 and 443) is open to the internet.
+Decided 1 Dec 2026: the CRM runs on one Windows computer with PostgreSQL on the same computer
+([docs/windows-setup.md](docs/windows-setup.md)). Oracle Cloud and Vercel are not used. Each start through the
+desktop shortcut pulls `main`, applies new migrations, re-runs the tests and rebuilds when the code changed, then starts.
 
-First time:
+### Optional: a shared server later
 
-1. Create the HeatWave database and run `ops/mysql/crm-mysql-setup.sql` once (creates the app and migrator users).
-2. Have the Workspace admin create the Google sign-in app (`docs/google-sign-in.md`) with
-   `https://<CRM_HOST>/api/auth/callback/google` as the redirect address.
-3. On the VM: install Docker, clone this repository, `cp .env.example .env` and fill it in.
-4. Point the CRM's DNS name at the VM's public IP.
-5. Apply migrations, then start everything:
+The `deploy` folder runs the same CRM on any Linux server with Docker Compose and Caddy (HTTPS), so colleagues can use
+it from their own computers. Not in use today, and it needs approval first.
+
+1. Create the database with `ops/postgres/crm-postgres-setup.sql` (an app user and a migrator user).
+2. Add `https://<CRM_HOST>` and `https://<CRM_HOST>/api/auth/callback/google` to the Google sign-in app.
+3. On the server: install Docker, clone this repository, `cp .env.example .env` and fill it in, point DNS at it.
+4. Apply migrations, then start everything:
 
 ```bash
 docker compose --env-file .env -f deploy/docker-compose.prod.yml run --rm api node node_modules/@crm/db/dist/migrate-cli.js
 docker compose --env-file .env -f deploy/docker-compose.prod.yml up -d --build
 ```
 
-Each release: back up, `git pull` on `main`, apply migrations as above, then `up -d --build`. Afterwards check that
-`https://<CRM_HOST>/api/health` says `{"ok":true,"db":true}`, sign in, and open a contact, a deal and the Tasks page.
-
-### Staging
-
-A second copy on the same VM, for checking a branch before it is merged. It uses its own database schema
-(`crm_staging`), its own `.env.staging` (own `BETTER_AUTH_SECRET`, `APP_URL`, and the staging address added to the Google
-sign-in app), and the live Caddy serves it on `STAGING_HOST`:
-
-```bash
-cp deploy/sites/staging.caddy.example deploy/sites/staging.caddy      # once
-git checkout <branch>
-docker compose --env-file .env.staging -f deploy/docker-compose.staging.yml up -d --build
-```
-
-Never point staging at the live schema or load live customer data into it without approval.
+Afterwards check that `https://<CRM_HOST>/api/health` says `{"ok":true,"db":true}`, sign in, and open a contact, a deal
+and the Tasks page. A staging copy for checking branches is in `deploy/docker-compose.staging.yml`
+(`cp deploy/sites/staging.caddy.example deploy/sites/staging.caddy` once; own `.env.staging`, own database). Never point
+staging at the live database or load live customer data into it without approval.
 
 ### Backups
 
-Turn on automatic daily backups for the HeatWave DB system when it is created. Before a migration, also take a manual backup in the Oracle console
-(MySQL > DB system > Backups > Create).
+Nothing is backed up automatically yet. To copy the whole database to one file on the Windows computer (PowerShell, in the
+CRM folder; the password is in `.env`):
+
+```powershell
+& "C:\Program Files\PostgreSQL\17\bin\pg_dump.exe" -h 127.0.0.1 -U crm -F c -f "$HOME\Documents\crm-backup.dump" crm
+```
+
+Take one before any update that adds a migration, and keep copies off the computer.
 
 ## Troubleshooting
 
 | Problem | What to check |
 |---|---|
 | "Your account has not been added to the CRM yet" | An admin must add the person under Settings > Users and teams first |
-| Sign-in loops back to the sign-in page | `APP_URL` must match the address in the browser exactly, including `https` |
-| Google says "redirect_uri_mismatch" | Add `https://<host>/api/auth/callback/google` to the Google OAuth client |
+| Sign-in loops back to the sign-in page | `APP_URL` must match the address in the browser exactly (Windows: `http://localhost:3000`, not `127.0.0.1`) |
+| Google says "redirect_uri_mismatch" | Add `http://localhost:3000/api/auth/callback/google` (Windows computer) or `https://<host>/api/auth/callback/google` (server) to the Google OAuth client |
+| Sign-in page: "Google sign-in is not set up on this CRM yet" | `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are empty; see `docs/google-sign-in.md` |
 | API will not start: "Missing setting X" | Add X to `.env`; `BETTER_AUTH_SECRET` must be at least 32 characters |
-| `/api/health` shows `"db":false` | Database address, user or password in `DATABASE_URL`; the VM must be in the database's network |
+| `/api/health` shows `"db":false` | Is PostgreSQL running (Windows: Services, `postgresql-x64-17`)? Then the address, user or password in `DATABASE_URL` |
 | Migrator refuses a file | A migration that already ran was edited. Put the change in a new numbered file |
 | An import stops part-way | Download the problems CSV from the Import page, fix those rows, and import just them |
 | Pages work locally but `/api` 404s in a production build | Production expects Caddy to route `/api`; locally use `pnpm --filter @crm/web dev` |
@@ -208,6 +215,8 @@ Turn on automatic daily backups for the HeatWave DB system when it is created. B
   someone off signs them out everywhere), rate-limited sign-in.
 - Permissions are checked on the server for every record; the browser checks include a sales rep trying to edit another
   person's record through the API.
-- The database has no public address. The app user cannot change tables; only the migrator user can.
+- On the Windows computer the CRM and its database answer only on that computer (`127.0.0.1`); PostgreSQL's Windows
+  installer only allows logins from the same computer. On a shared server, the app user cannot change tables; only the
+  migrator user can.
 - Caddy sets HTTPS, HSTS, `nosniff`, `DENY` framing and a strict referrer policy. The CRM asks search engines not to index it.
 - CSV exports guard against spreadsheet formula injection, and every export is logged.

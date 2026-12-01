@@ -1,13 +1,13 @@
 // Browser checks of the main CRM workflows, against a local or CI copy of the app.
 //
-//   E2E_DATABASE_URL=mysql://user:pass@127.0.0.1:3306/crm_dev BETTER_AUTH_SECRET=... pnpm e2e
+//   E2E_DATABASE_URL=postgres://user:pass@127.0.0.1:5432/crm BETTER_AUTH_SECRET=... pnpm e2e
 //
 // Needs the API and web app running (default http://localhost:3000) on a database that already has
 // sample data (pnpm --filter @crm/db sample-data). It signs in by writing a short-lived session row,
 // so it refuses to run against anything but a local database.
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { chromium } from 'playwright';
-import mysql from 'mysql2/promise';
+import pg from 'pg';
 
 const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:3000';
 const DB = process.env.E2E_DATABASE_URL;
@@ -16,15 +16,16 @@ const ORG = '00000000-0000-7000-8000-000000000001';
 const ADMIN = '00000000-0000-7000-8000-000000000501';
 if (!DB || !SECRET) { console.error('Set E2E_DATABASE_URL and BETTER_AUTH_SECRET.'); process.exit(2); }
 const host = new URL(DB).hostname;
-if (!['127.0.0.1', 'localhost', 'mysql'].includes(host)) { console.error(`Refusing to run against ${host}: local databases only.`); process.exit(2); }
+if (!['127.0.0.1', 'localhost', '[::1]', 'postgres'].includes(host)) { console.error(`Refusing to run against ${host}: local databases only.`); process.exit(2); }
 
-const db = await mysql.createConnection(DB);
+const db = new pg.Client({ connectionString: DB });
+await db.connect();
 const stamp = Date.now().toString(36);
 const sessions = [];
 async function sessionFor(userId) {
   const token = randomBytes(24).toString('hex');
-  await db.execute("UPDATE users SET status = 'active' WHERE id = ? AND status = 'invited'", [userId]);
-  await db.execute('INSERT INTO auth_sessions (id, org_id, user_id, token, expires_at) VALUES (?, ?, ?, ?, NOW() + INTERVAL 1 HOUR)', [randomUUID(), ORG, userId, token]);
+  await db.query("UPDATE users SET status = 'active' WHERE id = $1 AND status = 'invited'", [userId]);
+  await db.query("INSERT INTO auth_sessions (id, org_id, user_id, token, expires_at) VALUES ($1, $2, $3, $4, NOW() + INTERVAL '1 hour')", [randomUUID(), ORG, userId, token]);
   sessions.push(token);
   const sig = createHmac('sha256', SECRET).update(token).digest('base64');
   return { name: 'better-auth.session_token', value: encodeURIComponent(`${token}.${sig}`), url: BASE };
@@ -195,9 +196,9 @@ await check('10c. A failed request shows an error with Try again', async () => {
 });
 
 await check('Access: a sales rep cannot edit a record they do not own', async () => {
-  const [rep] = (await db.query("SELECT u.id FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id WHERE r.name = 'Sales Rep' LIMIT 1"))[0];
+  const [rep] = (await db.query("SELECT u.id FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id WHERE r.name = 'Sales Rep' LIMIT 1")).rows;
   if (!rep) throw new Error('no Sales Rep user in the sample data');
-  const [[row]] = await db.query('SELECT id FROM contacts WHERE owner_id <> ? AND deleted_at IS NULL LIMIT 1', [rep.id]);
+  const [row] = (await db.query('SELECT id FROM contacts WHERE owner_id <> $1 AND deleted_at IS NULL LIMIT 1', [rep.id])).rows;
   const repCtx = await browser.newContext();
   await repCtx.addCookies([await sessionFor(rep.id)]);
   const rp = await repCtx.newPage();
@@ -212,7 +213,7 @@ await check('Access: a sales rep cannot edit a record they do not own', async ()
 await check('No uncaught errors in the browser', async () => { if (pageErrors.length) throw new Error(pageErrors.join(' | ')); });
 
 await browser.close();
-for (const t of sessions) await db.execute('DELETE FROM auth_sessions WHERE token = ?', [t]);
+for (const t of sessions) await db.query('DELETE FROM auth_sessions WHERE token = $1', [t]);
 await db.end();
 const failed = results.filter(([ok]) => !ok).length;
 console.log(`\n${results.length - failed} of ${results.length} passed.`);
