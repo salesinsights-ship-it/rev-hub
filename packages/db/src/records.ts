@@ -1,0 +1,669 @@
+// Stage 7 CRM core: one record engine for school groups, school branches, contacts, leads and deals.
+// Every call checks the actor's role scope (all / team / own) on the server, keeps a property
+// history of every change, writes the audit log, and uses a recycle bin instead of hard deletes.
+import { and, asc, desc, eq, inArray, isNotNull, isNull, like, or, type SQL } from 'drizzle-orm';
+import type { MySqlColumn } from 'drizzle-orm/mysql-core';
+import { conflict, forbidden, invalid, notFound, ownerInScope, ownerWhere, requireScope, scopeFor, type Actor } from './access';
+import { newId } from './ids';
+import {
+  associations, associationTypes, contacts, deals, dealStageHistory, leads, pipelineStages, pipelines, products,
+  propertyHistory, schoolBranches, schoolGroups, users,
+} from './schema';
+import type { OrgTable, TenantDb } from './tenant';
+import { writeAudit } from './users';
+
+export type ObjectKey = 'school_group' | 'school_branch' | 'contact' | 'lead' | 'deal';
+export const OBJECT_KEYS: ObjectKey[] = ['school_group', 'school_branch', 'contact', 'lead', 'deal'];
+export type Row = Record<string, unknown>;
+export type ChangeSource = 'ui' | 'import' | 'workflow' | 'api' | 'agent' | 'system';
+
+type FieldType = 'text' | 'email' | 'phone' | 'enum' | 'int' | 'money' | 'date' | 'ref' | 'user' | 'domain';
+interface Field { type: FieldType; max?: number; values?: readonly string[]; ref?: ObjectKey | 'product' | 'pipeline' | 'stage'; required?: boolean; label: string }
+
+export const DESIGNATIONS = ['Principal', 'School Head', 'Vice Principal', 'HR Head', 'MD', 'CEO', 'Director', 'Trustee', 'Other'] as const;
+export const BOARDS = ['CBSE', 'ICSE', 'IB', 'Cambridge', 'State', 'Other'] as const;
+export const LIFECYCLE = ['Subscriber', 'Lead', 'Marketing qualified', 'Sales qualified', 'Opportunity', 'Customer', 'Other'] as const;
+export const SOURCES = ['Manual', 'Import', 'Web form', 'Webinar', 'Referral', 'Event', 'Cold outreach', 'Partner', 'API', 'Other'] as const;
+export const CURRENCIES = ['INR', 'AED', 'USD'] as const;
+export const LEAD_STATUSES = ['new', 'attempting', 'connected', 'qualified', 'disqualified'] as const;
+
+const common: Record<string, Field> = {
+  ownerId: { type: 'user', label: 'Owner' },
+  originalSource: { type: 'enum', values: SOURCES, label: 'Original source' },
+  originalSourceDetail: { type: 'text', max: 255, label: 'Original source detail' },
+  latestSource: { type: 'enum', values: SOURCES, label: 'Latest source' },
+};
+
+interface ObjectDef {
+  key: ObjectKey;
+  table: OrgTable;
+  fields: Record<string, Field>;
+  search: string[];
+  filters: string[];
+  title: (r: Row) => string;
+}
+
+const DEFS: Record<ObjectKey, ObjectDef> = {
+  school_group: {
+    key: 'school_group', table: schoolGroups,
+    fields: {
+      name: { type: 'text', max: 255, required: true, label: 'Group name' },
+      headOfficeAddress: { type: 'text', max: 500, label: 'Head office address' },
+      websiteDomain: { type: 'domain', label: 'Website' },
+      ...common,
+    },
+    search: ['name', 'websiteDomain'],
+    filters: ['ownerId'],
+    title: (r) => String(r.name ?? ''),
+  },
+  school_branch: {
+    key: 'school_branch', table: schoolBranches,
+    fields: {
+      schoolName: { type: 'text', max: 255, required: true, label: 'School name' },
+      branchName: { type: 'text', max: 255, label: 'Branch name' },
+      schoolGroupId: { type: 'ref', ref: 'school_group', label: 'School group' },
+      addressLine1: { type: 'text', max: 255, label: 'Address line 1' },
+      addressLine2: { type: 'text', max: 255, label: 'Address line 2' },
+      locality: { type: 'text', max: 160, label: 'Locality' },
+      city: { type: 'text', max: 120, label: 'City' },
+      district: { type: 'text', max: 120, label: 'District' },
+      state: { type: 'text', max: 120, label: 'State' },
+      pinCode: { type: 'text', max: 10, label: 'PIN code' },
+      country: { type: 'text', max: 2, label: 'Country' },
+      phone: { type: 'phone', label: 'Phone' },
+      websiteDomain: { type: 'domain', label: 'Website' },
+      board: { type: 'enum', values: BOARDS, label: 'Board' },
+      ...common,
+    },
+    search: ['schoolName', 'branchName', 'city', 'websiteDomain', 'phone', 'pinCode'],
+    filters: ['ownerId', 'schoolGroupId', 'city', 'state', 'board'],
+    title: (r) => [r.schoolName, r.branchName].filter(Boolean).join(', '),
+  },
+  contact: {
+    key: 'contact', table: contacts,
+    fields: {
+      firstName: { type: 'text', max: 120, label: 'First name' },
+      lastName: { type: 'text', max: 120, label: 'Last name' },
+      email: { type: 'email', label: 'Email' },
+      phone: { type: 'phone', label: 'Phone' },
+      mobile: { type: 'phone', label: 'Mobile' },
+      designation: { type: 'enum', values: DESIGNATIONS, label: 'Designation' },
+      lifecycleStage: { type: 'enum', values: LIFECYCLE, label: 'Lifecycle stage' },
+      leadStatus: { type: 'text', max: 40, label: 'Lead status' },
+      primaryBranchId: { type: 'ref', ref: 'school_branch', label: 'Primary school branch' },
+      whatsappConsent: { type: 'enum', values: ['unknown', 'opted_in', 'opted_out'], label: 'WhatsApp consent' },
+      ...common,
+    },
+    search: ['firstName', 'lastName', 'email', 'phone', 'mobile'],
+    filters: ['ownerId', 'primaryBranchId', 'designation', 'lifecycleStage'],
+    title: (r) => [r.firstName, r.lastName].filter(Boolean).join(' ') || String(r.email ?? 'Unnamed contact'),
+  },
+  lead: {
+    key: 'lead', table: leads,
+    fields: {
+      title: { type: 'text', max: 255, required: true, label: 'Title' },
+      contactId: { type: 'ref', ref: 'contact', label: 'Contact' },
+      branchId: { type: 'ref', ref: 'school_branch', label: 'School branch' },
+      productId: { type: 'ref', ref: 'product', label: 'Product of interest' },
+      status: { type: 'enum', values: LEAD_STATUSES, label: 'Status' },
+      disqualifyReason: { type: 'text', max: 255, label: 'Disqualification reason' },
+      ...common,
+    },
+    search: ['title'],
+    filters: ['ownerId', 'status', 'productId', 'contactId', 'branchId'],
+    title: (r) => String(r.title ?? ''),
+  },
+  deal: {
+    key: 'deal', table: deals,
+    fields: {
+      name: { type: 'text', max: 255, required: true, label: 'Deal name' },
+      pipelineId: { type: 'ref', ref: 'pipeline', label: 'Pipeline' },
+      stageId: { type: 'ref', ref: 'stage', label: 'Stage' },
+      amount: { type: 'money', label: 'Amount' },
+      currency: { type: 'enum', values: CURRENCIES, label: 'Currency' },
+      quantity: { type: 'int', label: 'Quantity' },
+      closeDate: { type: 'date', label: 'Close date' },
+      lostReason: { type: 'text', max: 255, label: 'Lost reason' },
+      ...common,
+    },
+    search: ['name'],
+    filters: ['ownerId', 'pipelineId', 'stageId'],
+    title: (r) => String(r.name ?? ''),
+  },
+};
+
+export function objectDef(key: string): ObjectDef {
+  const d = DEFS[key as ObjectKey];
+  if (!d) throw notFound('Unknown record type');
+  return d;
+}
+
+/** Field list for forms (labels, types and allowed values). */
+export function objectFields(key: string) {
+  const d = objectDef(key);
+  return Object.entries(d.fields).map(([name, f]) => ({ name, label: f.label, type: f.type, required: !!f.required, values: f.values ?? null, ref: f.ref ?? null }));
+}
+
+const col = (table: OrgTable, key: string) => (table as unknown as Record<string, MySqlColumn>)[key];
+const cols = (table: OrgTable) => table as unknown as Record<string, MySqlColumn> & { id: MySqlColumn; ownerId: MySqlColumn; deletedAt: MySqlColumn };
+
+// ---------------------------------------------------------------- validation
+
+function normPhone(v: string): string {
+  const s = v.replace(/[\s\-().]/g, '');
+  const e = /^\d{10}$/.test(s) ? `+91${s}` : /^0\d{10}$/.test(s) ? `+91${s.slice(1)}` : /^91\d{10}$/.test(s) ? `+${s}` : s;
+  if (!/^\+[1-9]\d{6,14}$/.test(e)) throw invalid(`"${v}" is not a valid phone number`);
+  return e;
+}
+
+function normDomain(v: string): string {
+  const d = v.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d)) throw invalid(`"${v}" is not a valid website`);
+  return d;
+}
+
+async function refExists(t: TenantDb, ref: NonNullable<Field['ref']>, id: string): Promise<boolean> {
+  if (ref === 'product') return (await t.count(products, eq(products.id, id))) > 0;
+  if (ref === 'pipeline') return (await t.count(pipelines, and(eq(pipelines.id, id), isNull(pipelines.archivedAt)))) > 0;
+  if (ref === 'stage') return (await t.count(pipelineStages, and(eq(pipelineStages.id, id), isNull(pipelineStages.archivedAt)))) > 0;
+  const tb = DEFS[ref].table;
+  return (await t.count(tb, and(eq(cols(tb).id, id), isNull(cols(tb).deletedAt)))) > 0;
+}
+
+/** Checks and cleans the input for this object; unknown keys are refused. */
+async function clean(t: TenantDb, def: ObjectDef, input: Row): Promise<Row> {
+  const out: Row = {};
+  for (const [k, raw] of Object.entries(input ?? {})) {
+    if (k === 'props') {
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw invalid('Custom properties must be an object');
+      out.props = raw;
+      continue;
+    }
+    const f = def.fields[k];
+    if (!f) throw invalid(`Unknown field "${k}"`);
+    if (raw === null || raw === undefined || raw === '') {
+      if (f.required) throw invalid(`${f.label} is required`);
+      out[k] = null;
+      continue;
+    }
+    const v = typeof raw === 'string' ? raw.trim() : raw;
+    switch (f.type) {
+      case 'text':
+        if (typeof v !== 'string') throw invalid(`${f.label} must be text`);
+        if (f.max && v.length > f.max) throw invalid(`${f.label} is longer than ${f.max} characters`);
+        out[k] = v;
+        break;
+      case 'email':
+        if (typeof v !== 'string' || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) throw invalid(`${f.label} is not a valid email`);
+        out[k] = v.toLowerCase();
+        break;
+      case 'phone':
+        out[k] = normPhone(String(v));
+        break;
+      case 'domain':
+        out[k] = normDomain(String(v));
+        break;
+      case 'enum':
+        if (!f.values!.includes(String(v))) throw invalid(`${f.label} must be one of: ${f.values!.join(', ')}`);
+        out[k] = String(v);
+        break;
+      case 'int': {
+        const n = Number(v);
+        if (!Number.isInteger(n) || n < 0) throw invalid(`${f.label} must be a whole number`);
+        out[k] = n;
+        break;
+      }
+      case 'money': {
+        const n = Number(v);
+        if (!Number.isFinite(n) || n < 0) throw invalid(`${f.label} must be a positive amount`);
+        out[k] = Math.round(n * 100) / 100;
+        break;
+      }
+      case 'date':
+        if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v))) throw invalid(`${f.label} must be a date (YYYY-MM-DD)`);
+        out[k] = v;
+        break;
+      case 'user': {
+        const [u] = await t.select(users, eq(users.id, String(v))).limit(1);
+        if (!u || u.status === 'deactivated') throw invalid(`${f.label} must be an active user`);
+        out[k] = u.id;
+        break;
+      }
+      case 'ref':
+        if (!(await refExists(t, f.ref!, String(v)))) throw invalid(`${f.label} was not found`);
+        out[k] = String(v);
+        break;
+    }
+  }
+  if (out.country && typeof out.country === 'string') out.country = out.country.toUpperCase();
+  return out;
+}
+
+// ---------------------------------------------------------------- reading
+
+export interface ListOptions {
+  q?: string; limit?: number; offset?: number; sort?: string; dir?: 'asc' | 'desc';
+  filters?: Record<string, string | undefined>; deleted?: boolean;
+}
+
+/** Record table: search, filter, sort and page, limited to what the actor's role may see. */
+export async function listRecords(t: TenantDb, actor: Actor, key: string, opts: ListOptions = {}) {
+  const def = objectDef(key);
+  const c = cols(def.table);
+  const scope = await requireScope(t, actor, def.key, opts.deleted ? 'delete' : 'view');
+  const parts: (SQL | undefined)[] = [opts.deleted ? isNotNull(c.deletedAt) : isNull(c.deletedAt), await ownerWhere(t, actor, scope, c.ownerId)];
+  const q = opts.q?.trim();
+  if (q) {
+    const term = `%${q.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
+    const digits = q.replace(/\D/g, '');
+    parts.push(or(...def.search.map((s) => like(col(def.table, s), term)), ...(digits.length >= 6 && def.search.some((s) => ['phone', 'mobile'].includes(s)) ? def.search.filter((s) => ['phone', 'mobile'].includes(s)).map((s) => like(col(def.table, s), `%${digits.slice(-10)}%`)) : [])));
+  }
+  for (const [k, v] of Object.entries(opts.filters ?? {})) {
+    if (v === undefined || v === '') continue;
+    if (!def.filters.includes(k)) throw invalid(`Cannot filter on "${k}"`);
+    parts.push(v === 'none' ? isNull(col(def.table, k)) : eq(col(def.table, k), v));
+  }
+  const where = and(...parts.filter(Boolean)) as SQL;
+  const limit = [25, 50, 100, 200].includes(Number(opts.limit)) ? Number(opts.limit) : 50;
+  const offset = Math.max(0, Number(opts.offset) || 0);
+  const sortKey = opts.sort && (def.fields[opts.sort] || ['createdAt', 'updatedAt'].includes(opts.sort)) ? opts.sort : 'updatedAt';
+  const order = (opts.dir === 'asc' ? asc : desc)(col(def.table, sortKey));
+  const [rows, total] = await Promise.all([
+    t.select(def.table, where).orderBy(order, asc(c.id)).limit(limit).offset(offset),
+    t.count(def.table, where),
+  ]);
+  const out = (rows as Row[]).map(publicRow);
+  return { rows: out, total, limit, offset, refs: await refsFor(t, out) };
+}
+
+export async function getRecord(t: TenantDb, actor: Actor, key: string, id: string) {
+  const def = objectDef(key);
+  const row = await loadVisible(t, actor, def, id);
+  const related = await relatedFor(t, actor, def.key, row);
+  const editScope = await scopeFor(t, actor, def.key, 'edit');
+  const deleteScope = await scopeFor(t, actor, def.key, 'delete');
+  const ownerId = row.ownerId as string | null;
+  return {
+    record: row,
+    title: def.title(row),
+    can: { edit: await ownerInScope(t, actor, editScope, ownerId), delete: await ownerInScope(t, actor, deleteScope, ownerId) },
+    related,
+    refs: await refsFor(t, [row, ...Object.values(related).flatMap((v) => (Array.isArray(v) ? (v as Row[]) : []))]),
+  };
+}
+
+async function loadVisible(t: TenantDb, actor: Actor, def: ObjectDef, id: string): Promise<Row> {
+  const c = cols(def.table);
+  const scope = await requireScope(t, actor, def.key, 'view');
+  const [row] = await t.select(def.table, and(eq(c.id, id), isNull(c.deletedAt), await ownerWhere(t, actor, scope, c.ownerId))).limit(1);
+  if (!row) throw notFound();
+  return publicRow(row as Row);
+}
+
+function publicRow(r: Row): Row {
+  const { orgId: _o, ...rest } = r;
+  return rest;
+}
+
+/** Names for every id a screen needs to show (owners, branches, groups, contacts, products, pipelines, stages). */
+async function refsFor(t: TenantDb, rows: Row[]) {
+  const pick = (...keys: string[]) => [...new Set(rows.flatMap((r) => keys.map((k) => r[k]).filter((v): v is string => typeof v === 'string')))];
+  const userIds = pick('ownerId', 'createdBy', 'updatedBy', 'changedBy');
+  const branchIds = pick('primaryBranchId', 'branchId', 'toBranchId');
+  const groupIds = pick('schoolGroupId');
+  const contactIds = pick('contactId');
+  const productIds = pick('productId');
+  const dealIds = pick('convertedDealId');
+  const [us, bs, gs, cs, ps, ds, pls, sts] = await Promise.all([
+    userIds.length ? t.select(users, inArray(users.id, userIds)) : [],
+    branchIds.length ? t.select(schoolBranches, inArray(schoolBranches.id, branchIds)) : [],
+    groupIds.length ? t.select(schoolGroups, inArray(schoolGroups.id, groupIds)) : [],
+    contactIds.length ? t.select(contacts, inArray(contacts.id, contactIds)) : [],
+    productIds.length ? t.select(products, inArray(products.id, productIds)) : [],
+    dealIds.length ? t.select(deals, inArray(deals.id, dealIds)) : [],
+    t.select(pipelines),
+    t.select(pipelineStages),
+  ]);
+  const m = <T,>(list: T[], f: (x: T) => [string, string]) => Object.fromEntries(list.map(f));
+  return {
+    users: m(us, (u) => [u.id, u.name]),
+    school_branch: m(bs, (b) => [b.id, DEFS.school_branch.title(b as Row)]),
+    school_group: m(gs, (g) => [g.id, g.name]),
+    contact: m(cs, (c) => [c.id, DEFS.contact.title(c as Row)]),
+    product: m(ps, (p) => [p.id, p.name]),
+    deal: m(ds, (d) => [d.id, d.name]),
+    pipeline: m(pls, (p) => [p.id, p.name]),
+    stage: m(sts, (s) => [s.id, s.name]),
+  };
+}
+
+/** Linked records shown on the right of a record page. Deals are limited to what the actor may see. */
+async function relatedFor(t: TenantDb, actor: Actor, key: ObjectKey, row: Row): Promise<Record<string, unknown>> {
+  const id = row.id as string;
+  const visibleDeals = async (ids: string[]) => {
+    if (ids.length === 0) return [];
+    const scope = await scopeFor(t, actor, 'deal', 'view');
+    if (scope === 'none') return [];
+    return (await t.select(deals, and(inArray(deals.id, ids), isNull(deals.deletedAt), await ownerWhere(t, actor, scope, deals.ownerId))).orderBy(desc(deals.updatedAt)).limit(50)).map((d) => publicRow(d as Row));
+  };
+  const links = async (where: SQL) => t.select(associations, and(where, isNull(associations.deletedAt)));
+  const live = <T extends OrgTable>(tb: T, where: SQL) => t.select(tb, and(where, isNull(cols(tb).deletedAt))).limit(50);
+  const types = await t.select(associationTypes);
+  const label = (typeId: string) => types.find((x) => x.id === typeId)?.label ?? '';
+
+  if (key === 'school_group') {
+    const branches = (await live(schoolBranches, eq(schoolBranches.schoolGroupId, id))) as Row[];
+    const branchIds = branches.map((b) => b.id as string);
+    const dealLinks = await links(or(and(eq(associations.toType, 'school_group'), eq(associations.toId, id)), branchIds.length ? and(eq(associations.toType, 'school_branch'), inArray(associations.toId, branchIds)) : undefined) as SQL);
+    const branchContacts = branchIds.length ? ((await live(contacts, inArray(contacts.primaryBranchId, branchIds))) as Row[]) : [];
+    return { branches: branches.map(publicRow), contacts: branchContacts.map(publicRow), deals: await visibleDeals([...new Set(dealLinks.filter((l) => l.fromType === 'deal').map((l) => l.fromId))]) };
+  }
+  if (key === 'school_branch') {
+    const dealLinks = await links(and(eq(associations.fromType, 'deal'), eq(associations.toType, 'school_branch'), eq(associations.toId, id)) as SQL);
+    const otherContacts = await links(and(eq(associations.fromType, 'contact'), eq(associations.toType, 'school_branch'), eq(associations.toId, id)) as SQL);
+    const cs = (await live(contacts, or(eq(contacts.primaryBranchId, id), otherContacts.length ? inArray(contacts.id, otherContacts.map((l) => l.fromId)) : undefined) as SQL)) as Row[];
+    return {
+      contacts: cs.map((c) => ({ ...publicRow(c), linkLabel: c.primaryBranchId === id ? 'Primary' : label(otherContacts.find((l) => l.fromId === c.id)?.associationTypeId ?? '') })),
+      leads: ((await live(leads, eq(leads.branchId, id))) as Row[]).map(publicRow),
+      deals: await visibleDeals(dealLinks.map((l) => l.fromId)),
+    };
+  }
+  if (key === 'contact') {
+    const dealLinks = await links(and(eq(associations.fromType, 'deal'), eq(associations.toType, 'contact'), eq(associations.toId, id)) as SQL);
+    const branchLinks = await links(and(eq(associations.fromType, 'contact'), eq(associations.fromId, id)) as SQL);
+    const otherBranches = branchLinks.length ? ((await live(schoolBranches, inArray(schoolBranches.id, branchLinks.map((l) => l.toId)))) as Row[]) : [];
+    return {
+      branches: otherBranches.map((b) => ({ ...publicRow(b), linkId: branchLinks.find((l) => l.toId === b.id)?.id, linkLabel: label(branchLinks.find((l) => l.toId === b.id)?.associationTypeId ?? '') })),
+      leads: ((await live(leads, eq(leads.contactId, id))) as Row[]).map(publicRow),
+      deals: (await visibleDeals(dealLinks.map((l) => l.fromId))).map((d) => ({ ...d, linkLabel: label(dealLinks.find((l) => l.fromId === d.id)?.associationTypeId ?? '') })),
+    };
+  }
+  if (key === 'lead') {
+    return { deals: await visibleDeals(row.convertedDealId ? [row.convertedDealId as string] : []) };
+  }
+  // deal
+  const out = await links(and(eq(associations.fromType, 'deal'), eq(associations.fromId, id)) as SQL);
+  const bIds = out.filter((l) => l.toType === 'school_branch').map((l) => l.toId);
+  const cIds = out.filter((l) => l.toType === 'contact').map((l) => l.toId);
+  const gIds = out.filter((l) => l.toType === 'school_group').map((l) => l.toId);
+  const withLink = (r: Row) => { const l = out.find((x) => x.toId === r.id); return { ...publicRow(r), linkId: l?.id, linkLabel: label(l?.associationTypeId ?? ''), isPrimary: l?.isPrimary ?? false }; };
+  return {
+    branches: bIds.length ? ((await live(schoolBranches, inArray(schoolBranches.id, bIds))) as Row[]).map(withLink) : [],
+    contacts: cIds.length ? ((await live(contacts, inArray(contacts.id, cIds))) as Row[]).map(withLink) : [],
+    groups: gIds.length ? ((await live(schoolGroups, inArray(schoolGroups.id, gIds))) as Row[]).map(withLink) : [],
+    stageHistory: await t.select(dealStageHistory, eq(dealStageHistory.dealId, id)).orderBy(asc(dealStageHistory.enteredAt)),
+  };
+}
+
+/** Possible duplicates before creating a contact (email or phone) or a branch (website or name + PIN). */
+export async function findDuplicates(t: TenantDb, actor: Actor, key: string, input: Row) {
+  const def = objectDef(key);
+  await requireScope(t, actor, def.key, 'view');
+  const c = cols(def.table);
+  const conds: SQL[] = [];
+  if (def.key === 'contact') {
+    if (input.email) conds.push(eq(contacts.email, String(input.email).trim().toLowerCase()));
+    for (const k of ['phone', 'mobile']) {
+      if (!input[k]) continue;
+      try { const p = normPhone(String(input[k])); conds.push(eq(contacts.phone, p), eq(contacts.mobile, p)); } catch { /* not a phone yet */ }
+    }
+  } else if (def.key === 'school_branch' || def.key === 'school_group') {
+    if (input.websiteDomain) { try { conds.push(eq(c.websiteDomain, normDomain(String(input.websiteDomain)))); } catch { /* not a domain yet */ } }
+    if (def.key === 'school_branch' && input.schoolName && input.pinCode) conds.push(and(eq(schoolBranches.schoolName, String(input.schoolName).trim()), eq(schoolBranches.pinCode, String(input.pinCode).trim())) as SQL);
+  }
+  if (conds.length === 0) return [];
+  const rows = (await t.select(def.table, and(isNull(c.deletedAt), or(...conds))).limit(10)) as Row[];
+  return rows.map((r) => ({ id: r.id, title: def.title(r) }));
+}
+
+// ---------------------------------------------------------------- writing
+
+interface WriteOpts { source?: ChangeSource }
+
+export async function createRecord(t: TenantDb, actor: Actor, key: string, input: Row, opts: WriteOpts = {}) {
+  const def = objectDef(key);
+  const scope = await requireScope(t, actor, def.key, 'create');
+  // Deals take a primary branch and contacts as links; other records keep branchId as a normal field.
+  const { contactIds, branchId, ...dealFields } = input ?? {};
+  const data = await clean(t, def, def.key === 'deal' ? dealFields : input ?? {});
+  for (const [k, f] of Object.entries(def.fields)) if (f.required && (data[k] === undefined || data[k] === null)) throw invalid(`${f.label} is required`);
+  if (data.ownerId === undefined) data.ownerId = actor.userId;
+  if (!(await ownerInScope(t, actor, scope, data.ownerId as string | null))) throw forbidden('You can only create records you own');
+  if (def.key === 'contact' && !data.firstName && !data.lastName && !data.email) throw invalid('Enter a name or an email');
+  if (def.key === 'lead') await checkLeadStatus(data, {});
+  if (def.key === 'deal') await prepareDeal(t, data, null);
+  const id = newId();
+  const now = new Date();
+  await t.transaction(async (tx) => {
+    try {
+      await tx.insert(def.table, { ...data, id, originalSource: data.originalSource ?? (opts.source === 'import' ? 'Import' : opts.source === 'api' ? 'API' : 'Manual'), createdBy: actor.userId, updatedBy: actor.userId, createdAt: now, updatedAt: now });
+    } catch (e) { throw duplicateError(e, def.key); }
+    if (def.key === 'deal') {
+      await tx.insert(dealStageHistory, { id: newId(), dealId: id, pipelineId: data.pipelineId, toStageId: data.stageId, enteredAt: now, changedBy: actor.userId });
+      if (branchId) await linkInTx(tx, actor, 'deal', id, '00000000-0000-7000-8000-000000000611', String(branchId), true);
+      for (const cid of Array.isArray(contactIds) ? contactIds : []) await linkInTx(tx, actor, 'deal', id, '00000000-0000-7000-8000-000000000625', String(cid), false);
+    }
+    if (def.key === 'school_branch' && data.schoolGroupId) await recountBranches(tx, [data.schoolGroupId as string]);
+    await writeAudit(tx, { actorType: 'user', actorId: actor.userId, action: 'record.create', objectType: def.key, recordId: id, details: { title: def.title(data), source: opts.source ?? 'ui' } });
+  });
+  return id;
+}
+
+export async function updateRecord(t: TenantDb, actor: Actor, key: string, id: string, input: Row, opts: WriteOpts = {}) {
+  const def = objectDef(key);
+  const before = await loadVisible(t, actor, def, id);
+  const scope = await scopeFor(t, actor, def.key, 'edit');
+  if (!(await ownerInScope(t, actor, scope, before.ownerId as string | null))) throw forbidden('You cannot edit this record');
+  const data = await clean(t, def, input);
+  if ('originalSource' in data || 'originalSourceDetail' in data) {
+    if ((await scopeFor(t, actor, def.key, 'manage')) === 'none') throw forbidden('Only an admin can change the original source');
+  }
+  if ('ownerId' in data && !(await ownerInScope(t, actor, scope, data.ownerId as string | null))) throw forbidden('You cannot give this record to that owner');
+  if (def.key === 'contact') {
+    const merged = { ...before, ...data };
+    if (!merged.firstName && !merged.lastName && !merged.email) throw invalid('Enter a name or an email');
+  }
+  if (def.key === 'lead') {
+    if ('status' in data && before.convertedDealId && data.status !== 'qualified') throw conflict('This lead was converted to a deal and stays qualified');
+    await checkLeadStatus(data, before);
+  }
+  const stageMove = def.key === 'deal' ? await prepareDeal(t, data, before) : null;
+  const changed = Object.keys(data).filter((k) => JSON.stringify(data[k] ?? null) !== JSON.stringify(normalise(before[k])));
+  if (changed.length === 0) return { changed: [] };
+  const now = new Date();
+  await t.transaction(async (tx) => {
+    const set: Row = { updatedBy: actor.userId, updatedAt: now };
+    for (const k of changed) set[k] = data[k];
+    for (const k of ['probability', 'amountInr', 'stageEnteredAt', 'closedAt']) if (k in data) set[k] = data[k];
+    try { await tx.update(def.table, set, eq(cols(def.table).id, id)); } catch (e) { throw duplicateError(e, def.key); }
+    await tx.insert(propertyHistory, changed.map((k) => ({ objectType: def.key, recordId: id, propertyKey: k, oldValue: normalise(before[k]) ?? null, newValue: data[k] ?? null, changedBy: actor.userId, changeSource: opts.source ?? 'ui', changedAt: now })));
+    if (stageMove) {
+      await tx.update(dealStageHistory, { exitedAt: now }, and(eq(dealStageHistory.dealId, id), isNull(dealStageHistory.exitedAt)) as SQL);
+      await tx.insert(dealStageHistory, { id: newId(), dealId: id, pipelineId: data.pipelineId ?? before.pipelineId, fromStageId: before.stageId, toStageId: data.stageId, enteredAt: now, changedBy: actor.userId });
+    }
+    if (def.key === 'school_branch' && changed.includes('schoolGroupId')) await recountBranches(tx, [before.schoolGroupId as string, data.schoolGroupId as string].filter(Boolean));
+    await writeAudit(tx, { actorType: 'user', actorId: actor.userId, action: 'record.update', objectType: def.key, recordId: id, details: { fields: changed, source: opts.source ?? 'ui' } });
+  });
+  return { changed };
+}
+
+/** Moves a record to the recycle bin (kept 90 days, FR-RC-7). */
+export async function deleteRecord(t: TenantDb, actor: Actor, key: string, id: string) {
+  const def = objectDef(key);
+  const before = await loadVisible(t, actor, def, id);
+  const scope = await scopeFor(t, actor, def.key, 'delete');
+  if (!(await ownerInScope(t, actor, scope, before.ownerId as string | null))) throw forbidden('You cannot delete this record');
+  await t.transaction(async (tx) => {
+    await tx.update(def.table, { deletedAt: new Date(), updatedBy: actor.userId }, eq(cols(def.table).id, id));
+    if (def.key === 'school_branch' && before.schoolGroupId) await recountBranches(tx, [before.schoolGroupId as string]);
+    await writeAudit(tx, { actorType: 'user', actorId: actor.userId, action: 'record.delete', objectType: def.key, recordId: id, details: { title: def.title(before) } });
+  });
+}
+
+export async function restoreRecord(t: TenantDb, actor: Actor, key: string, id: string) {
+  const def = objectDef(key);
+  const c = cols(def.table);
+  const scope = await requireScope(t, actor, def.key, 'delete');
+  const [row] = (await t.select(def.table, and(eq(c.id, id), isNotNull(c.deletedAt))).limit(1)) as Row[];
+  if (!row || !(await ownerInScope(t, actor, scope, row.ownerId as string | null))) throw notFound();
+  await t.transaction(async (tx) => {
+    try { await tx.update(def.table, { deletedAt: null, updatedBy: actor.userId }, eq(c.id, id)); } catch (e) { throw duplicateError(e, def.key); }
+    if (def.key === 'school_branch' && row.schoolGroupId) await recountBranches(tx, [row.schoolGroupId as string]);
+    await writeAudit(tx, { actorType: 'user', actorId: actor.userId, action: 'record.restore', objectType: def.key, recordId: id });
+  });
+}
+
+/** Who changed what and when, for the record page. */
+export async function recordHistory(t: TenantDb, actor: Actor, key: string, id: string) {
+  const def = objectDef(key);
+  await loadVisible(t, actor, def, id);
+  const rows = await t.select(propertyHistory, and(eq(propertyHistory.objectType, def.key), eq(propertyHistory.recordId, id)) as SQL).orderBy(desc(propertyHistory.changedAt)).limit(200);
+  return { rows, refs: await refsFor(t, rows as unknown as Row[]) };
+}
+
+function normalise(v: unknown) {
+  if (v instanceof Date) return v.toISOString();
+  return v === undefined ? null : v;
+}
+
+function duplicateError(e: unknown, key: ObjectKey): Error {
+  const err = e as { code?: string; cause?: { code?: string } };
+  if (err?.code === 'ER_DUP_ENTRY' || err?.cause?.code === 'ER_DUP_ENTRY') {
+    return conflict(key === 'contact' ? 'A contact with this email already exists' : 'This school branch already exists (same name, branch and PIN code)');
+  }
+  return e as Error;
+}
+
+async function checkLeadStatus(data: Row, before: Row) {
+  const status = (data.status ?? before.status) as string | undefined;
+  const reason = 'disqualifyReason' in data ? data.disqualifyReason : before.disqualifyReason;
+  if (status === 'disqualified' && !reason) throw invalid('Give a reason for disqualifying this lead');
+}
+
+async function recountBranches(t: TenantDb, groupIds: string[]) {
+  for (const g of new Set(groupIds)) {
+    const n = await t.count(schoolBranches, and(eq(schoolBranches.schoolGroupId, g), isNull(schoolBranches.deletedAt)) as SQL);
+    await t.update(schoolGroups, { branchCount: n }, eq(schoolGroups.id, g));
+  }
+}
+
+/**
+ * Deal rules (FR-DL-3 and PRD section 3): stage belongs to the pipeline, probability comes from the
+ * stage, Closed lost needs a reason, Closed won needs amount and close date, INR amount kept up to date.
+ * Returns true when the deal changes stage.
+ */
+async function prepareDeal(t: TenantDb, data: Row, before: Row | null): Promise<boolean> {
+  const pipelineId = (data.pipelineId ?? before?.pipelineId) as string | undefined;
+  let stageId = (data.stageId ?? before?.stageId) as string | undefined;
+  if (!pipelineId) throw invalid('Choose a pipeline');
+  const pipelineChanged = !!before && 'pipelineId' in data && data.pipelineId !== before.pipelineId;
+  if (!stageId || (pipelineChanged && !('stageId' in data))) {
+    const [first] = await t.select(pipelineStages, and(eq(pipelineStages.pipelineId, pipelineId), isNull(pipelineStages.archivedAt), eq(pipelineStages.state, 'open')) as SQL).orderBy(asc(pipelineStages.position)).limit(1);
+    if (!first) throw invalid('This pipeline has no open stage');
+    stageId = first.id;
+    data.stageId = stageId;
+  }
+  if (!pipelineId || !stageId) throw invalid('Choose a stage');
+  const [stage] = await t.select(pipelineStages, eq(pipelineStages.id, stageId)).limit(1);
+  if (!stage || stage.pipelineId !== pipelineId || stage.archivedAt) throw invalid('That stage is not in this pipeline');
+  const moved = !before || stageId !== before.stageId;
+  const merged = { ...(before ?? {}), ...data };
+  if (stage.state === 'lost' && !merged.lostReason) throw invalid('Give a lost reason to move a deal to Closed lost');
+  if (stage.state === 'won' && (merged.amount === null || merged.amount === undefined || !merged.closeDate)) throw invalid('Add the amount and close date to move a deal to Closed won');
+  if (moved) {
+    data.probability = stage.probability;
+    data.stageEnteredAt = new Date();
+    data.closedAt = stage.state === 'open' ? null : new Date();
+  }
+  if (!before || 'amount' in data || 'currency' in data) {
+    const currency = (merged.currency ?? 'INR') as string;
+    const amount = merged.amount as number | null | undefined;
+    const rates = ((await t.org())?.settings?.fxRates ?? {}) as Record<string, number>;
+    data.amountInr = amount === null || amount === undefined ? null : currency === 'INR' ? amount : rates[currency] ? Math.round(amount * rates[currency] * 100) / 100 : null;
+  }
+  return !!before && moved;
+}
+
+// ---------------------------------------------------------------- links (associations)
+
+const LINKABLE: Record<string, ObjectKey> = { school_branch: 'school_branch', contact: 'contact', school_group: 'school_group' };
+
+export async function linkTypes(t: TenantDb) {
+  return (await t.select(associationTypes)).map((a) => ({ id: a.id, fromType: a.fromType, toType: a.toType, label: a.label }));
+}
+
+async function linkInTx(t: TenantDb, actor: Actor, fromType: ObjectKey, fromId: string, typeId: string, toId: string, isPrimary: boolean) {
+  const [type] = await t.select(associationTypes, eq(associationTypes.id, typeId)).limit(1);
+  if (!type || type.fromType !== fromType) throw invalid('Unknown link label');
+  const toKey = LINKABLE[type.toType];
+  if (!toKey || !(await refExists(t, toKey, toId))) throw invalid('The linked record was not found');
+  if (type.maxPerFrom) {
+    const n = await t.count(associations, and(eq(associations.associationTypeId, typeId), eq(associations.fromId, fromId), isNull(associations.deletedAt)) as SQL);
+    if (n >= type.maxPerFrom) throw conflict(`Only ${type.maxPerFrom} "${type.label}" link allowed`);
+  }
+  const id = newId();
+  try {
+    await t.insert(associations, { id, associationTypeId: typeId, fromType, fromId, toType: type.toType, toId, isPrimary, createdBy: actor.userId });
+  } catch (e) {
+    const err = e as { code?: string; cause?: { code?: string } };
+    if (err?.code === 'ER_DUP_ENTRY' || err?.cause?.code === 'ER_DUP_ENTRY') throw conflict('These records are already linked with this label');
+    throw e;
+  }
+  return id;
+}
+
+/** Links a deal or contact to another record with a label; needs edit rights on the record it starts from. */
+export async function addLink(t: TenantDb, actor: Actor, fromKey: string, fromId: string, input: { typeId: string; toId: string }) {
+  const def = objectDef(fromKey);
+  const from = await loadVisible(t, actor, def, fromId);
+  if (!(await ownerInScope(t, actor, await scopeFor(t, actor, def.key, 'edit'), from.ownerId as string | null))) throw forbidden('You cannot edit this record');
+  return t.transaction(async (tx) => {
+    const [type] = await tx.select(associationTypes, eq(associationTypes.id, String(input.typeId))).limit(1);
+    const id = await linkInTx(tx, actor, def.key, fromId, String(input.typeId), String(input.toId), type?.label === 'Primary');
+    await writeAudit(tx, { actorType: 'user', actorId: actor.userId, action: 'link.add', objectType: def.key, recordId: fromId, details: { linkId: id, typeId: input.typeId, toId: input.toId } });
+    return id;
+  });
+}
+
+export async function removeLink(t: TenantDb, actor: Actor, fromKey: string, fromId: string, linkId: string) {
+  const def = objectDef(fromKey);
+  const from = await loadVisible(t, actor, def, fromId);
+  if (!(await ownerInScope(t, actor, await scopeFor(t, actor, def.key, 'edit'), from.ownerId as string | null))) throw forbidden('You cannot edit this record');
+  const [link] = await t.select(associations, and(eq(associations.id, linkId), eq(associations.fromId, fromId), isNull(associations.deletedAt)) as SQL).limit(1);
+  if (!link) throw notFound('Link not found');
+  await t.update(associations, { deletedAt: new Date() }, eq(associations.id, linkId));
+  await writeAudit(t, { actorType: 'user', actorId: actor.userId, action: 'link.remove', objectType: def.key, recordId: fromId, details: { linkId } });
+}
+
+// ---------------------------------------------------------------- leads
+
+/** Qualifying a lead creates a deal linked to its contact and school branch (FR-DL-1). */
+export async function convertLead(t: TenantDb, actor: Actor, leadId: string, input: { pipelineId?: string; name?: string; amount?: number | string | null } = {}) {
+  const lead = await loadVisible(t, actor, DEFS.lead, leadId);
+  if (!(await ownerInScope(t, actor, await scopeFor(t, actor, 'lead', 'edit'), lead.ownerId as string | null))) throw forbidden('You cannot edit this lead');
+  if (lead.convertedDealId) throw conflict('This lead is already converted', { dealId: lead.convertedDealId });
+  if (lead.status === 'disqualified') throw conflict('A disqualified lead cannot be converted');
+  let pipelineId = input.pipelineId;
+  if (!pipelineId && lead.productId) {
+    const [p] = await t.select(pipelines, and(eq(pipelines.productId, lead.productId as string), isNull(pipelines.archivedAt)) as SQL).orderBy(asc(pipelines.position)).limit(1);
+    pipelineId = p?.id;
+  }
+  if (!pipelineId) throw invalid('Choose a pipeline for the new deal');
+  const dealScope = await requireScope(t, actor, 'deal', 'create');
+  const ownerId = (lead.ownerId as string | null) ?? actor.userId;
+  const dealOwner = (await ownerInScope(t, actor, dealScope, ownerId)) ? ownerId : actor.userId;
+  const dealId = await createRecord(t, actor, 'deal', {
+    name: input.name || lead.title, pipelineId, ownerId: dealOwner,
+    amount: input.amount ?? null,
+    originalSource: lead.originalSource, originalSourceDetail: lead.originalSourceDetail ?? null,
+    branchId: lead.branchId ?? undefined, contactIds: lead.contactId ? [lead.contactId] : [],
+  });
+  const now = new Date();
+  await t.update(leads, { status: 'qualified', convertedDealId: dealId, convertedAt: now, updatedBy: actor.userId, updatedAt: now }, eq(leads.id, leadId));
+  await t.insert(propertyHistory, [
+    { objectType: 'lead', recordId: leadId, propertyKey: 'status', oldValue: lead.status, newValue: 'qualified', changedBy: actor.userId, changeSource: 'ui', changedAt: now },
+    { objectType: 'lead', recordId: leadId, propertyKey: 'convertedDealId', oldValue: null, newValue: dealId, changedBy: actor.userId, changeSource: 'ui', changedAt: now },
+  ]);
+  await writeAudit(t, { actorType: 'user', actorId: actor.userId, action: 'lead.convert', objectType: 'lead', recordId: leadId, details: { dealId } });
+  return dealId;
+}

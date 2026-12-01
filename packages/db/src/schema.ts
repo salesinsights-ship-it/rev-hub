@@ -1,8 +1,9 @@
-// Drizzle definitions for the tables used so far (Stage 6: tenancy, users, access, sign-in, audit).
+// Drizzle definitions for the tables used so far (Stage 6: tenancy, users, access, sign-in, audit;
+// Stage 7: school groups and branches, contacts, leads, deals, pipelines, associations, history).
 // The full approved schema lives in migrations/0000_baseline.sql; later stages add definitions here
 // as they start using more tables. Property keys are what the code uses; strings are column names.
 import {
-  mysqlTable, char, varchar, json, datetime, boolean, mysqlEnum, bigint, text, primaryKey,
+  mysqlTable, char, varchar, json, datetime, boolean, mysqlEnum, bigint, text, primaryKey, int, decimal, date,
 } from 'drizzle-orm/mysql-core';
 
 const id = (name = 'id') => char(name, { length: 36 });
@@ -116,4 +117,193 @@ export const auditLog = mysqlTable('audit_log', {
   details: json('details').$type<Record<string, unknown>>(),
   ip: varchar('ip', { length: 45 }),
   at: ts('at').notNull().$defaultFn(() => new Date()),
+});
+
+export const teams = mysqlTable('teams', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  name: varchar('name', { length: 120 }).notNull(),
+  managerUserId: id('manager_user_id'),
+});
+
+export const teamMembers = mysqlTable('team_members', {
+  orgId: id('org_id').notNull(),
+  teamId: id('team_id').notNull(),
+  userId: id('user_id').notNull(),
+}, (t) => [primaryKey({ columns: [t.teamId, t.userId] })]);
+
+// ---- Stage 7: CRM core ----
+
+const money = (name: string) => decimal(name, { precision: 14, scale: 2, mode: 'number' });
+/** Columns every CRM record carries (owner, custom props, origin source, who/when, recycle bin). */
+const recordCols = () => ({
+  ownerId: id('owner_id'),
+  props: json('props').$type<Record<string, unknown>>().notNull().$defaultFn(() => ({})),
+  originalSource: varchar('original_source', { length: 40 }).notNull().default('Manual'),
+  originalSourceDetail: varchar('original_source_detail', { length: 255 }),
+  latestSource: varchar('latest_source', { length: 40 }),
+  createdBy: id('created_by'),
+  updatedBy: id('updated_by'),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+  updatedAt: ts('updated_at').notNull().$defaultFn(() => new Date()),
+  deletedAt: ts('deleted_at'),
+});
+
+export const products = mysqlTable('products', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  code: varchar('code', { length: 16 }).notNull(),
+  name: varchar('name', { length: 160 }).notNull(),
+  isActive: boolean('is_active').notNull().default(true),
+});
+
+export const pipelines = mysqlTable('pipelines', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  productId: id('product_id').notNull(),
+  name: varchar('name', { length: 120 }).notNull(),
+  position: int('position').notNull().default(0),
+  archivedAt: ts('archived_at'),
+});
+
+export const pipelineStages = mysqlTable('pipeline_stages', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  pipelineId: id('pipeline_id').notNull(),
+  name: varchar('name', { length: 120 }).notNull(),
+  position: int('position').notNull(),
+  probability: decimal('probability', { precision: 5, scale: 2, mode: 'number' }).notNull().default(0),
+  state: mysqlEnum('state', ['open', 'won', 'lost']).notNull().default('open'),
+  requiredProperties: json('required_properties').$type<string[]>().notNull().$defaultFn(() => []),
+  archivedAt: ts('archived_at'),
+});
+
+export const schoolGroups = mysqlTable('school_groups', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  name: varchar('name', { length: 255 }).notNull(),
+  headOfficeAddress: varchar('head_office_address', { length: 500 }),
+  websiteDomain: varchar('website_domain', { length: 255 }),
+  branchCount: int('branch_count').notNull().default(0),
+  ...recordCols(),
+});
+
+export const schoolBranches = mysqlTable('school_branches', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  schoolName: varchar('school_name', { length: 255 }).notNull(),
+  branchName: varchar('branch_name', { length: 255 }),
+  schoolGroupId: id('school_group_id'),
+  addressLine1: varchar('address_line1', { length: 255 }),
+  addressLine2: varchar('address_line2', { length: 255 }),
+  locality: varchar('locality', { length: 160 }),
+  city: varchar('city', { length: 120 }),
+  district: varchar('district', { length: 120 }),
+  state: varchar('state', { length: 120 }),
+  pinCode: varchar('pin_code', { length: 10 }),
+  country: char('country', { length: 2 }).notNull().default('IN'),
+  phone: varchar('phone_e164', { length: 20 }),
+  websiteDomain: varchar('website_domain', { length: 255 }),
+  board: varchar('board', { length: 40 }),
+  ...recordCols(),
+});
+
+export const contacts = mysqlTable('contacts', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  firstName: varchar('first_name', { length: 120 }),
+  lastName: varchar('last_name', { length: 120 }),
+  email: varchar('email', { length: 320 }),
+  phone: varchar('phone_e164', { length: 20 }),
+  mobile: varchar('mobile_e164', { length: 20 }),
+  designation: varchar('designation', { length: 80 }),
+  lifecycleStage: varchar('lifecycle_stage', { length: 40 }),
+  leadStatus: varchar('lead_status', { length: 40 }),
+  primaryBranchId: id('primary_branch_id'),
+  whatsappConsent: mysqlEnum('whatsapp_consent', ['unknown', 'opted_in', 'opted_out']).notNull().default('unknown'),
+  lastActivityAt: ts('last_activity_at'),
+  ...recordCols(),
+});
+
+export const leadStatuses = ['new', 'attempting', 'connected', 'qualified', 'disqualified'] as const;
+export const leads = mysqlTable('leads', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  title: varchar('title', { length: 255 }).notNull(),
+  contactId: id('contact_id'),
+  branchId: id('branch_id'),
+  productId: id('product_id'),
+  status: mysqlEnum('status', leadStatuses).notNull().default('new'),
+  disqualifyReason: varchar('disqualify_reason', { length: 255 }),
+  convertedDealId: id('converted_deal_id'),
+  convertedAt: ts('converted_at'),
+  ...recordCols(),
+});
+
+export const deals = mysqlTable('deals', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  name: varchar('name', { length: 255 }).notNull(),
+  pipelineId: id('pipeline_id').notNull(),
+  stageId: id('stage_id').notNull(),
+  amount: money('amount'),
+  currency: char('currency', { length: 3 }).notNull().default('INR'),
+  amountInr: money('amount_inr'),
+  quantity: int('quantity'),
+  closeDate: date('close_date', { mode: 'string' }),
+  probability: decimal('probability', { precision: 5, scale: 2, mode: 'number' }),
+  lostReason: varchar('lost_reason', { length: 255 }),
+  stageEnteredAt: ts('stage_entered_at').notNull().$defaultFn(() => new Date()),
+  closedAt: ts('closed_at'),
+  ...recordCols(),
+});
+
+export const associationTypes = mysqlTable('association_types', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  fromType: varchar('from_type', { length: 64 }).notNull(),
+  toType: varchar('to_type', { length: 64 }).notNull(),
+  label: varchar('label', { length: 80 }).notNull(),
+  inverseLabel: varchar('inverse_label', { length: 80 }).notNull(),
+  maxPerFrom: int('max_per_from'),
+  isSystem: boolean('is_system').notNull().default(false),
+});
+
+export const associations = mysqlTable('associations', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  associationTypeId: id('association_type_id').notNull(),
+  fromType: varchar('from_type', { length: 64 }).notNull(),
+  fromId: id('from_id').notNull(),
+  toType: varchar('to_type', { length: 64 }).notNull(),
+  toId: id('to_id').notNull(),
+  isPrimary: boolean('is_primary').notNull().default(false),
+  createdBy: id('created_by'),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+  deletedAt: ts('deleted_at'),
+});
+
+export const propertyHistory = mysqlTable('property_history', {
+  id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().notNull(),
+  orgId: id('org_id').notNull(),
+  objectType: varchar('object_type', { length: 64 }).notNull(),
+  recordId: id('record_id').notNull(),
+  propertyKey: varchar('property_key', { length: 64 }).notNull(),
+  oldValue: json('old_value'),
+  newValue: json('new_value'),
+  changedBy: id('changed_by'),
+  changeSource: mysqlEnum('change_source', ['ui', 'import', 'workflow', 'api', 'agent', 'system']).notNull(),
+  changedAt: ts('changed_at').notNull().$defaultFn(() => new Date()),
+});
+
+export const dealStageHistory = mysqlTable('deal_stage_history', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  dealId: id('deal_id').notNull(),
+  pipelineId: id('pipeline_id').notNull(),
+  fromStageId: id('from_stage_id'),
+  toStageId: id('to_stage_id').notNull(),
+  enteredAt: ts('entered_at').notNull().$defaultFn(() => new Date()),
+  exitedAt: ts('exited_at'),
+  changedBy: id('changed_by'),
 });

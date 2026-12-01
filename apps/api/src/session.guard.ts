@@ -1,6 +1,6 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Inject, Injectable, SetMetadata, UnauthorizedException, createParamDecorator } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { TenantDb, getMe, type Db } from '@crm/db';
+import { TenantDb, actorOf, getMe, scopeFor, type Action, type Actor, type Db } from '@crm/db';
 import { DB, SESSIONS, type RequestContext, type SessionReader } from './tokens';
 
 export const PUBLIC = 'crm:public';
@@ -9,8 +9,11 @@ export const ROLES = 'crm:roles';
 export const Public = () => SetMetadata(PUBLIC, true);
 /** Route needs one of these roles. */
 export const Roles = (...roles: string[]) => SetMetadata(ROLES, roles);
+export const CAN = 'crm:can';
+/** Route needs this permission (any scope) from the role_permissions table. */
+export const Can = (objectKey: string, action: Action) => SetMetadata(CAN, { objectKey, action });
 
-export interface CrmRequest { headers: Record<string, string | string[] | undefined>; ctx?: RequestContext; tenant?: TenantDb; role?: string | null }
+export interface CrmRequest { headers: Record<string, string | string[] | undefined>; ctx?: RequestContext; tenant?: TenantDb; role?: string | null; actor?: Actor }
 
 /** Every route is private unless marked @Public(). Sets req.ctx and an org-scoped req.tenant. */
 @Injectable()
@@ -33,11 +36,15 @@ export class SessionGuard implements CanActivate {
     req.ctx = ctx;
     req.tenant = tenant;
     req.role = me.role;
+    req.actor = await actorOf(tenant, ctx.userId);
     const needed = this.reflector.getAllAndOverride<string[] | undefined>(ROLES, handlers);
     if (needed && !needed.includes(me.role ?? '')) throw new ForbiddenException('Your role cannot do this');
+    const can = this.reflector.getAllAndOverride<{ objectKey: string; action: Action } | undefined>(CAN, handlers);
+    if (can && (await scopeFor(tenant, req.actor, can.objectKey, can.action)) === 'none') throw new ForbiddenException('Your role cannot do this');
     return true;
   }
 }
 
 export const Ctx = createParamDecorator((_: unknown, c: ExecutionContext) => c.switchToHttp().getRequest<CrmRequest>().ctx!);
 export const Tenant = createParamDecorator((_: unknown, c: ExecutionContext) => c.switchToHttp().getRequest<CrmRequest>().tenant!);
+export const Act = createParamDecorator((_: unknown, c: ExecutionContext) => c.switchToHttp().getRequest<CrmRequest>().actor!);

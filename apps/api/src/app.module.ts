@@ -1,7 +1,8 @@
 import { Module, type DynamicModule } from '@nestjs/common';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { CrmErrorFilter } from './errors';
 import type { Db } from '@crm/db';
-import { HealthController, MeController, UsersController } from './controllers';
+import { HealthController, MeController, RecordsController, SalesController, UsersController } from './controllers';
 import { SessionGuard } from './session.guard';
 import { DB, SESSIONS, type SessionReader } from './tokens';
 
@@ -10,11 +11,12 @@ export class AppModule {
   static create(db: Db, sessions: SessionReader): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, MeController, UsersController],
+      controllers: [HealthController, MeController, UsersController, RecordsController, SalesController],
       providers: [
         { provide: DB, useValue: db },
         { provide: SESSIONS, useValue: sessions },
         { provide: APP_GUARD, useClass: SessionGuard },
+        { provide: APP_FILTER, useClass: CrmErrorFilter },
       ],
     };
   }
