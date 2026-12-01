@@ -1,11 +1,13 @@
 # Live: runs on the free Oracle VM. The database is Oracle MySQL HeatWave (not in this file).
+# Start: docker compose -f deploy/docker-compose.prod.yml up -d --build   (see README, "Deploy")
+name: crm
 services:
   caddy:
     image: caddy:2
     restart: unless-stopped
     ports: ["80:80", "443:443"]
-    environment: { CRM_HOST: "${CRM_HOST}" }
-    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy-data:/data"]
+    environment: { CRM_HOST: "${CRM_HOST}", STAGING_HOST: "${STAGING_HOST:-staging.invalid}" }
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "./sites:/etc/caddy/sites:ro", "caddy-data:/data"]
     depends_on: [web, api]
   api:
     build: { context: .., dockerfile: deploy/Dockerfile.api }
@@ -17,11 +19,15 @@ services:
     restart: unless-stopped
     environment: { API_INTERNAL_URL: "http://api:4000", PORT: "3000", HOSTNAME: "0.0.0.0" }
     mem_limit: 768m
+  # Reserved for background jobs (Stage 9 workflows); nothing uses it yet.
   valkey:
     image: valkey/valkey:8
     restart: unless-stopped
     command: ["valkey-server", "--appendonly", "yes", "--maxmemory", "256mb"]
     volumes: ["valkey-data:/data"]
+networks:
+  default:
+    name: crm-net   # the staging copy joins this network so the one Caddy can serve both
 volumes:
   caddy-data:
   valkey-data:

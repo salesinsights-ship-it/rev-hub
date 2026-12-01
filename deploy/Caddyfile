@@ -14,3 +14,6 @@
 		reverse_proxy web:3000
 	}
 }
+
+# Extra sites, such as the staging copy (copy sites/staging.caddy.example to sites/staging.caddy).
+import sites/*.caddy

@@ -1,0 +1,20 @@
+# Staging: a second copy of the CRM on the same Oracle VM, with its own database schema (crm_staging) and its own
+# .env.staging. Use it to check a branch before merging to main. It never touches the live schema.
+# Start: git checkout <branch> && docker compose -f deploy/docker-compose.staging.yml up -d --build
+# Needs the live stack running first (it joins its network so the live Caddy can serve the staging address).
+name: crm-staging
+services:
+  staging-api:
+    build: { context: .., dockerfile: deploy/Dockerfile.api }
+    restart: unless-stopped
+    env_file: ../.env.staging
+    mem_limit: 768m
+  staging-web:
+    build: { context: .., dockerfile: deploy/Dockerfile.web }
+    restart: unless-stopped
+    environment: { API_INTERNAL_URL: "http://staging-api:4000", PORT: "3000", HOSTNAME: "0.0.0.0" }
+    mem_limit: 512m
+networks:
+  default:
+    name: crm-net
+    external: true

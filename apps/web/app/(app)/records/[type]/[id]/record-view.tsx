@@ -5,6 +5,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { RecordForm } from '@/components/record-form';
 import { RefPicker } from '@/components/ref-picker';
 import { NewTask, TaskRow, type Task } from '@/components/tasks';
+import { OBJECT_ICON } from '@/components/command-palette';
+import { Icon } from '@/components/icons';
+import { Alert, Badge, Button, ButtonLink, Card, EmptyState, PageHeader, Skeleton, toneFor, useFeedback } from '@/components/ui';
 import { isAdminRole, useFields, useMe, type Field } from '@/components/lookups';
 import { api, ApiError } from '@/lib/client';
 import { byKey, bySlug, cell, LEAD_STATUS, money, when, type Refs, type Row } from '@/lib/objects';
@@ -19,6 +22,8 @@ const RELATED: Record<string, { key: string; objectKey: string; label: string }[
   lead: [{ key: 'deals', objectKey: 'deal', label: 'Deal from this lead' }],
   deal: [{ key: 'branches', objectKey: 'school_branch', label: 'School branches' }, { key: 'contacts', objectKey: 'contact', label: 'Contacts' }, { key: 'groups', objectKey: 'school_group', label: 'School groups' }],
 };
+
+const SOURCE: Record<string, string> = { import: 'from an import', bulk: 'bulk edit', api: 'through the API', workflow: 'automation' };
 
 function show(f: Field | undefined, v: unknown, refs: Refs, r: Row): string {
   if (v === null || v === undefined || v === '') return '—';
@@ -42,7 +47,8 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [converting, setConverting] = useState(false);
+  const { toast, confirm } = useFeedback();
 
   const load = useCallback(async () => {
     try {
@@ -55,104 +61,137 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
   }, [slug, id]);
   useEffect(() => { load(); }, [load]);
 
-  if (error && !data) return <><Link href={`/records/${slug}`}>← {o.plural}</Link><p role="alert" className="error">{error}</p></>;
-  if (!data || !fields) return <p className="muted">Loading…</p>;
+  if (error && !data) return (
+    <>
+      <PageHeader back={{ href: `/records/${slug}`, label: o.plural }} title={o.singular} />
+      <Card><EmptyState icon="alert" title="Can't open this record" action={<ButtonLink href={`/records/${slug}`}>Back to {o.plural.toLowerCase()}</ButtonLink>}>{error}</EmptyState></Card>
+    </>
+  );
+  if (!data || !fields) return (
+    <div className="stack" aria-busy="true" aria-label="Loading record">
+      <Skeleton width={120} height={12} /><Skeleton width="40%" height={26} />
+      <div className="three"><Card><div className="stack-sm">{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} />)}</div></Card><Card><div className="stack-sm">{Array.from({ length: 5 }, (_, i) => <Skeleton key={i} />)}</div></Card><Card><Skeleton /></Card></div>
+    </div>
+  );
   const r = data.record;
   const admin = isAdminRole(me?.role);
   const fieldOf = (k: string) => fields.find((f) => f.name === k);
+  const canTask = !!me && me.role !== 'Read Only' && me.role !== 'Manager';
+  const stageName = o.key === 'deal' && r.stageId ? data.refs.stage?.[String(r.stageId)] : null;
+  const shownFields = fields.filter((f) => !(f.name === 'disqualifyReason' && !r.disqualifyReason) && !(f.name === 'lostReason' && !r.lostReason));
+  const openTasks = tasks.filter((t) => t.status !== 'done');
+  const doneTasks = tasks.filter((t) => t.status === 'done');
 
   return (
     <>
-      <Link href={`/records/${slug}`}>← {o.plural}</Link>
-      <div className="row-between">
-        <div>
-          <h1>{data.title || 'Untitled'}</h1>
-          <span className="muted">{o.singular}{r.ownerId ? ` · Owner: ${data.refs.users?.[String(r.ownerId)] ?? ''}` : ''}{o.key === 'deal' && r.stageId ? ` · ${data.refs.stage?.[String(r.stageId)]}` : ''}</span>
+      <div className="record-head">
+        <div className="stack-sm">
+          <Link className="back-link" href={`/records/${slug}`}><Icon name="chevronLeft" size={14} />{o.plural}</Link>
+          <div className="record-title">
+            <span className="record-icon" aria-hidden><Icon name={OBJECT_ICON[o.key]!} size={20} /></span>
+            <div>
+              <h1>{data.title || 'Untitled'}</h1>
+              <div className="record-meta">
+                <span>{o.singular}</span>
+                {o.key === 'lead' && r.status ? <Badge tone={toneFor(String(r.status))}>{LEAD_STATUS[String(r.status)]}</Badge> : null}
+                {stageName && <Badge tone={/won/i.test(stageName) ? 'success' : /lost/i.test(stageName) ? 'danger' : 'info'}>{stageName}</Badge>}
+                {o.key === 'deal' && r.amount ? <span>{money(r.amount, String(r.currency ?? 'INR'))}</span> : null}
+                <span>Owner: {r.ownerId ? data.refs.users?.[String(r.ownerId)] ?? '' : 'nobody'}</span>
+              </div>
+            </div>
+          </div>
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div className="page-actions">
           {o.key === 'lead' && !r.convertedDealId && r.status !== 'disqualified' && data.can.edit && (
-            <button className="btn btn-primary" onClick={async () => {
-              try { const res = await api<{ dealId: string }>('POST', `/leads/${id}/convert`, {}); router.push(`/records/deals/${res.dealId}`); }
-              catch (e) { setNotice((e as Error).message); }
-            }}>Qualify and create deal</button>
+            <Button variant="primary" icon="deal" loading={converting} onClick={async () => {
+              setConverting(true);
+              try { const res = await api<{ dealId: string }>('POST', `/leads/${id}/convert`, {}); toast('Lead qualified. Deal created.'); router.push(`/records/deals/${res.dealId}`); }
+              catch (e) { toast((e as Error).message, 'danger'); setConverting(false); }
+            }}>Qualify and create deal</Button>
           )}
-          {data.can.edit && !editing && <button className="btn" onClick={() => setEditing(true)}>Edit</button>}
-          {data.can.delete && <button className="btn" onClick={async () => {
-            if (!window.confirm(`Move this ${o.singular.toLowerCase()} to the recycle bin? Admins can restore it for 90 days.`)) return;
-            await api('DELETE', `/records/${slug}/${id}`); router.push(`/records/${slug}`);
-          }}>Delete</button>}
+          {data.can.edit && !editing && <Button icon="edit" onClick={() => setEditing(true)}>Edit</Button>}
+          {data.can.delete && <Button variant="ghost" icon="trash" onClick={async () => {
+            if (!(await confirm({ title: `Delete this ${o.singular.toLowerCase()}?`, body: 'It goes to the recycle bin. An admin can restore it, with its history, for 90 days.', confirm: 'Move to recycle bin', danger: true }))) return;
+            try { await api('DELETE', `/records/${slug}/${id}`); toast(`${o.singular} moved to the recycle bin.`); router.push(`/records/${slug}`); }
+            catch (e) { toast((e as Error).message, 'danger'); }
+          }}>Delete</Button>}
         </div>
       </div>
-      {notice && <p role="alert" className="error">{notice}</p>}
+      {error && <Alert onRetry={load}>{error}</Alert>}
 
       <div className="three">
-        <section className="card" aria-label="Properties">
-          <h2 style={{ marginBottom: 12 }}>Properties</h2>
+        <Card title="About" label="Properties">
           {editing ? (
             <RecordForm fields={fields} initial={r} refs={data.refs} mode="edit" isAdmin={admin} onCancel={() => setEditing(false)}
-              onSubmit={async (changes) => { if (Object.keys(changes).length) await api('PATCH', `/records/${slug}/${id}`, changes); setEditing(false); await load(); }} />
+              onSubmit={async (changes) => { if (Object.keys(changes).length) { await api('PATCH', `/records/${slug}/${id}`, changes); toast('Changes saved.'); } setEditing(false); await load(); }} />
           ) : (
             <dl className="props">
-              {fields.filter((f) => !(f.name === 'disqualifyReason' && !r.disqualifyReason) && !(f.name === 'lostReason' && !r.lostReason)).map((f) => (
-                <div key={f.name}><dt>{f.label}</dt><dd>{show(f, r[f.name], data.refs, r)}</dd></div>
-              ))}
+              {shownFields.map((f) => { const v = show(f, r[f.name], data.refs, r); return <div key={f.name}><dt>{f.label}</dt><dd className={v === '—' ? 'empty-value' : undefined}>{v}</dd></div>; })}
               {o.key === 'school_group' && <div><dt>Branches</dt><dd>{String(r.branchCount ?? 0)}</dd></div>}
               {o.key === 'deal' && <div><dt>Probability</dt><dd>{r.probability === null ? '—' : `${r.probability}%`}</dd></div>}
               {o.key === 'deal' && r.currency !== 'INR' && <div><dt>Amount in INR</dt><dd>{r.amountInr === null ? 'Needs an exchange rate' : money(r.amountInr)}</dd></div>}
               <div><dt>Created</dt><dd>{when(r.createdAt, true)}{r.createdBy ? ` by ${data.refs.users?.[String(r.createdBy)] ?? ''}` : ''}</dd></div>
             </dl>
           )}
-        </section>
+        </Card>
 
-        <section className="card" aria-label="Timeline">
-          <h2 style={{ marginBottom: 8 }}>Tasks</h2>
-          <ul className="task-list">{tasks.map((t) => <TaskRow key={t.id} task={t} onChange={load} />)}{tasks.length === 0 && <li className="muted">No tasks yet.</li>}</ul>
-          {me?.role !== 'Read Only' && me?.role !== 'Manager' && <NewTask link={{ objectType: o.key, recordId: id }} onCreated={load} />}
-          <h2 style={{ margin: '20px 0 8px' }}>Timeline</h2>
-          <p className="muted" style={{ marginTop: 0 }}>Logged calls, emails and meetings arrive with Stage 9. Every change is listed here now.</p>
+        <Card label="Tasks and timeline">
+          <div className="section-title"><h2>Tasks {openTasks.length > 0 && <span className="muted">({openTasks.length} open)</span>}</h2></div>
+          {canTask && <NewTask link={{ objectType: o.key, recordId: id }} onCreated={load} />}
+          <ul className="task-list">
+            {openTasks.map((t) => <TaskRow key={t.id} task={t} onChange={load} />)}
+            {doneTasks.slice(0, 5).map((t) => <TaskRow key={t.id} task={t} onChange={load} />)}
+          </ul>
+          {tasks.length === 0 && <p className="muted small">No follow-ups yet.</p>}
+
+          <div className="section-title"><h2>Timeline</h2></div>
           {o.key === 'deal' && Array.isArray(data.related.stageHistory) && (
             <ol className="timeline">
               {(data.related.stageHistory as unknown as { id: string; toStageId: string; enteredAt: string; exitedAt: string | null }[]).slice().reverse().map((h) => (
-                <li key={h.id}><strong>{data.refs.stage?.[h.toStageId]}</strong> <span className="muted">from {when(h.enteredAt, true)}{h.exitedAt ? ` to ${when(h.exitedAt, true)}` : ' (now)'}</span></li>
+                <li key={h.id} className="stage"><span>Stage <strong>{data.refs.stage?.[h.toStageId]}</strong></span><span className="when">{when(h.enteredAt, true)}{h.exitedAt ? ` to ${when(h.exitedAt, true)}` : ', current stage'}</span></li>
               ))}
             </ol>
           )}
           <ol className="timeline">
-            {history?.rows.map((h) => (
+            {history?.rows.filter((h) => fieldOf(h.propertyKey) || h.propertyKey === 'probability').map((h) => (
               <li key={h.id}>
-                <span>{fieldOf(h.propertyKey)?.label ?? h.propertyKey}: {show(fieldOf(h.propertyKey), h.oldValue, { ...data.refs, ...history.refs }, r)} → <strong>{show(fieldOf(h.propertyKey), h.newValue, { ...data.refs, ...history.refs }, r)}</strong></span>
-                <span className="muted"> · {history.refs.users?.[String(h.changedBy)] ?? 'System'}, {when(h.changedAt, true)}</span>
+                <span>{fieldOf(h.propertyKey)?.label ?? 'Probability'}: <span className="muted">{show(fieldOf(h.propertyKey), h.oldValue, { ...data.refs, ...history.refs }, r)}</span> → <strong>{show(fieldOf(h.propertyKey), h.newValue, { ...data.refs, ...history.refs }, r)}</strong></span>
+                <span className="when">{history.refs.users?.[String(h.changedBy)] ?? 'System'} · {when(h.changedAt, true)}{SOURCE[h.changeSource] ? ` · ${SOURCE[h.changeSource]}` : ''}</span>
               </li>
             ))}
-            {history?.rows.length === 0 && <li className="muted">No changes since it was created.</li>}
+            {history?.rows.length === 0 && <li><span className="muted">No changes since it was created.</span></li>}
           </ol>
-        </section>
+          <p className="muted small">Logged calls, emails, meetings and notes arrive with Stage 9.</p>
+        </Card>
 
-        <section className="card" aria-label="Linked records" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <Card label="Linked records">
           {(RELATED[o.key] ?? []).map((g) => {
             const rows = (data.related[g.key] ?? []) as (Row & { linkId?: string; linkLabel?: string })[];
             const ro = byKey(g.objectKey)!;
             return (
-              <div key={g.key}>
-                <h2>{g.label} <span className="muted">({rows.length})</span></h2>
-                <ul className="links">
-                  {rows.map((x) => (
-                    <li key={x.id}>
-                      <Link href={`/records/${ro.slug}/${x.id}`}>{ro.title(x)}</Link>
-                      {x.linkLabel && <span className="pill" style={{ marginLeft: 6 }}>{x.linkLabel}</span>}
-                      {g.objectKey === 'deal' && <span className="muted"> · {cell(ro, ro.columns[2], x, data.refs)} {x.amount ? `· ${money(x.amount, String(x.currency))}` : ''}</span>}
-                      {x.linkId && data.can.edit && (o.key === 'deal' || o.key === 'contact') && (
-                        <button className="link-btn" aria-label={`Remove link to ${ro.title(x)}`} onClick={async () => { await api('DELETE', `/records/${slug}/${id}/links/${x.linkId}`); await load(); }}>Remove</button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
+              <div key={g.key} className="related-group">
+                <div className="section-title"><h2>{g.label} <span className="muted">{rows.length}</span></h2></div>
+                {rows.length === 0 ? <p className="muted small">None yet.</p> : (
+                  <ul className="links">
+                    {rows.map((x) => (
+                      <li key={x.id}>
+                        <Icon name={OBJECT_ICON[ro.key]!} size={14} className="muted" />
+                        <Link href={`/records/${ro.slug}/${x.id}`}>{ro.title(x) || 'Untitled'}</Link>
+                        {x.linkLabel && <Badge>{x.linkLabel}</Badge>}
+                        {g.objectKey === 'deal' && <span className="sub">{cell(ro, ro.columns[2]!, x, data.refs)}{x.amount ? ` · ${money(x.amount, String(x.currency))}` : ''}</span>}
+                        {x.linkId && data.can.edit && (o.key === 'deal' || o.key === 'contact') && (
+                          <button className="link-btn danger" aria-label={`Remove link to ${ro.title(x)}`} onClick={async () => { await api('DELETE', `/records/${slug}/${id}/links/${x.linkId}`); toast('Link removed.'); await load(); }}>Remove</button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             );
           })}
-          {data.can.edit && (o.key === 'deal' || o.key === 'contact') && <AddLink fromKey={o.key} onAdd={async (typeId, toId) => { await api('POST', `/records/${slug}/${id}/links`, { typeId, toId }); await load(); }} />}
-          {o.key === 'lead' && r.convertedDealId ? <p className="muted">Converted {when(r.convertedAt, true)}.</p> : null}
-        </section>
+          {data.can.edit && (o.key === 'deal' || o.key === 'contact') && <div className="related-group"><AddLink fromKey={o.key} onAdd={async (typeId, toId) => { await api('POST', `/records/${slug}/${id}/links`, { typeId, toId }); toast('Linked.'); await load(); }} /></div>}
+          {o.key === 'lead' && r.convertedDealId ? <p className="muted small">Converted {when(r.convertedAt, true)}.</p> : null}
+        </Card>
       </div>
     </>
   );
@@ -166,15 +205,15 @@ function AddLink({ fromKey, onAdd }: { fromKey: string; onAdd: (typeId: string, 
   useEffect(() => { api<typeof types>('GET', '/link-types').then((t) => setTypes(t.filter((x) => x.fromType === fromKey))); }, [fromKey]);
   const type = types.find((t) => t.id === typeId);
   return (
-    <form className="form" onSubmit={async (e) => { e.preventDefault(); if (!typeId || !toId) return; setErr(''); try { await onAdd(typeId, toId); setToId(null); } catch (x) { setErr((x as Error).message); } }}>
-      <h2>Add a link</h2>
+    <form className="form" onSubmit={async (e) => { e.preventDefault(); if (!typeId || !toId) return; setErr(''); try { await onAdd(typeId, toId); setToId(null); setTypeId(''); } catch (x) { setErr((x as Error).message); } }}>
+      <h3>Add a link</h3>
       <select className="input" aria-label="Link label" value={typeId} onChange={(e) => { setTypeId(e.target.value); setToId(null); }}>
         <option value="">Choose a label…</option>
         {types.map((t) => <option key={t.id} value={t.id}>{t.label} ({byKey(t.toType)?.singular.toLowerCase()})</option>)}
       </select>
       {type && <RefPicker key={type.id} objectKey={type.toType} value={toId} onChange={(id) => setToId(id)} />}
       {err && <p role="alert" className="error">{err}</p>}
-      <button className="btn" disabled={!typeId || !toId}>Link</button>
+      <div><Button size="sm" icon="link" disabled={!typeId || !toId}>Link</Button></div>
     </form>
   );
 }

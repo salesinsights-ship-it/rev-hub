@@ -8,6 +8,7 @@ export function SignInButton() {
     <button
       type="button"
       className="btn btn-primary"
+      aria-busy={busy || undefined}
       disabled={busy}
       onClick={async () => {
         setBusy(true);
