@@ -96,24 +96,27 @@ jobs:
       - name: Run it again (must be quick and change nothing)
         shell: cmd
         run: call "Start CRM.bat" -NoStart
-      - name: Start the CRM as the desktop shortcut would, and wait for it
+      - name: Install the browser for the checks
+        shell: pwsh
+        run: pnpm exec playwright install chromium
+      # One step: GitHub ends the processes a step started when that step finishes, so the CRM must start in the
+      # same step that runs the browser checks.
+      - name: Start the CRM as the desktop shortcut would, then run the browser checks against it
         shell: pwsh
         run: |
           Start-Process -FilePath node -ArgumentList 'scripts\local\start.mjs','--no-browser' -RedirectStandardOutput start.log -RedirectStandardError start-err.log
+          $up = $false
           for ($i = 0; $i -lt 60; $i++) {
-            try { $h = Invoke-RestMethod http://localhost:3000/api/health; if ($h.ok) { Get-Content start.log; exit 0 } } catch { }
+            try { $h = Invoke-RestMethod http://localhost:3000/api/health; if ($h.ok) { $up = $true; break } } catch { }
             Start-Sleep -Seconds 3
           }
-          Get-Content start.log, start-err.log, .local\api.log, .local\web.log -ErrorAction SilentlyContinue
-          exit 1
-      - name: Browser checks against the Windows copy
-        shell: pwsh
-        run: |
-          pnpm exec playwright install chromium
+          Get-Content start.log -ErrorAction SilentlyContinue
+          if (-not $up) { Get-Content start-err.log, .local\api.log, .local\web.log -ErrorAction SilentlyContinue; exit 1 }
           $envFile = Get-Content .env
           $env:E2E_DATABASE_URL = (($envFile | Where-Object { $_ -like 'DATABASE_URL=*' }) -replace '^DATABASE_URL=', '')
           $env:BETTER_AUTH_SECRET = (($envFile | Where-Object { $_ -like 'BETTER_AUTH_SECRET=*' }) -replace '^BETTER_AUTH_SECRET=', '')
           pnpm e2e
+          exit $LASTEXITCODE
       - if: always()
         shell: pwsh
         run: Get-Content .local\setup.log, .local\api.log, .local\web.log, "$env:LOCALAPPDATA\SuraasaCRM\windows-setup-log.txt" -Tail 150 -ErrorAction SilentlyContinue
