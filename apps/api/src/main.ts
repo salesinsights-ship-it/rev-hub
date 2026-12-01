@@ -1,0 +1,35 @@
+import 'reflect-metadata';
+import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
+import { createDb } from '@crm/db';
+import { AppModule } from './app.module';
+import { createAuth } from './auth';
+import { loadConfig } from './config';
+import type { SessionReader } from './tokens';
+
+async function main() {
+  const cfg = loadConfig();
+  const { db } = createDb(cfg.databaseUrl);
+  const auth = createAuth(db, cfg);
+
+  const sessions: SessionReader = {
+    async read(headers) {
+      const s = await auth.api.getSession({ headers: fromNodeHeaders(headers) });
+      if (!s) return null;
+      return { userId: s.user.id, orgId: (s.session as unknown as { orgId: string }).orgId };
+    },
+  };
+
+  // Body parsing is off so Better Auth can read its own request bodies; Nest re-enables JSON for /api.
+  const app = await NestFactory.create<NestExpressApplication>(AppModule.create(db, sessions), { bodyParser: false });
+  const server = app.getHttpAdapter().getInstance();
+  server.all('/api/auth/*splat', toNodeHandler(auth));
+  app.useBodyParser('json', { limit: '1mb' });
+  app.setGlobalPrefix('api');
+  app.enableShutdownHooks();
+  await app.listen(cfg.port);
+  console.log(`API listening on :${cfg.port}`);
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });

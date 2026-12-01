@@ -1,0 +1,30 @@
+/* Suraasa theme, taken from www.suraasa.com (30 Nov 2026). Logo file still to come from Sales Office. */
+:root {
+  --navy: #0F172A; --navy-2: #1E293B; --blue: #225BA5; --blue-hover: #1B4A87; --blue-tint: #E8EFF8;
+  --text: #0F172A; --text-2: #334155; --muted: #475569; --border: #CBD5E1; --line: #E2E8F0; --line-2: #F1F5F9;
+  --page: #F8FAFC; --card: #FFFFFF; --lime: #C2EB8A; --sky: #BFDBFE; --danger: #B42318;
+  --radius: 8px; --radius-lg: 12px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--page); color: var(--text); font: 14px/1.45 Inter, system-ui, -apple-system, sans-serif; }
+a { color: var(--blue); } a:hover { color: var(--blue-hover); }
+h1 { font-size: 24px; margin: 0; } h2 { font-size: 15px; margin: 0; }
+.btn { font: inherit; min-height: 44px; padding: 0 16px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--card); color: var(--text); font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; gap: 10px; text-decoration: none; }
+.btn-primary { background: var(--navy); border-color: var(--navy); color: #fff; font-weight: 600; }
+.btn-primary:hover { background: var(--navy-2); color: #fff; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 16px; }
+.muted { color: var(--muted); }
+.shell { display: flex; flex-wrap: wrap; min-height: 100vh; }
+.nav { flex: 1 1 220px; max-width: 100%; background: var(--card); border-right: 1px solid var(--line); padding: 20px 12px; display: flex; flex-direction: column; gap: 4px; }
+.nav .brand { font-weight: 700; font-size: 16px; padding: 4px 12px 16px; }
+.nav a { text-decoration: none; padding: 10px 12px; border-radius: var(--radius); color: var(--text); }
+.nav a[aria-current="page"] { background: var(--blue-tint); color: var(--blue-hover); font-weight: 600; }
+.nav .soon { color: var(--muted); padding: 10px 12px; display: flex; justify-content: space-between; }
+.nav .soon small { font-size: 11px; border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; }
+.main { flex: 999 1 560px; min-width: 0; padding: 24px 32px; display: flex; flex-direction: column; gap: 16px; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; color: var(--muted); font-size: 13px; font-weight: 600; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+td { padding: 12px 16px; border-bottom: 1px solid var(--line-2); }
+.pill { display: inline-block; padding: 2px 8px; border-radius: 999px; background: var(--line-2); color: var(--text-2); font-size: 13px; }
+.pill.active { background: var(--lime); color: var(--navy); }
+@media (max-width: 640px) { .main { padding: 16px; } }
