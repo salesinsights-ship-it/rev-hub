@@ -1,0 +1,260 @@
+// CSV import (Stage 7, PRD "Import and export"): match columns to fields, check every row with the same
+// rules as the screens, create in batches, optionally update matches, and keep a per-row error report.
+// Names are accepted for linked records (school branch, group, contact, product, pipeline, stage, owner).
+import { and, asc, desc, eq, inArray, isNull, type SQL } from 'drizzle-orm';
+import { forbidden, invalid, notFound, ownerInScope, requireScope, type Actor } from './access';
+import { csvLine, parseCsv } from './csv';
+import { newId } from './ids';
+import {
+  clean, cols, duplicateError, objectDef, recountBranches, updateRecord, type ObjectDef, type Resolver, type Row,
+} from './records';
+import {
+  contacts, dealStageHistory, importErrors, imports, objectTypes, pipelineStages, pipelines, products, schoolBranches,
+  schoolGroups, users,
+} from './schema';
+import type { TenantDb } from './tenant';
+import { writeAudit } from './users';
+
+export const IMPORT_MAX_ROWS = 100_000;
+const MATCH_ON: Record<string, string[]> = { contact: ['id', 'email'], school_branch: ['id', 'websiteDomain'], school_group: ['id', 'name'], lead: ['id'], deal: ['id'] };
+
+export interface ImportRequest { objectType: string; fileName: string; csv: string; mapping: Record<string, string>; mode?: 'create' | 'update' | 'both'; matchOn?: string }
+
+const norm = (s: unknown) => String(s ?? '').trim().toLowerCase();
+
+/** Header row, first rows, and a suggested column match, for the import screen. */
+export function previewCsv(key: string, csv: string) {
+  const def = objectDef(key);
+  const rows = parseCsv(csv.slice(0, 256_000));
+  const headers = rows[0] ?? [];
+  const fields = Object.entries(def.fields);
+  const suggest: Record<string, string> = {};
+  // Common spreadsheet headings, checked after an exact match on the field name or label.
+  const hints: [RegExp, string][] = [
+    [/^(recordid|id)$/, 'id'], [/owner/, 'ownerId'], [/email/, 'email'], [/mobile|whatsapp|cell/, 'mobile'], [/phone|tel/, 'phone'],
+    [/website|domain|url/, 'websiteDomain'], [/pin|postcode|postal|zip/, 'pinCode'],
+    [/^(designation|title|jobtitle|role|position)$/, def.key === 'lead' ? 'title' : 'designation'], [/firstname|^first$/, 'firstName'], [/lastname|surname|^last$/, 'lastName'],
+    [/group|trust/, def.key === 'school_group' ? 'name' : 'schoolGroupId'], [/branch|school|institution|company/, def.key === 'contact' ? 'primaryBranchId' : 'branchId'],
+    [/pipeline/, 'pipelineId'], [/stage/, def.key === 'deal' ? 'stageId' : 'lifecycleStage'], [/amount|value/, 'amount'], [/closedate|close/, 'closeDate'],
+    [/product/, 'productId'], [/source/, 'originalSource'], [/^(name|dealname|groupname)$/, def.key === 'deal' ? 'name' : def.key === 'school_group' ? 'name' : ''],
+  ];
+  const valid = new Set(['id', ...fields.map(([k]) => k)]);
+  const used = new Set<string>();
+  for (const h of headers) {
+    const n = norm(h).replace(/[^a-z0-9]/g, '');
+    let hit = fields.find(([k, f]) => n === k.toLowerCase() || n === f.label.toLowerCase().replace(/[^a-z0-9]/g, ''))?.[0];
+    if (!hit && def.key === 'school_branch' && /branch/.test(n)) hit = 'branchName';
+    if (!hit && def.key === 'school_branch' && /school|institution/.test(n)) hit = 'schoolName';
+    if (!hit) hit = hints.find(([re, f]) => re.test(n) && valid.has(f))?.[1];
+    if (hit && valid.has(hit) && !used.has(hit)) { suggest[h] = hit; used.add(hit); }
+  }
+  return {
+    headers, sample: rows.slice(1, 6),
+    fields: [{ name: 'id', label: 'Record ID (to update)' }, ...fields.map(([name, f]) => ({ name, label: f.label }))],
+    matchOn: MATCH_ON[def.key], suggest,
+  };
+}
+
+/** Lookups loaded once per import, so 50,000 rows do not mean 50,000 queries. */
+async function cachedResolver(t: TenantDb, def: ObjectDef, mapped: Set<string>): Promise<Resolver & { stage(pipelineId: string, v: string): string | null; pipeline(v: string): string | null }> {
+  const refs = new Set(Object.entries(def.fields).filter(([k, f]) => mapped.has(k) && f.type === 'ref').map(([, f]) => f.ref!));
+  const maps = new Map<string, Map<string, string>>();
+  const add = (ref: string, keys: unknown[], id: string) => {
+    if (!maps.has(ref)) maps.set(ref, new Map());
+    for (const k of keys) if (k) maps.get(ref)!.set(norm(k), id);
+  };
+  if (refs.has('school_group')) for (const g of await t.select(schoolGroups, isNull(schoolGroups.deletedAt))) add('school_group', [g.id, g.name, g.websiteDomain], g.id);
+  if (refs.has('school_branch')) for (const b of await t.select(schoolBranches, isNull(schoolBranches.deletedAt))) add('school_branch', [b.id, [b.schoolName, b.branchName].filter(Boolean).join(', '), b.websiteDomain], b.id);
+  if (refs.has('contact')) for (const c of await t.select(contacts, isNull(contacts.deletedAt))) add('contact', [c.id, c.email], c.id);
+  for (const p of await t.select(products)) add('product', [p.id, p.code, p.name], p.id);
+  const pls = await t.select(pipelines, isNull(pipelines.archivedAt));
+  for (const p of pls) add('pipeline', [p.id, p.name], p.id);
+  const stages = await t.select(pipelineStages, isNull(pipelineStages.archivedAt));
+  for (const s of stages) add('stage', [s.id], s.id);
+  const us = (await t.select(users)).filter((u) => u.status !== 'deactivated');
+  for (const u of us) add('user', [u.id, u.email, u.name], u.id);
+  const get = (ref: string, v: string) => maps.get(ref)?.get(norm(v)) ?? null;
+  return {
+    ref: async (ref, v) => get(ref, v),
+    user: async (v) => get('user', v),
+    pipeline: (v) => get('pipeline', v),
+    stage: (pipelineId, v) => stages.find((s) => s.pipelineId === pipelineId && (s.id === v || norm(s.name) === norm(v)))?.id ?? null,
+  };
+}
+
+export async function startImport(t: TenantDb, actor: Actor, req: ImportRequest) {
+  const def = objectDef(req.objectType);
+  await requireScope(t, actor, def.key, 'import');
+  await requireScope(t, actor, def.key, 'create');
+  const mode = req.mode ?? 'create';
+  if (!['create', 'update', 'both'].includes(mode)) throw invalid('Mode must be create, update or both');
+  if (mode !== 'create' && (!req.matchOn || !MATCH_ON[def.key].includes(req.matchOn))) throw invalid(`Choose how to find existing records: ${MATCH_ON[def.key].join(' or ')}`);
+  const fileName = String(req.fileName ?? 'import.csv').slice(0, 255);
+  const rows = parseCsv(String(req.csv ?? ''));
+  if (rows.length < 2) throw invalid('The file has no rows under the header');
+  if (rows.length - 1 > IMPORT_MAX_ROWS) throw invalid(`Up to ${IMPORT_MAX_ROWS.toLocaleString('en-IN')} rows per file`);
+  const headers = rows[0];
+  const mapping = Object.fromEntries(Object.entries(req.mapping ?? {}).filter(([, f]) => f));
+  for (const [h, f] of Object.entries(mapping)) {
+    if (!headers.includes(h)) throw invalid(`Column "${h}" is not in the file`);
+    if (f !== 'id' && !def.fields[f]) throw invalid(`Unknown field "${f}"`);
+  }
+  if (Object.keys(mapping).length === 0) throw invalid('Match at least one column to a field');
+  if (mode !== 'create' && !Object.values(mapping).includes(req.matchOn!)) throw invalid('Match a column to the field used to find existing records');
+  const [ot] = await t.select(objectTypes, eq(objectTypes.key, def.key)).limit(1);
+  const id = newId();
+  await t.insert(imports, { id, objectTypeId: ot.id, fileKey: `upload:${fileName}`, fileName, mapping, mode, matchOn: req.matchOn ?? null, status: 'pending', rowsTotal: rows.length - 1, createdBy: actor.userId });
+  await writeAudit(t, { actorType: 'user', actorId: actor.userId, action: 'import.start', objectType: def.key, recordId: id, details: { fileName, rows: rows.length - 1, mode } });
+  return { id, run: () => runImport(t, actor, id, def, rows, mapping, mode, req.matchOn ?? null, fileName) };
+}
+
+async function runImport(t: TenantDb, actor: Actor, importId: string, def: ObjectDef, rows: string[][], mapping: Record<string, string>, mode: string, matchOn: string | null, fileName: string) {
+  const errors: { rowNo: number; errors: string[] }[] = [];
+  let created = 0;
+  let updated = 0;
+  try {
+    await t.update(imports, { status: 'running' }, eq(imports.id, importId));
+    const createScope = await requireScope(t, actor, def.key, 'create');
+    const headers = rows[0];
+    const idx = Object.entries(mapping).map(([h, f]) => [headers.indexOf(h), f] as const);
+    const resolver = await cachedResolver(t, def, new Set(Object.values(mapping)));
+    const c = cols(def.table);
+    // Existing records to match on.
+    const existing = new Map<string, string>();
+    if (mode !== 'create' && matchOn) {
+      const live = (await t.select(def.table, isNull(c.deletedAt))) as Row[];
+      for (const r of live) if (r[matchOn]) existing.set(norm(r[matchOn]), r.id as string);
+    }
+    const seen = new Set<string>();
+    const existingEmails = def.key === 'contact' ? new Set(((await t.select(contacts, isNull(contacts.deletedAt))) as Row[]).map((r) => norm(r.email)).filter(Boolean)) : null;
+    const toCreate: { rowNo: number; data: Row }[] = [];
+    const toUpdate: { rowNo: number; id: string; data: Row }[] = [];
+    const now = new Date();
+
+    for (let i = 1; i < rows.length; i++) {
+      const rowNo = i + 1; // spreadsheet row number, header is row 1
+      try {
+        const input: Row = {};
+        for (const [col, f] of idx) { const v = (rows[i][col] ?? '').trim(); if (v !== '') input[f] = v; }
+        if (Object.keys(input).length === 0) continue;
+        const matchValue = matchOn ? input[matchOn] : undefined;
+        const { id: recordId, ...fields } = input;
+        // Deal pipeline and stage by name.
+        if (def.key === 'deal') {
+          if (fields.pipelineId) { const p = resolver.pipeline(String(fields.pipelineId)); if (!p) throw invalid(`Pipeline "${fields.pipelineId}" was not found`); fields.pipelineId = p; }
+          if (fields.stageId) {
+            if (!fields.pipelineId) throw invalid('Give the pipeline with the stage');
+            const s = resolver.stage(String(fields.pipelineId), String(fields.stageId)); if (!s) throw invalid(`Stage "${fields.stageId}" is not in that pipeline`); fields.stageId = s;
+          }
+        }
+        const data = await clean(t, def, fields, resolver);
+        const matchKey = matchOn === 'id' ? recordId : matchValue;
+        const existingId = matchKey ? (matchOn === 'id' ? String(recordId) : existing.get(norm(matchValue))) : undefined;
+        if (existingId && mode !== 'create') { toUpdate.push({ rowNo, id: existingId, data }); continue; }
+        if (mode === 'update') throw invalid('No existing record matches this row');
+        for (const [k, f] of Object.entries(def.fields)) if (f.required && (data[k] === undefined || data[k] === null)) throw invalid(`${f.label} is required`);
+        if (def.key === 'contact') {
+          if (!data.firstName && !data.lastName && !data.email) throw invalid('Give a name or an email');
+          if (data.email) {
+            const e = norm(data.email);
+            if (seen.has(e)) throw invalid('This email appears earlier in the file');
+            if (existingEmails!.has(e)) throw invalid('A contact with this email already exists');
+            seen.add(e);
+          }
+        }
+        if (def.key === 'lead' && data.status === 'disqualified' && !data.disqualifyReason) throw invalid('Give a reason for disqualifying this lead');
+        if (data.ownerId === undefined) data.ownerId = actor.userId;
+        if (!(await ownerInScope(t, actor, createScope, data.ownerId as string | null))) throw forbidden('You can only import records you own');
+        if (def.key === 'deal') await prepareImportedDeal(t, data);
+        data.originalSource ??= 'Import';
+        data.originalSourceDetail ??= fileName;
+        toCreate.push({ rowNo, data: { ...data, id: newId(), createdBy: actor.userId, updatedBy: actor.userId, createdAt: now, updatedAt: now } });
+      } catch (e) {
+        errors.push({ rowNo, errors: [(e as Error).message] });
+      }
+    }
+
+    // Create in batches; if a batch fails, find the bad rows one by one.
+    for (let i = 0; i < toCreate.length; i += 500) {
+      const batch = toCreate.slice(i, i + 500);
+      try {
+        await t.transaction(async (tx) => {
+          await tx.insert(def.table, batch.map((b) => b.data));
+          if (def.key === 'deal') await tx.insert(dealStageHistory, batch.map((b) => ({ id: newId(), dealId: b.data.id, pipelineId: b.data.pipelineId, toStageId: b.data.stageId, enteredAt: now, changedBy: actor.userId })));
+        });
+        created += batch.length;
+      } catch {
+        for (const b of batch) {
+          try {
+            await t.transaction(async (tx) => {
+              await tx.insert(def.table, b.data);
+              if (def.key === 'deal') await tx.insert(dealStageHistory, { id: newId(), dealId: b.data.id, pipelineId: b.data.pipelineId, toStageId: b.data.stageId, enteredAt: now, changedBy: actor.userId });
+            });
+            created++;
+          } catch (e) { errors.push({ rowNo: b.rowNo, errors: [duplicateError(e, def.key).message.split('\n')[0]] }); }
+        }
+      }
+      if (i % 5000 === 0) await t.update(imports, { rowsCreated: created }, eq(imports.id, importId));
+    }
+    for (const u of toUpdate) {
+      try { await updateRecord(t, actor, def.key, u.id, u.data, { source: 'import' }); updated++; } catch (e) { errors.push({ rowNo: u.rowNo, errors: [(e as Error).message] }); }
+    }
+    if (def.key === 'school_branch') await recountBranches(t, [...new Set([...toCreate, ...toUpdate].map((r) => r.data.schoolGroupId as string).filter(Boolean))]);
+    errors.sort((a, b) => a.rowNo - b.rowNo);
+    for (let i = 0; i < errors.length; i += 1000) await t.insert(importErrors, errors.slice(i, i + 1000).map((e) => ({ importId, rowNo: e.rowNo, errors: e.errors })));
+    await t.update(imports, { status: 'done', rowsCreated: created, rowsUpdated: updated, rowsFailed: errors.length }, eq(imports.id, importId));
+    await writeAudit(t, { actorType: 'user', actorId: actor.userId, action: 'import.done', objectType: def.key, recordId: importId, details: { created, updated, failed: errors.length } });
+  } catch (e) {
+    await t.update(imports, { status: 'failed', rowsCreated: created, rowsUpdated: updated, rowsFailed: errors.length }, eq(imports.id, importId)).catch(() => {});
+    await t.insert(importErrors, { importId, rowNo: 0, errors: [`The import stopped: ${(e as Error).message}`] }).catch(() => {});
+  }
+}
+
+/** Deal rules for imported rows: first open stage by default, probability from the stage, won/lost details. */
+async function prepareImportedDeal(t: TenantDb, data: Row) {
+  if (!data.pipelineId) throw invalid('Pipeline is required');
+  const stages = await stageCache(t, data.pipelineId as string);
+  const stage = data.stageId ? stages.find((s) => s.id === data.stageId) : stages.find((s) => s.state === 'open');
+  if (!stage) throw invalid('This pipeline has no open stage');
+  data.stageId = stage.id;
+  if (stage.state === 'lost' && !data.lostReason) throw invalid('Closed lost deals need a lost reason');
+  if (stage.state === 'won' && (data.amount === null || data.amount === undefined || !data.closeDate)) throw invalid('Closed won deals need an amount and close date');
+  data.probability = stage.probability;
+  data.closedAt = stage.state === 'open' ? null : new Date();
+  const currency = (data.currency ?? 'INR') as string;
+  if (data.amount !== null && data.amount !== undefined) {
+    const rates = ((await t.org())?.settings?.fxRates ?? {}) as Record<string, number>;
+    data.amountInr = currency === 'INR' ? data.amount : rates[currency] ? Math.round((data.amount as number) * rates[currency] * 100) / 100 : null;
+  }
+}
+
+const stageCaches = new WeakMap<TenantDb, Map<string, (typeof pipelineStages.$inferSelect)[]>>();
+async function stageCache(t: TenantDb, pipelineId: string) {
+  if (!stageCaches.has(t)) stageCaches.set(t, new Map());
+  const m = stageCaches.get(t)!;
+  if (!m.has(pipelineId)) m.set(pipelineId, await t.select(pipelineStages, and(eq(pipelineStages.pipelineId, pipelineId), isNull(pipelineStages.archivedAt)) as SQL).orderBy(asc(pipelineStages.position)));
+  return m.get(pipelineId)!;
+}
+
+export async function getImport(t: TenantDb, actor: Actor, id: string) {
+  const [imp] = await t.select(imports, eq(imports.id, id)).limit(1);
+  if (!imp) throw notFound('Import not found');
+  if (imp.createdBy !== actor.userId) await requireScope(t, actor, 'user', 'manage').catch(() => { throw notFound('Import not found'); });
+  const errs = await t.select(importErrors, eq(importErrors.importId, id)).orderBy(asc(importErrors.rowNo)).limit(100);
+  const [ot] = await t.select(objectTypes, eq(objectTypes.id, imp.objectTypeId)).limit(1);
+  return { ...imp, objectType: ot?.key, errors: errs.map((e) => ({ rowNo: e.rowNo, errors: e.errors })) };
+}
+
+export async function listImports(t: TenantDb, actor: Actor) {
+  const rows = await t.select(imports, eq(imports.createdBy, actor.userId)).orderBy(desc(imports.createdAt)).limit(20);
+  const ots = await t.select(objectTypes, inArray(objectTypes.id, [...new Set(rows.map((r) => r.objectTypeId)), '-']));
+  return rows.map((r) => ({ id: r.id, fileName: r.fileName, objectType: ots.find((o) => o.id === r.objectTypeId)?.key, status: r.status, rowsTotal: r.rowsTotal, rowsCreated: r.rowsCreated, rowsUpdated: r.rowsUpdated, rowsFailed: r.rowsFailed, createdAt: r.createdAt }));
+}
+
+/** Every failed row as CSV, so it can be fixed and imported again. */
+export async function importErrorsCsv(t: TenantDb, actor: Actor, id: string) {
+  await getImport(t, actor, id);
+  const errs = await t.select(importErrors, eq(importErrors.importId, id)).orderBy(asc(importErrors.rowNo));
+  return [csvLine(['Row', 'Problem']), ...errs.map((e) => csvLine([e.rowNo, e.errors.join('; ')]))].join('\r\n') + '\r\n';
+}
+

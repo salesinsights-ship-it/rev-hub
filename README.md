@@ -24,6 +24,10 @@ Design documents (approved 30 Nov 2026): Stage 4 architecture and database, Stag
   another org's rows. Foreign keys include `org_id`, so a row cannot point at another org's row.
 - **Sign-in:** Google only. The email must be on an allowed domain (`suraasa.com`) and the person must already be added by an
   admin. Deactivated people cannot sign in. Sign-in never creates accounts.
+- **Role permissions on the server.** Every record read and write checks the role's scope (all, team, own or none) from
+  `role_permissions` (`packages/db/src/access.ts`), using the PRD section 5 matrix. Hiding a button is never the only guard.
+- **Nothing is lost.** Every field change goes to `property_history`, every admin or record action to `audit_log`, and
+  deleted records go to a recycle bin that admins can restore from.
 - **No secrets in code.** All settings come from environment variables; see `.env.example`.
 
 ## Run it on your computer
@@ -39,6 +43,17 @@ MIGRATOR_DATABASE_URL=mysql://root:localdev@127.0.0.1:3306/crm pnpm db:migrate
 pnpm --filter @crm/api build && pnpm --filter @crm/api start   # API on :4000
 pnpm --filter @crm/web dev                                     # website on :3000
 ```
+
+### Sample data (local only)
+
+```bash
+DATABASE_URL=mysql://root:localdev@127.0.0.1:3306/crm pnpm --filter @crm/db sample-data                    # 2,000 contacts
+DATABASE_URL=mysql://root:localdev@127.0.0.1:3306/crm pnpm --filter @crm/db sample-data -- --contacts=50000
+DATABASE_URL=mysql://root:localdev@127.0.0.1:3306/crm pnpm --filter @crm/db sample-data -- --remove
+```
+
+Made-up schools, contacts, leads and deals, all marked "Sample data" with example.com addresses. The script refuses any
+host other than localhost, so it cannot touch the live database.
 
 ## Tests
 

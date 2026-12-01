@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
+import express from 'express';
 import { createDb } from '@crm/db';
 import { AppModule } from './app.module';
 import { createAuth } from './auth';
@@ -25,6 +26,8 @@ async function main() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule.create(db, sessions), { bodyParser: false });
   const server = app.getHttpAdapter().getInstance();
   server.all('/api/auth/*splat', toNodeHandler(auth));
+  // CSV imports send the file in the request body (up to 100,000 rows); everything else is small.
+  server.use('/api/imports', express.json({ limit: '30mb' }));
   app.useBodyParser('json', { limit: '1mb' });
   app.setGlobalPrefix('api');
   app.enableShutdownHooks();

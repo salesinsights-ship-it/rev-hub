@@ -2,9 +2,10 @@
 // application makes goes through a TenantDb that always adds `org_id = ?` itself.
 // Code outside this package cannot import drizzle or mysql2 directly (see eslint.config.mjs),
 // so it cannot skip the filter. Cross-org tests in tenant.test.ts and the API tests prove it.
-import { and, eq, type SQL } from 'drizzle-orm';
+import { and, count, eq, type SQL } from 'drizzle-orm';
 import type { MySqlColumn, MySqlTable } from 'drizzle-orm/mysql-core';
 import type { Db } from './client';
+import { organizations } from './schema';
 
 export type OrgTable = MySqlTable & { orgId: MySqlColumn };
 
@@ -21,6 +22,23 @@ export class TenantDb {
   /** SELECT * FROM table WHERE org_id = this org [AND where]. */
   select<T extends OrgTable>(table: T, where?: SQL) {
     return this.db.select().from(table).where(this.scope(table, where));
+  }
+
+  /** This org's own row (organizations is the tenant root, so it is matched by id). */
+  async org() {
+    const [o] = await this.db.select().from(organizations).where(eq(organizations.id, this.orgId)).limit(1);
+    return o ?? null;
+  }
+
+  /** SELECT COUNT(*) with the same org filter. */
+  async count<T extends OrgTable>(table: T, where?: SQL): Promise<number> {
+    const [r] = await this.db.select({ n: count() }).from(table as MySqlTable).where(this.scope(table, where));
+    return Number(r?.n ?? 0);
+  }
+
+  /** Runs fn inside one database transaction, still scoped to this org. */
+  transaction<R>(fn: (t: TenantDb) => Promise<R>): Promise<R> {
+    return this.db.transaction((tx) => fn(new TenantDb(tx as unknown as Db, this.orgId)));
   }
 
   /** INSERT; org_id is always set to this org, whatever the caller passed. */
