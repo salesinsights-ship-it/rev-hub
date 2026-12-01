@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useLookups, useMe } from '@/components/lookups';
 import { api, qs } from '@/lib/client';
 import { money, when } from '@/lib/objects';
+import { Alert, Button, ButtonLink, Dialog, EmptyState, PageHeader, Skeleton, useFeedback } from '@/components/ui';
 
 interface Card { id: string; name: string; amount: number | null; currency: string; closeDate: string | null; ownerId: string | null; daysInStage: number }
 interface Column { id: string; name: string; probability: number; state: 'open' | 'won' | 'lost'; total: number; deals: Card[] }
@@ -20,6 +21,8 @@ export default function DealBoard() {
   const [dragging, setDragging] = useState<Card | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [error, setError] = useState('');
+  const [over, setOver] = useState('');
+  const { toast } = useFeedback();
 
   useEffect(() => { if (!pipelineId && lk?.pipelines[0]) setPipelineId(lk.pipelines[0].id); }, [lk, pipelineId]);
   const load = useCallback(async () => {
@@ -33,57 +36,70 @@ export default function DealBoard() {
     try {
       await api('PATCH', `/records/deals/${card.id}`, { stageId: to.id, ...extra });
       setPending(null);
+      toast(`“${card.name}” moved to ${to.name}.`);
       await load();
     } catch (e) {
       const msg = (e as Error).message;
       if (/lost reason|amount and close date/.test(msg) && Object.keys(extra).length === 0) setPending({ card, to });
-      else setError(msg);
+      else toast(msg, 'danger');
     }
   }
 
   const users = Object.fromEntries((lk?.users ?? []).map((u) => [u.id, u.name]));
+  const openTotal = board?.stages.filter((s) => s.state === 'open').reduce((a, s) => a + Number(s.total || 0), 0) ?? 0;
+  const openCount = board?.stages.filter((s) => s.state === 'open').reduce((a, s) => a + s.deals.length, 0) ?? 0;
   return (
     <>
-      <div className="row-between">
-        <h1>Deals</h1>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <select className="input" aria-label="Pipeline" value={pipelineId} onChange={(e) => setPipelineId(e.target.value)} style={{ width: 'auto' }}>
+      <PageHeader title="Deals"
+        description={board ? `${openCount} open deal${openCount === 1 ? '' : 's'} worth ${money(openTotal)} in ${board.pipeline.name}.${board.canEdit ? ' Drag a card, or pick a stage on it, to move it.' : ' Your role can look at deals but not move them.'}` : undefined}
+        actions={<>
+          <select className="input" aria-label="Pipeline" value={pipelineId} onChange={(e) => setPipelineId(e.target.value)}>
             {lk?.pipelines.map((p) => <option key={p.id} value={p.id}>{p.name} pipeline</option>)}
           </select>
-          <select className="input" aria-label="Owner" value={ownerId} onChange={(e) => setOwnerId(e.target.value)} style={{ width: 'auto' }}>
-            <option value="">Everyone I can see</option>
-            {me && <option value={me.id}>My deals</option>}
-          </select>
-          <Link className="btn" href="/records/deals">Table view</Link>
+          <div className="segmented" role="group" aria-label="Whose deals">
+            <button type="button" aria-pressed={ownerId === ''} onClick={() => setOwnerId('')}>Everyone</button>
+            <button type="button" aria-pressed={!!me && ownerId === me.id} onClick={() => me && setOwnerId(me.id)}>Mine</button>
+          </div>
+          <ButtonLink href="/records/deals" icon="table">Table</ButtonLink>
+          {board?.canEdit && <ButtonLink href="/records/deals?new=1" variant="primary" icon="plus">New deal</ButtonLink>}
+        </>} />
+      {error && <Alert onRetry={() => { setError(''); load().catch((e) => setError(e.message)); }}>{error}</Alert>}
+      {!board && !error && <div className="board" aria-busy="true">{Array.from({ length: 5 }, (_, i) => <div key={i} className="lane"><Skeleton width="60%" /><Skeleton height={80} /><Skeleton height={80} /></div>)}</div>}
+      {board && board.stages.every((s) => s.deals.length === 0) && (
+        <EmptyState icon="deal" title={ownerId ? 'You have no deals in this pipeline' : 'No deals in this pipeline yet'}
+          action={board.canEdit ? <ButtonLink href="/records/deals?new=1" variant="primary" size="sm" icon="plus">New deal</ButtonLink> : undefined}>
+          Deals also appear here when a lead is qualified.
+        </EmptyState>
+      )}
+      {board && board.stages.some((s) => s.deals.length > 0) && (
+        <div className="board" aria-label={`${board.pipeline.name} pipeline`}>
+          {board.stages.map((s) => (
+            <section key={s.id} className={`lane ${s.state}${over === s.id ? ' drop' : ''}`} aria-label={`${s.name}, ${s.deals.length} deals`}
+              onDragOver={(e) => { if (dragging && board.canEdit) { e.preventDefault(); setOver(s.id); } }}
+              onDragLeave={() => setOver((o) => (o === s.id ? '' : o))}
+              onDrop={(e) => { e.preventDefault(); setOver(''); if (dragging && s.deals.every((d) => d.id !== dragging.id)) move(dragging, s); setDragging(null); }}>
+              <header>
+                <span className="lane-name">{s.name}<span className="lane-count">{s.deals.length}</span></span>
+                <span className="lane-sum">{money(s.total) || '₹0'} · {s.probability}%</span>
+              </header>
+              {s.deals.length === 0 && <div className="lane-empty">No deals</div>}
+              {s.deals.map((d) => (
+                <article key={d.id} className={`deal-card${dragging?.id === d.id ? ' dragging' : ''}`} draggable={board.canEdit} onDragStart={() => setDragging(d)} onDragEnd={() => { setDragging(null); setOver(''); }}>
+                  <Link href={`/records/deals/${d.id}`}>{d.name}</Link>
+                  <span className="amount">{d.amount !== null ? money(d.amount, d.currency) : <span className="muted">No amount</span>}</span>
+                  <span className="meta"><span>{d.ownerId ? users[d.ownerId] ?? '' : 'No owner'}</span><span>{d.daysInStage}d in stage</span></span>
+                  {d.closeDate && <span className="meta"><span>Close {when(d.closeDate)}</span></span>}
+                  {board.canEdit && (
+                    <select className="input compact" aria-label={`Move ${d.name} to stage`} value={s.id} onChange={(e) => { const to = board.stages.find((x) => x.id === e.target.value); if (to) move(d, to); }}>
+                      {board.stages.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                    </select>
+                  )}
+                </article>
+              ))}
+            </section>
+          ))}
         </div>
-      </div>
-      {error && <p role="alert" className="error">{error}</p>}
-      {board && !board.canEdit && <p className="muted" style={{ margin: 0 }}>Your role can look at deals but not move them.</p>}
-      <div className="board" aria-label={`${board?.pipeline.name ?? ''} pipeline`}>
-        {board?.stages.map((s) => (
-          <section key={s.id} className={`lane ${s.state}`} aria-label={s.name}
-            onDragOver={(e) => { if (dragging && board.canEdit) e.preventDefault(); }}
-            onDrop={(e) => { e.preventDefault(); if (dragging && dragging && s.deals.every((d) => d.id !== dragging.id)) move(dragging, s); setDragging(null); }}>
-            <header>
-              <strong>{s.name}</strong>
-              <span className="muted">{s.deals.length} · {money(s.total)} · {s.probability}%</span>
-            </header>
-            {s.deals.map((d) => (
-              <article key={d.id} className="deal-card" draggable={board.canEdit} onDragStart={() => setDragging(d)} onDragEnd={() => setDragging(null)}>
-                <Link href={`/records/deals/${d.id}`}>{d.name}</Link>
-                <span>{d.amount !== null ? money(d.amount, d.currency) : <span className="muted">No amount</span>}</span>
-                <span className="muted">{d.closeDate ? `Close ${when(d.closeDate)}` : 'No close date'}</span>
-                <span className="muted">{d.ownerId ? users[d.ownerId] ?? '' : 'No owner'} · {d.daysInStage} day{d.daysInStage === 1 ? '' : 's'} in stage</span>
-                {board.canEdit && (
-                  <select className="input compact" aria-label={`Move ${d.name}`} value={s.id} onChange={(e) => { const to = board.stages.find((x) => x.id === e.target.value); if (to) move(d, to); }}>
-                    {board.stages.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-                  </select>
-                )}
-              </article>
-            ))}
-          </section>
-        ))}
-      </div>
+      )}
       {pending && <CloseDialog pending={pending} onCancel={() => setPending(null)} onSave={(extra) => move(pending.card, pending.to, extra)} />}
     </>
   );
@@ -97,21 +113,18 @@ function CloseDialog({ pending, onCancel, onSave }: { pending: Pending; onCancel
   const [reason, setReason] = useState('');
   const submit = (e: FormEvent) => { e.preventDefault(); onSave(won ? { amount, closeDate } : { lostReason: reason }); };
   return (
-    <div className="drawer-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onCancel(); }}>
-      <aside className="drawer" role="dialog" aria-modal="true" aria-label={`Move to ${pending.to.name}`}>
-        <h2>Move “{pending.card.name}” to {pending.to.name}</h2>
-        <form className="form" onSubmit={submit}>
-          {won ? (
-            <>
-              <label className="field"><span>Amount *</span><input className="input" type="number" min={0} step="0.01" required value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
-              <label className="field"><span>Close date *</span><input className="input" type="date" required value={closeDate} onChange={(e) => setCloseDate(e.target.value)} /></label>
-            </>
-          ) : (
-            <label className="field"><span>Lost reason *</span><input className="input" required value={reason} onChange={(e) => setReason(e.target.value)} placeholder="For example: budget, went with a competitor" /></label>
-          )}
-          <div style={{ display: 'flex', gap: 8 }}><button className="btn btn-primary">Move deal</button><button type="button" className="btn" onClick={onCancel}>Cancel</button></div>
-        </form>
-      </aside>
-    </div>
+    <Dialog title={`Move “${pending.card.name}” to ${pending.to.name}`} description={won ? 'A won deal needs its final amount and close date.' : 'Say why it was lost, so the team can learn from it.'} onClose={onCancel}>
+      <form className="form" onSubmit={submit}>
+        {won ? (
+          <div className="form-grid">
+            <label className="field"><span>Amount<span className="req">*</span></span><input className="input" type="number" min={0} step="0.01" required value={amount} onChange={(e) => setAmount(e.target.value)} /></label>
+            <label className="field"><span>Close date<span className="req">*</span></span><input className="input" type="date" required value={closeDate} onChange={(e) => setCloseDate(e.target.value)} /></label>
+          </div>
+        ) : (
+          <label className="field"><span>Lost reason<span className="req">*</span></span><input className="input" required value={reason} onChange={(e) => setReason(e.target.value)} placeholder="For example: budget, went with a competitor" /></label>
+        )}
+        <div className="form-actions"><Button variant="primary">Move deal</Button><Button type="button" onClick={onCancel}>Cancel</Button></div>
+      </form>
+    </Dialog>
   );
 }

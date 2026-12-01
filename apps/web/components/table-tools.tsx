@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { api, ApiError } from '@/lib/client';
 import { LEAD_STATUS } from '@/lib/objects';
 import { useLookups, type Field } from './lookups';
+import { Button, Dialog, useFeedback } from './ui';
 
 const NOT_IN_BULK = new Set(['pipelineId', 'stageId', 'originalSource', 'originalSourceDetail', 'email', 'firstName', 'lastName', 'name', 'schoolName', 'title']);
 
@@ -12,6 +13,7 @@ export function BulkBar({ slug, fields, count, total, allMatching, onAllMatching
   target: Record<string, unknown>; onDone: (message: string) => void; onClear: () => void; canDelete: boolean;
 }) {
   const lk = useLookups();
+  const { confirm } = useFeedback();
   const [field, setField] = useState('ownerId');
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
@@ -28,6 +30,7 @@ export function BulkBar({ slug, fields, count, total, allMatching, onAllMatching
   return (
     <div className="bulk-bar" role="region" aria-label="Bulk actions">
       <strong>{n.toLocaleString('en-IN')} selected</strong>
+      <span className="sr-only">Change a field for the selected records:</span>
       {!allMatching && count < total && <button className="link-btn" onClick={onAllMatching}>Select all {total.toLocaleString('en-IN')} matching</button>}
       <select className="input compact" aria-label="Field to change" value={field} onChange={(e) => { setField(e.target.value); setValue(''); }}>
         {editable.map((x) => <option key={x.name} value={x.name}>{x.name === 'ownerId' ? 'Owner' : x.label}</option>)}
@@ -39,9 +42,11 @@ export function BulkBar({ slug, fields, count, total, allMatching, onAllMatching
       ) : (
         <input className="input compact" aria-label="New value" value={value} onChange={(e) => setValue(e.target.value)} placeholder="New value (empty clears it)" type={f?.type === 'date' ? 'date' : f?.type === 'int' || f?.type === 'money' ? 'number' : 'text'} />
       )}
-      <button className="btn" disabled={busy} onClick={() => run({ action: 'update', changes: { [field]: value || null } }, 'Updated')}>Apply</button>
-      {canDelete && <button className="btn" disabled={busy} onClick={() => { if (window.confirm(`Move ${n.toLocaleString('en-IN')} records to the recycle bin?`)) run({ action: 'delete' }, 'Deleted'); }}>Delete</button>}
-      <button className="link-btn" onClick={onClear}>Clear selection</button>
+      <Button size="sm" loading={busy} onClick={() => run({ action: 'update', changes: { [field]: value || null } }, 'Updated')}>Apply to {n.toLocaleString('en-IN')}</Button>
+      {canDelete && <Button size="sm" variant="danger" icon="trash" disabled={busy} onClick={async () => {
+        if (await confirm({ title: `Delete ${n.toLocaleString('en-IN')} record${n === 1 ? '' : 's'}?`, body: 'They go to the recycle bin, where an admin can restore them for 90 days.', confirm: 'Move to recycle bin', danger: true })) run({ action: 'delete' }, 'Moved to the recycle bin:');
+      }}>Delete</Button>}
+      <button className="link-btn" onClick={onClear}>Clear</button>
       {error && <span role="alert" className="error">{error}</span>}
     </div>
   );
@@ -54,42 +59,39 @@ export function ViewsMenu({ slug, current, onApply, canShare }: { slug: string; 
   const [views, setViews] = useState<SavedView[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const { toast, confirm } = useFeedback();
   const load = () => api<SavedView[]>('GET', `/records/${slug}/views`).then(setViews).catch(() => setViews([]));
   useEffect(() => { api<SavedView[]>('GET', `/records/${slug}/views`).then(setViews).catch(() => setViews([])); }, [slug]);
   return (
     <>
-      <select className="input" aria-label="Saved view" style={{ maxWidth: 220 }} value="" onChange={(e) => { if (e.target.value === '__save') setSaving(true); else if (e.target.value === '__all') onApply(null); else onApply(views.find((v) => v.id === e.target.value) ?? null); }}>
+      <select className="input" aria-label="Saved view" value="" onChange={(e) => { if (e.target.value === '__save') setSaving(true); else if (e.target.value === '__all') onApply(null); else onApply(views.find((v) => v.id === e.target.value) ?? null); }}>
         <option value="">Views…</option>
         <option value="__all">All records</option>
         {views.map((v) => <option key={v.id} value={v.id}>{v.name}{v.visibility !== 'private' ? ` (${v.visibility === 'team' ? 'team' : 'everyone'})` : ''}</option>)}
         <option value="__save">Save current view…</option>
       </select>
       {saving && (
-        <div className="drawer-backdrop" onClick={(e) => { if (e.target === e.currentTarget) setSaving(false); }}>
-          <aside className="drawer" role="dialog" aria-modal="true" aria-label="Save view">
-            <h2>Save this view</h2>
-            <p className="muted" style={{ margin: 0 }}>Keeps the current search, filters and sort.</p>
-            <form className="form" onSubmit={async (e) => {
-              e.preventDefault(); setError('');
-              const f = new FormData(e.currentTarget);
-              try { await api('POST', `/records/${slug}/views`, { name: f.get('name'), visibility: f.get('visibility') ?? 'private', filter: current.filter, sort: current.sort }); setSaving(false); load(); }
-              catch (x) { setError((x as Error).message); }
-            }}>
-              <label className="field"><span>Name *</span><input className="input" name="name" required /></label>
-              <label className="field"><span>Who can use it</span>
-                <select className="input" name="visibility" disabled={!canShare}><option value="private">Only me</option><option value="team">My team</option><option value="everyone">Everyone</option></select>
-              </label>
-              {error && <p role="alert" className="error">{error}</p>}
-              <div style={{ display: 'flex', gap: 8 }}><button className="btn btn-primary">Save view</button><button type="button" className="btn" onClick={() => setSaving(false)}>Cancel</button></div>
-            </form>
-            {views.some((v) => v.mine) && (
-              <div>
-                <h2>Your views</h2>
-                <ul className="links">{views.filter((v) => v.mine).map((v) => <li key={v.id}>{v.name} <button className="link-btn" onClick={async () => { await api('DELETE', `/views/${v.id}`); load(); }}>Delete</button></li>)}</ul>
-              </div>
-            )}
-          </aside>
-        </div>
+        <Dialog title="Save this view" description="Keeps the current search, filters and sort, so you can come back to it in one click." onClose={() => setSaving(false)}>
+          <form className="form" onSubmit={async (e) => {
+            e.preventDefault(); setError('');
+            const f = new FormData(e.currentTarget);
+            try { await api('POST', `/records/${slug}/views`, { name: f.get('name'), visibility: f.get('visibility') ?? 'private', filter: current.filter, sort: current.sort }); setSaving(false); toast(`View “${f.get('name')}” saved.`); load(); }
+            catch (x) { setError((x as Error).message); }
+          }}>
+            <label className="field"><span>Name<span className="req">*</span></span><input className="input" name="name" required placeholder="For example: My new leads" /></label>
+            <label className="field"><span>Who can use it</span>
+              <select className="input" name="visibility" disabled={!canShare}><option value="private">Only me</option><option value="team">My team</option><option value="everyone">Everyone</option></select>
+            </label>
+            {error && <p role="alert" className="error">{error}</p>}
+            <div className="form-actions"><Button variant="primary">Save view</Button><Button type="button" onClick={() => setSaving(false)}>Cancel</Button></div>
+          </form>
+          {views.some((v) => v.mine) && (
+            <div className="stack-sm">
+              <h3>Your views</h3>
+              <ul className="links">{views.filter((v) => v.mine).map((v) => <li key={v.id}><span>{v.name}</span><button className="link-btn danger" onClick={async () => { if (await confirm({ title: `Delete the view “${v.name}”?`, confirm: 'Delete view', danger: true })) { await api('DELETE', `/views/${v.id}`); load(); } }}>Delete</button></li>)}</ul>
+            </div>
+          )}
+        </Dialog>
       )}
     </>
   );

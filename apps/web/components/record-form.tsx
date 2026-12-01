@@ -4,6 +4,7 @@ import { ApiError } from '@/lib/client';
 import { LEAD_STATUS, type Refs, type Row } from '@/lib/objects';
 import { useLookups, type Field } from './lookups';
 import { RefPicker } from './ref-picker';
+import { Alert, Button } from './ui';
 
 const HIDDEN_ON_CREATE = new Set(['latestSource', 'lostReason', 'disqualifyReason']);
 const ADMIN_ONLY_ON_EDIT = new Set(['originalSource', 'originalSourceDetail']);
@@ -78,15 +79,15 @@ export function RecordForm({ fields, initial, refs, mode, isAdmin, onSubmit, onC
     <form onSubmit={submit} className="form">
       {shown.map((f) => (
         <label key={f.name} htmlFor={`f-${f.name}`} className="field">
-          <span>{f.label}{f.required && <span aria-hidden> *</span>}</span>
+          <span>{f.label}{f.required && <span className="req" aria-hidden>*</span>}</span>
           {control(f)}
         </label>
       ))}
       {extra}
-      {error && <p role="alert" className="error">{error}</p>}
-      <div style={{ display: 'flex', gap: 8 }}>
-        <button className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : mode === 'create' ? 'Create' : 'Save'}</button>
-        {onCancel && <button type="button" className="btn" onClick={onCancel}>Cancel</button>}
+      {error && <Alert>{error}</Alert>}
+      <div className="form-actions">
+        <Button variant="primary" loading={busy}>{busy ? 'Saving…' : mode === 'create' ? 'Create' : 'Save changes'}</Button>
+        {onCancel && <Button type="button" onClick={onCancel}>Cancel</Button>}
       </div>
     </form>
   );

@@ -8,16 +8,22 @@ const REASONS: Record<string, string> = {
   deactivated: 'Your CRM access has been switched off. Ask a CRM admin.',
 };
 
+export const metadata = { title: 'Sign in · Suraasa CRM' };
+
 export default async function SignInPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { error } = await searchParams;
   const message = error ? REASONS[error] ?? 'Sign-in did not work. Please try again or ask a CRM admin.' : null;
   return (
-    <main style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 16 }}>
-      <div className="card" style={{ width: 400, maxWidth: '100%', padding: 32, display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <div style={{ fontWeight: 700, fontSize: 20 }}>Suraasa CRM</div>
-        <p className="muted" style={{ margin: 0 }}>Sign in with your Suraasa Google account.</p>
-        {message && <p role="alert" style={{ margin: 0, color: 'var(--danger)' }}>{message}</p>}
+    <main className="signin">
+      <div className="card signin-card">
+        <div className="brand"><span className="brand-mark" aria-hidden>S</span><span>Suraasa CRM</span></div>
+        <div className="stack-sm">
+          <h1>Sign in</h1>
+          <p className="muted">Use your Suraasa Google account. Only people a CRM admin has added can get in.</p>
+        </div>
+        {message && <div className="alert alert-danger" role="alert"><span>{message}</span></div>}
         <SignInButton />
+        <p className="muted small">Internal tool for the Suraasa team. Your activity in the CRM is logged.</p>
       </div>
     </main>
   );

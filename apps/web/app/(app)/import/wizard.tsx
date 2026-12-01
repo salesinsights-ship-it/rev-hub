@@ -1,9 +1,10 @@
 'use client';
-import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '@/lib/client';
 import { bySlug, OBJECTS, when } from '@/lib/objects';
+import { Icon } from '@/components/icons';
+import { Alert, Badge, Button, ButtonLink, Card, PageHeader } from '@/components/ui';
 
 interface Preview { headers: string[]; sample: string[][]; fields: { name: string; label: string }[]; matchOn: string[]; suggest: Record<string, string> }
 interface Status { id: string; status: string; fileName: string; rowsTotal: number; rowsCreated: number; rowsUpdated: number; rowsFailed: number; errors: { rowNo: number; errors: string[] }[] }
@@ -23,6 +24,8 @@ export function ImportWizard() {
   const [status, setStatus] = useState<Status | null>(null);
   const [past, setPast] = useState<Past[]>([]);
   const [error, setError] = useState('');
+  const [over, setOver] = useState(false);
+  const [starting, setStarting] = useState(false);
   const o = bySlug(slug)!;
 
   useEffect(() => { api<Past[]>('GET', '/imports').then(setPast).catch(() => {}); }, [status?.status]);
@@ -46,34 +49,47 @@ export function ImportWizard() {
 
   async function start() {
     if (!file) return;
-    setError('');
+    setError(''); setStarting(true);
     try {
       const r = await api<{ id: string }>('POST', '/imports', { objectType: slug, fileName: file.name, csv: file.text, mapping, mode, matchOn: mode === 'create' ? undefined : matchOn });
       setStatus(await api<Status>('GET', `/imports/${r.id}`));
-    } catch (e) { setError(e instanceof ApiError ? e.message : 'Something went wrong'); }
+    } catch (e) { setError(e instanceof ApiError ? e.message : 'Something went wrong'); } finally { setStarting(false); }
   }
 
   const running = status && (status.status === 'pending' || status.status === 'running');
+  const step = status ? 3 : preview ? 2 : 1;
+  const processed = status ? status.rowsCreated + status.rowsUpdated + status.rowsFailed : 0;
+  const reset = () => { setStatus(null); setFile(null); setPreview(null); };
   return (
     <>
-      <h1>Import</h1>
-      <p className="muted" style={{ margin: 0 }}>Upload a CSV file (save Excel or Google Sheets as CSV). Linked records can be given by name, for example the school branch as “School, Branch”, the owner as their email, and the pipeline and stage by name.</p>
-      <section className="card form">
-        <div className="toolbar">
-          <label className="field" style={{ minWidth: 220 }}><span>What are you importing?</span>
-            <select className="input" value={slug} onChange={(e) => { setSlug(e.target.value); setFile(null); setPreview(null); setStatus(null); }}>
-              {OBJECTS.map((x) => <option key={x.slug} value={x.slug}>{x.plural}</option>)}
-            </select>
-          </label>
-          <label className="field"><span>CSV file</span><input key={slug} className="input" type="file" accept=".csv,text/csv" onChange={(e) => choose(e.target.files?.[0])} /></label>
-        </div>
-        {error && <p role="alert" className="error">{error}</p>}
-      </section>
+      <PageHeader title="Import" description="Bring records in from a CSV file (save Excel or Google Sheets as CSV). Linked records can be given by name: the school branch as “School, Branch”, the owner as their email, and the pipeline and stage by name." />
+      <ol className="steps" aria-label="Import steps">
+        {['Choose file', 'Match columns', 'Import'].map((label, i) => <li key={label} className={step === i + 1 ? 'on' : step > i + 1 ? 'done' : undefined} aria-current={step === i + 1 ? 'step' : undefined}><span>{step > i + 1 ? <Icon name="check" size={12} /> : i + 1}</span>{label}</li>)}
+      </ol>
+
+      {!status && (
+        <Card>
+          <div className="form">
+            <label className="field w-select"><span>What are you importing?</span>
+              <select className="input" value={slug} onChange={(e) => { setSlug(e.target.value); setFile(null); setPreview(null); setStatus(null); }}>
+                {OBJECTS.map((x) => <option key={x.slug} value={x.slug}>{x.plural}</option>)}
+              </select>
+            </label>
+            <label className={`dropzone${over ? ' over' : ''}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
+              onDrop={(e) => { e.preventDefault(); setOver(false); choose(e.dataTransfer.files?.[0]); }}>
+              <Icon name="upload" size={22} />
+              {file ? <><strong>{file.name}</strong><span>{(file.text.split('\n').length - 1).toLocaleString('en-IN')} rows (about). Choose another file to replace it.</span></>
+                : <><strong>Drop a CSV file here, or click to choose</strong><span>Up to 25 MB and 100,000 rows</span></>}
+              <input key={slug} className="sr-only" type="file" accept=".csv,text/csv" onChange={(e) => choose(e.target.files?.[0])} />
+            </label>
+            {error && <Alert>{error}</Alert>}
+          </div>
+        </Card>
+      )}
 
       {preview && file && !status && (
-        <section className="card form" aria-label="Match columns">
-          <h2>Match columns to {o.singular.toLowerCase()} fields</h2>
-          <div style={{ overflowX: 'auto' }}>
+        <Card flush title={`Match columns to ${o.singular.toLowerCase()} fields`} label="Match columns">
+          <div className="table-wrap">
             <table>
               <thead><tr><th>Column in your file</th><th>Example</th><th>Goes into</th></tr></thead>
               <tbody>
@@ -86,64 +102,74 @@ export function ImportWizard() {
                         <option value="">Don’t import</option>
                         {preview.fields.map((f) => <option key={f.name} value={f.name}>{f.label}</option>)}
                       </select>
+                      {mapping[h] ? null : <span className="muted small"> skipped</span>}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <div className="toolbar">
-            <label className="field"><span>Existing records</span>
-              <select className="input" value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
-                <option value="create">Only create new records</option>
-                <option value="both">Create new and update matches</option>
-                <option value="update">Only update matches</option>
-              </select>
-            </label>
-            {mode !== 'create' && (
-              <label className="field"><span>Match on</span>
-                <select className="input" value={matchOn} onChange={(e) => setMatchOn(e.target.value)}>
-                  {preview.matchOn.map((m) => <option key={m} value={m}>{preview.fields.find((f) => f.name === m)?.label ?? m}</option>)}
+          <div className="pad form">
+            <div className="toolbar">
+              <label className="field"><span>Existing records</span>
+                <select className="input" value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
+                  <option value="create">Only create new records</option>
+                  <option value="both">Create new and update matches</option>
+                  <option value="update">Only update matches</option>
                 </select>
               </label>
-            )}
+              {mode !== 'create' && (
+                <label className="field"><span>Match on</span>
+                  <select className="input" value={matchOn} onChange={(e) => setMatchOn(e.target.value)}>
+                    {preview.matchOn.map((m) => <option key={m} value={m}>{preview.fields.find((f) => f.name === m)?.label ?? m}</option>)}
+                  </select>
+                </label>
+              )}
+            </div>
+            <p className="muted small">New records get Original source “Import” and the file name, unless your file has those columns.</p>
+            {error && <Alert>{error}</Alert>}
+            <div className="form-actions">
+              <Button variant="primary" icon="upload" loading={starting} onClick={start} disabled={!Object.values(mapping).some(Boolean)}>Import {Object.values(mapping).filter(Boolean).length} columns</Button>
+              <Button variant="ghost" onClick={reset}>Start over</Button>
+            </div>
           </div>
-          <p className="muted" style={{ margin: 0 }}>{(file.text.split('\n').length - 1).toLocaleString('en-IN')} rows (about). New records get Original source “Import” and the file name, unless your file has those columns.</p>
-          <div><button className="btn btn-primary" onClick={start} disabled={!Object.values(mapping).some(Boolean)}>Import {file.name}</button></div>
-        </section>
+        </Card>
       )}
 
       {status && (
-        <section className="card form" aria-live="polite">
-          <h2>{running ? 'Importing…' : status.status === 'done' ? 'Import finished' : 'Import stopped'}: {status.fileName}</h2>
-          <div className="stats">
-            <span><strong>{status.rowsTotal.toLocaleString('en-IN')}</strong> rows</span>
-            <span><strong>{status.rowsCreated.toLocaleString('en-IN')}</strong> created</span>
-            <span><strong>{status.rowsUpdated.toLocaleString('en-IN')}</strong> updated</span>
-            <span><strong>{status.rowsFailed.toLocaleString('en-IN')}</strong> with problems</span>
+        <Card title={<>{running ? 'Importing…' : status.status === 'done' ? 'Import finished' : 'Import stopped'} <span className="muted small">{status.fileName}</span></>} label="Import result">
+          <div className="stack" aria-live="polite">
+            {running && <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={status.rowsTotal || 1} aria-valuenow={processed}><span style={{ width: `${status.rowsTotal ? Math.round((processed / status.rowsTotal) * 100) : 5}%` }} /></div>}
+            <div className="stats">
+              <span><strong>{status.rowsTotal.toLocaleString('en-IN')}</strong>rows in file</span>
+              <span><strong>{status.rowsCreated.toLocaleString('en-IN')}</strong>created</span>
+              <span><strong>{status.rowsUpdated.toLocaleString('en-IN')}</strong>updated</span>
+              <span><strong className={status.rowsFailed ? 'error' : undefined}>{status.rowsFailed.toLocaleString('en-IN')}</strong>with problems</span>
+            </div>
+            {status.errors.length > 0 && (
+              <>
+                <div className="table-wrap"><table><thead><tr><th>Row</th><th>Problem</th></tr></thead><tbody>
+                  {status.errors.slice(0, 20).map((e) => <tr key={e.rowNo}><td>{e.rowNo}</td><td className="wrap">{e.errors.join('; ')}</td></tr>)}
+                </tbody></table></div>
+                <div><ButtonLink href={`/api/imports/${status.id}/errors.csv`} icon="download" download>Download all problems</ButtonLink></div>
+              </>
+            )}
+            {!running && <div className="form-actions"><ButtonLink variant="primary" href={`/records/${slug}`}>Open {o.plural.toLowerCase()}</ButtonLink><Button onClick={reset}>Import another file</Button></div>}
           </div>
-          {status.errors.length > 0 && (
-            <>
-              <table><thead><tr><th>Row</th><th>Problem</th></tr></thead><tbody>
-                {status.errors.slice(0, 20).map((e) => <tr key={e.rowNo}><td>{e.rowNo}</td><td>{e.errors.join('; ')}</td></tr>)}
-              </tbody></table>
-              <a className="btn" href={`/api/imports/${status.id}/errors.csv`} download>Download all problems</a>
-            </>
-          )}
-          {!running && <div className="toolbar"><Link className="btn btn-primary" href={`/records/${slug}?q=`}>Open {o.plural.toLowerCase()}</Link><button className="btn" onClick={() => { setStatus(null); setFile(null); setPreview(null); }}>Import another file</button></div>}
-        </section>
+        </Card>
       )}
 
       {past.length > 0 && (
-        <section className="card">
-          <h2 style={{ marginBottom: 8 }}>Your recent imports</h2>
-          <table><thead><tr><th>File</th><th>Type</th><th>Created</th><th>Updated</th><th>Problems</th><th>When</th></tr></thead><tbody>
+        <Card flush title="Your recent imports">
+          <div className="table-wrap"><table><thead><tr><th>File</th><th>Type</th><th>Status</th><th className="num">Created</th><th className="num">Updated</th><th className="num">Problems</th><th>When</th></tr></thead><tbody>
             {past.map((p) => (
-              <tr key={p.id}><td>{p.fileName}</td><td>{OBJECTS.find((x) => x.key === p.objectType)?.plural}</td><td>{p.rowsCreated.toLocaleString('en-IN')}</td><td>{p.rowsUpdated.toLocaleString('en-IN')}</td>
-                <td>{p.rowsFailed ? <a href={`/api/imports/${p.id}/errors.csv`} download>{p.rowsFailed.toLocaleString('en-IN')}</a> : 0}</td><td className="muted">{when(p.createdAt, true)}</td></tr>
+              <tr key={p.id}><td><strong>{p.fileName}</strong></td><td>{OBJECTS.find((x) => x.key === p.objectType)?.plural}</td>
+                <td><Badge tone={p.status === 'done' ? 'success' : p.status === 'failed' ? 'danger' : 'info'}>{p.status === 'done' ? 'Done' : p.status === 'failed' ? 'Stopped' : 'Running'}</Badge></td>
+                <td className="num">{p.rowsCreated.toLocaleString('en-IN')}</td><td className="num">{p.rowsUpdated.toLocaleString('en-IN')}</td>
+                <td className="num">{p.rowsFailed ? <a href={`/api/imports/${p.id}/errors.csv`} download>{p.rowsFailed.toLocaleString('en-IN')}</a> : 0}</td><td className="muted">{when(p.createdAt, true)}</td></tr>
             ))}
-          </tbody></table>
-        </section>
+          </tbody></table></div>
+        </Card>
       )}
     </>
   );
