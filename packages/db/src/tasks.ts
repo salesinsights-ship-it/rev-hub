@@ -3,7 +3,7 @@
 import { and, asc, eq, gte, inArray, isNull, lt, ne, type SQL } from 'drizzle-orm';
 import { forbidden, invalid, notFound, ownerInScope, ownerWhere, requireScope, scopeFor, type Actor } from './access';
 import { newId } from './ids';
-import { cols, objectDef, type Row } from './records';
+import { cols, objectDef, sortBy, type Row } from './records';
 import { activities, activityLinks, users } from './schema';
 import type { TenantDb } from './tenant';
 import { writeAudit } from './users';
@@ -86,7 +86,7 @@ export async function listTasks(t: TenantDb, actor: Actor, opts: TaskListOptions
     const links = await t.select(activityLinks, and(eq(activityLinks.objectType, opts.objectType), eq(activityLinks.recordId, opts.recordId)) as SQL);
     parts.push(links.length ? inArray(activities.id, links.map((l) => l.activityId)) : eq(activities.id, '-'));
   }
-  const rows = await t.select(activities, and(...parts.filter(Boolean)) as SQL).orderBy(asc(activities.dueAt), asc(activities.createdAt)).limit(500);
+  const rows = await t.select(activities, and(...parts.filter(Boolean)) as SQL).orderBy(sortBy(activities.dueAt, 'asc'), asc(activities.createdAt)).limit(500);
   const links = rows.length ? await t.select(activityLinks, inArray(activityLinks.activityId, rows.map((r) => r.id))) : [];
   return rows.map((r) => toTask(r, links));
 }

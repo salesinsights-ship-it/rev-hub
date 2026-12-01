@@ -146,7 +146,7 @@ export async function removeStage(t: TenantDb, actor: Actor, stageId: string) {
   if (remaining.filter((x) => x.state === 'open').length === 0) throw conflict('A pipeline needs at least one open stage');
   await t.transaction(async (tx) => {
     // Archived stages keep their id for history, and leave the position numbers free.
-    await tx.update(pipelineStages, { archivedAt: new Date(), position: sql`-FLOOR(1 + RAND() * 2000000000)` }, eq(pipelineStages.id, stageId));
+    await tx.update(pipelineStages, { archivedAt: new Date(), position: sql`-floor(1 + random() * 2000000000)::int` }, eq(pipelineStages.id, stageId));
     await applyOrder(tx, s.pipelineId, remaining.map((x) => x.id));
     await writeAudit(tx, { actorType: 'user', actorId: actor.userId, action: 'stage.remove', objectType: 'pipeline', recordId: s.pipelineId, details: { stageId, name: s.name } });
   });

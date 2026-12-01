@@ -4,8 +4,7 @@ import tseslint from 'typescript-eslint';
 // Everything else must go through @crm/db, whose TenantDb always filters by org_id.
 const dbOnly = {
   paths: [
-    { name: 'mysql2', message: 'Use @crm/db. Direct database access skips the org filter.' },
-    { name: 'mysql2/promise', message: 'Use @crm/db. Direct database access skips the org filter.' },
+    { name: 'pg', message: 'Use @crm/db. Direct database access skips the org filter.' },
     { name: 'drizzle-orm', importNames: ['sql'], message: 'Raw SQL belongs in packages/db only.' },
   ],
   patterns: [{ group: ['drizzle-orm/*'], message: 'Use @crm/db. Direct database access skips the org filter.' }],

@@ -31,8 +31,9 @@ async function main() {
   app.useBodyParser('json', { limit: '1mb' });
   app.setGlobalPrefix('api');
   app.enableShutdownHooks();
-  await app.listen(cfg.port);
+  await (cfg.host ? app.listen(cfg.port, cfg.host) : app.listen(cfg.port));
   console.log(`API listening on :${cfg.port}`);
+  if (!cfg.googleClientId) console.warn('Google sign-in is not set up yet (GOOGLE_CLIENT_ID is empty), so nobody can sign in. See docs/google-sign-in.md.');
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

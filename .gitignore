@@ -8,3 +8,6 @@ coverage/
 *.log
 .DS_Store
 *.tsbuildinfo
+
+# Local (Windows) setup: build stamps and logs
+.local/

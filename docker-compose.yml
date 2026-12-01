@@ -1,11 +1,12 @@
-# Local development: MySQL 8.4 only. Run the API and web with pnpm (see README).
+# Local development on Mac or Linux: PostgreSQL 17 only. Run the API and web with pnpm (see README).
+# On Windows, use "Start CRM.bat" instead (it installs PostgreSQL itself).
 services:
-  mysql:
-    image: mysql:8.4
+  postgres:
+    image: postgres:17
     environment:
-      MYSQL_ROOT_PASSWORD: localdev
-      MYSQL_DATABASE: crm
-    ports: ["3306:3306"]
-    volumes: [mysql-data:/var/lib/mysql]
+      POSTGRES_PASSWORD: localdev
+      POSTGRES_DB: crm
+    ports: ["5432:5432"]
+    volumes: [postgres-data:/var/lib/postgresql/data]
 volumes:
-  mysql-data:
+  postgres-data:

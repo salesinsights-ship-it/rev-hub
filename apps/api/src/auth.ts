@@ -57,13 +57,13 @@ export function createAuth(db: Db, cfg: Config) {
     secret: cfg.authSecret,
     trustedOrigins: [cfg.appUrl],
     database: drizzleAdapter(db, {
-      provider: 'mysql',
+      provider: 'pg',
       schema: { user: schema.users, session: schema.authSessions, account: schema.authAccounts, verification: schema.authVerifications },
     }),
     emailAndPassword: { enabled: false },
-    socialProviders: {
-      google: { clientId: cfg.googleClientId, clientSecret: cfg.googleClientSecret, hd: cfg.googleHostedDomain, prompt: 'select_account' },
-    },
+    socialProviders: cfg.googleClientId && cfg.googleClientSecret
+      ? { google: { clientId: cfg.googleClientId, clientSecret: cfg.googleClientSecret, hd: cfg.googleHostedDomain, prompt: 'select_account' } }
+      : {},
     account: {
       // An admin-added user with the same email is linked to their Google account on first sign-in.
       accountLinking: { enabled: true, trustedProviders: ['google'] },

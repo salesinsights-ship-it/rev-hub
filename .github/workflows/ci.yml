@@ -6,14 +6,14 @@ jobs:
   check:
     runs-on: ubuntu-latest
     services:
-      mysql:
-        image: mysql:8.4
-        env: { MYSQL_ROOT_PASSWORD: ci }
-        ports: ["3306:3306"]
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: ci }
+        ports: ["5432:5432"]
         options: >-
-          --health-cmd "mysqladmin ping -pci" --health-interval 5s --health-timeout 5s --health-retries 20
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
     env:
-      TEST_DATABASE_URL: mysql://root:ci@127.0.0.1:3306
+      TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@v4
@@ -32,15 +32,15 @@ jobs:
   workflows:
     runs-on: ubuntu-latest
     services:
-      mysql:
-        image: mysql:8.4
-        env: { MYSQL_ROOT_PASSWORD: ci, MYSQL_DATABASE: crm_e2e }
-        ports: ["3306:3306"]
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: ci, POSTGRES_DB: crm_e2e }
+        ports: ["5432:5432"]
         options: >-
-          --health-cmd "mysqladmin ping -pci" --health-interval 5s --health-timeout 5s --health-retries 20
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
     env:
-      DATABASE_URL: mysql://root:ci@127.0.0.1:3306/crm_e2e
-      E2E_DATABASE_URL: mysql://root:ci@127.0.0.1:3306/crm_e2e
+      DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/crm_e2e
+      E2E_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/crm_e2e
       # Test-only values for a throwaway database; not used anywhere else.
       BETTER_AUTH_SECRET: ci-only-secret-not-used-anywhere-else-0123
       APP_URL: http://localhost:3000
@@ -68,3 +68,59 @@ jobs:
       - run: pnpm e2e
       - if: failure()
         run: tail -n 100 api.log web.log
+
+  # The one-click Windows setup ("Start CRM.bat"), run for real on a Windows machine. GitHub's Windows machines
+  # already have Git, Node.js and PostgreSQL, so this proves every step except installing those three with winget.
+  # Then the browser checks run against the CRM the setup started.
+  windows-setup:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      # A person's computer gets Node.js 22+ from winget; GitHub's machine may have an older one preinstalled.
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Start the PostgreSQL that the Windows machine comes with (admin password "root", see runner docs)
+        shell: pwsh
+        run: |
+          $svc = Get-Service -Name postgresql*
+          Set-Service -InputObject $svc -StartupType Automatic
+          Start-Service -InputObject $svc
+          New-Item -ItemType Directory -Force -Path "$env:LOCALAPPDATA\SuraasaCRM" | Out-Null
+          Set-Content -Path "$env:LOCALAPPDATA\SuraasaCRM\postgres-admin-password.txt" -Value 'root' -NoNewline
+          # Like a computer where an earlier attempt left a database behind, owned by the admin login.
+          $env:PGPASSWORD = 'root'
+          & "$env:PGBIN\psql.exe" -h 127.0.0.1 -U postgres -c "CREATE DATABASE suraasa_crm"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Run Start CRM.bat (set up only)
+        shell: cmd
+        run: call "Start CRM.bat" -NoStart
+      - name: Run it again (must be quick and change nothing)
+        shell: cmd
+        run: call "Start CRM.bat" -NoStart
+      - name: Install the browser for the checks
+        shell: pwsh
+        run: pnpm exec playwright install chromium
+      # One step: GitHub ends the processes a step started when that step finishes, so the CRM must start in the
+      # same step that runs the browser checks.
+      - name: Start the CRM as the desktop shortcut would, then run the browser checks against it
+        shell: pwsh
+        run: |
+          Start-Process -FilePath node -ArgumentList 'scripts\local\start.mjs','--no-browser' -RedirectStandardOutput start.log -RedirectStandardError start-err.log
+          $up = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            try { $h = Invoke-RestMethod http://localhost:3000/api/health; if ($h.ok) { $up = $true; break } } catch { }
+            Start-Sleep -Seconds 3
+          }
+          Get-Content start.log -ErrorAction SilentlyContinue
+          if (-not $up) { Get-Content start-err.log, .local\api.log, .local\web.log -ErrorAction SilentlyContinue; exit 1 }
+          $envFile = Get-Content .env
+          $env:E2E_DATABASE_URL = (($envFile | Where-Object { $_ -like 'DATABASE_URL=*' }) -replace '^DATABASE_URL=', '')
+          $env:BETTER_AUTH_SECRET = (($envFile | Where-Object { $_ -like 'BETTER_AUTH_SECRET=*' }) -replace '^BETTER_AUTH_SECRET=', '')
+          pnpm e2e
+          exit $LASTEXITCODE
+      - if: always()
+        shell: pwsh
+        run: Get-Content .local\setup.log, .local\api.log, .local\web.log, "$env:LOCALAPPDATA\SuraasaCRM\windows-setup-log.txt" -Tail 150 -ErrorAction SilentlyContinue

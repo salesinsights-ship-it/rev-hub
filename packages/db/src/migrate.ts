@@ -1,38 +1,50 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import mysql from 'mysql2/promise';
+import { Client } from 'pg';
 
 /**
  * Applies migrations/NNNN_name.sql in order, once each, recording them in schema_migrations.
- * MySQL cannot roll back table changes, so each file is kept small and safe to re-run.
- * Run as the crm_migrator user (the app user cannot change tables).
+ * PostgreSQL can undo table changes, so each file runs inside one transaction: it either applies
+ * completely or not at all. A lock stops two copies of the migrator running at the same time.
+ * Run as the database owner (the app user cannot change tables).
  */
 export async function migrate(url: string, dir = join(__dirname, '..', 'migrations'), log = console.log) {
-  const conn = await mysql.createConnection({ uri: url, multipleStatements: true, timezone: 'Z' });
+  const conn = new Client({ connectionString: url });
+  await conn.connect();
   try {
+    await conn.query('SELECT pg_advisory_lock(8675309)');
     await conn.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
       name VARCHAR(200) NOT NULL PRIMARY KEY,
       checksum CHAR(64) NOT NULL,
-      applied_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)) ENGINE=InnoDB`);
-    const [rows] = await conn.query('SELECT name, checksum FROM schema_migrations');
-    const done = new Map((rows as { name: string; checksum: string }[]).map((r) => [r.name, r.checksum]));
+      applied_at TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3))`);
+    const { rows } = await conn.query<{ name: string; checksum: string }>('SELECT name, checksum FROM schema_migrations');
+    const done = new Map(rows.map((r) => [r.name, r.checksum]));
     const files = readdirSync(dir).filter((f) => /^\d{4}_.+\.sql$/.test(f)).sort();
     const applied: string[] = [];
     for (const f of files) {
-      const body = readFileSync(join(dir, f), 'utf8');
+      // Line endings are normalised so a Windows checkout (CRLF) has the same checksum as Linux.
+      const body = readFileSync(join(dir, f), 'utf8').replace(/\r\n/g, '\n');
       const sum = createHash('sha256').update(body).digest('hex');
       if (done.has(f)) {
         if (done.get(f) !== sum) throw new Error(`Migration ${f} was changed after it ran. Add a new file instead.`);
         continue;
       }
       log(`applying ${f}`);
-      await conn.query(body);
-      await conn.query('INSERT INTO schema_migrations (name, checksum) VALUES (?, ?)', [f, sum]);
+      await conn.query('BEGIN');
+      try {
+        await conn.query(body);
+        await conn.query('INSERT INTO schema_migrations (name, checksum) VALUES ($1, $2)', [f, sum]);
+        await conn.query('COMMIT');
+      } catch (e) {
+        await conn.query('ROLLBACK');
+        throw new Error(`Migration ${f} failed and was rolled back: ${(e as Error).message}`);
+      }
       applied.push(f);
     }
     return applied;
   } finally {
+    await conn.query('SELECT pg_advisory_unlock(8675309)').catch(() => {});
     await conn.end();
   }
 }

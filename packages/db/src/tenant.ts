@@ -1,13 +1,13 @@
-// Org isolation lives here. MySQL has no row-level security, so every read and write the
-// application makes goes through a TenantDb that always adds `org_id = ?` itself.
-// Code outside this package cannot import drizzle or mysql2 directly (see eslint.config.mjs),
+// Org isolation lives here. Every read and write the application makes goes through a TenantDb
+// that always adds `org_id = ?` itself (no database row-level security is needed for that).
+// Code outside this package cannot import drizzle or pg directly (see eslint.config.mjs),
 // so it cannot skip the filter. Cross-org tests in tenant.test.ts and the API tests prove it.
 import { and, count, eq, type SQL } from 'drizzle-orm';
-import type { MySqlColumn, MySqlTable } from 'drizzle-orm/mysql-core';
+import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 import type { Db } from './client';
 import { organizations } from './schema';
 
-export type OrgTable = MySqlTable & { orgId: MySqlColumn };
+export type OrgTable = PgTable & { orgId: PgColumn };
 
 export class TenantDb {
   constructor(private readonly db: Db, readonly orgId: string) {
@@ -21,7 +21,8 @@ export class TenantDb {
 
   /** SELECT * FROM table WHERE org_id = this org [AND where]. */
   select<T extends OrgTable>(table: T, where?: SQL) {
-    return this.db.select().from(table).where(this.scope(table, where));
+    // (from<T> with a cast only satisfies a drizzle type check that cannot judge a generic table.)
+    return this.db.select().from<T>(table as never).where(this.scope(table, where));
   }
 
   /** This org's own row (organizations is the tenant root, so it is matched by id). */
@@ -32,7 +33,7 @@ export class TenantDb {
 
   /** SELECT COUNT(*) with the same org filter. */
   async count<T extends OrgTable>(table: T, where?: SQL): Promise<number> {
-    const [r] = await this.db.select({ n: count() }).from(table as MySqlTable).where(this.scope(table, where));
+    const [r] = await this.db.select({ n: count() }).from(table as PgTable).where(this.scope(table, where));
     return Number(r?.n ?? 0);
   }
 
@@ -44,17 +45,17 @@ export class TenantDb {
   /** INSERT; org_id is always set to this org, whatever the caller passed. */
   insert<T extends OrgTable>(table: T, values: Record<string, unknown> | Record<string, unknown>[]) {
     const rows = (Array.isArray(values) ? values : [values]).map((v) => ({ ...v, orgId: this.orgId }));
-    return this.db.insert(table as MySqlTable).values(rows as never);
+    return this.db.insert(table as PgTable).values(rows as never);
   }
 
   /** UPDATE ... WHERE org_id = this org AND where. org_id itself can never be changed. */
   update<T extends OrgTable>(table: T, set: Record<string, unknown>, where: SQL) {
     const { orgId: _ignored, ...rest } = set;
-    return this.db.update(table as MySqlTable).set(rest as never).where(this.scope(table, where));
+    return this.db.update(table as PgTable).set(rest as never).where(this.scope(table, where));
   }
 
   /** DELETE ... WHERE org_id = this org AND where. A where clause is required. */
   delete<T extends OrgTable>(table: T, where: SQL) {
-    return this.db.delete(table as MySqlTable).where(this.scope(table, where));
+    return this.db.delete(table as PgTable).where(this.scope(table, where));
   }
 }

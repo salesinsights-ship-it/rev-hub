@@ -1,8 +1,8 @@
 // Stage 7 CRM core: one record engine for school groups, school branches, contacts, leads and deals.
 // Every call checks the actor's role scope (all / team / own) on the server, keeps a property
 // history of every change, writes the audit log, and uses a recycle bin instead of hard deletes.
-import { and, asc, desc, eq, inArray, isNotNull, isNull, like, or, type SQL } from 'drizzle-orm';
-import type { MySqlColumn } from 'drizzle-orm/mysql-core';
+import { and, asc, desc, eq, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
+import type { PgColumn } from 'drizzle-orm/pg-core';
 import { conflict, forbidden, invalid, notFound, ownerInScope, ownerWhere, requireScope, scopeFor, type Action, type Actor } from './access';
 import { newId } from './ids';
 import {
@@ -144,8 +144,16 @@ export function objectFields(key: string) {
   return Object.entries(d.fields).map(([name, f]) => ({ name, label: f.label, type: f.type, required: !!f.required, values: f.values ?? null, ref: f.ref ?? null }));
 }
 
-export const col = (table: OrgTable, key: string) => (table as unknown as Record<string, MySqlColumn>)[key];
-export const cols = (table: OrgTable) => table as unknown as Record<string, MySqlColumn> & { id: MySqlColumn; ownerId: MySqlColumn; deletedAt: MySqlColumn };
+export const col = (table: OrgTable, key: string) => (table as unknown as Record<string, PgColumn>)[key];
+/** ORDER BY with empty values first when ascending and last when descending (the order MySQL used). */
+export const sortBy = (c: PgColumn, dir: 'asc' | 'desc') => (dir === 'asc' ? sql`${c} asc nulls first` : sql`${c} desc nulls last`);
+
+/** True when the database refused a row because a unique rule (for example one email per contact) was broken. */
+export function isUniqueViolation(e: unknown): boolean {
+  const err = e as { code?: string; cause?: { code?: string } };
+  return err?.code === '23505' || err?.cause?.code === '23505';
+}
+export const cols = (table: OrgTable) => table as unknown as Record<string, PgColumn> & { id: PgColumn; ownerId: PgColumn; deletedAt: PgColumn };
 
 // ---------------------------------------------------------------- validation
 
@@ -279,7 +287,7 @@ export async function listWhere(t: TenantDb, actor: Actor, def: ObjectDef, opts:
     const term = `%${q.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
     const digits = q.replace(/\D/g, '');
     const phoneCols = def.search.filter((s) => ['phone', 'mobile'].includes(s));
-    parts.push(or(...def.search.map((s) => like(col(def.table, s), term)), ...(digits.length >= 6 ? phoneCols.map((s) => like(col(def.table, s), `%${digits.slice(-10)}%`)) : [])));
+    parts.push(or(...def.search.map((s) => ilike(col(def.table, s), term)), ...(digits.length >= 6 ? phoneCols.map((s) => ilike(col(def.table, s), `%${digits.slice(-10)}%`)) : [])));
   }
   for (const [k, v] of Object.entries(opts.filters ?? {})) {
     if (v === undefined || v === '') continue;
@@ -297,7 +305,7 @@ export async function listRecords(t: TenantDb, actor: Actor, key: string, opts: 
   const limit = [25, 50, 100, 200].includes(Number(opts.limit)) ? Number(opts.limit) : 50;
   const offset = Math.max(0, Number(opts.offset) || 0);
   const sortKey = opts.sort && (def.fields[opts.sort] || ['createdAt', 'updatedAt'].includes(opts.sort)) ? opts.sort : 'updatedAt';
-  const order = (opts.dir === 'asc' ? asc : desc)(col(def.table, sortKey));
+  const order = sortBy(col(def.table, sortKey), opts.dir === 'asc' ? 'asc' : 'desc');
   const [rows, total] = await Promise.all([
     t.select(def.table, where).orderBy(order, asc(c.id)).limit(limit).offset(offset),
     t.count(def.table, where),
@@ -557,8 +565,7 @@ export function normalise(v: unknown) {
 }
 
 export function duplicateError(e: unknown, key: ObjectKey): Error {
-  const err = e as { code?: string; cause?: { code?: string } };
-  if (err?.code === 'ER_DUP_ENTRY' || err?.cause?.code === 'ER_DUP_ENTRY') {
+  if (isUniqueViolation(e)) {
     return conflict(key === 'contact' ? 'A contact with this email already exists' : 'This school branch already exists (same name, branch and PIN code)');
   }
   return e as Error;
@@ -635,8 +642,7 @@ async function linkInTx(t: TenantDb, actor: Actor, fromType: ObjectKey, fromId: 
   try {
     await t.insert(associations, { id, associationTypeId: typeId, fromType, fromId, toType: type.toType, toId, isPrimary, createdBy: actor.userId });
   } catch (e) {
-    const err = e as { code?: string; cause?: { code?: string } };
-    if (err?.code === 'ER_DUP_ENTRY' || err?.cause?.code === 'ER_DUP_ENTRY') throw conflict('These records are already linked with this label');
+    if (isUniqueViolation(e)) throw conflict('These records are already linked with this label');
     throw e;
   }
   return id;
