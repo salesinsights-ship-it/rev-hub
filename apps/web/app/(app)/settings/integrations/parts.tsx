@@ -39,7 +39,7 @@ export function TestResultView({ r }: { r: TestResult }) {
   );
 }
 
-function HttpPanels({ request, response, status, durationMs, responseTitle = 'Response' }: { request: { method?: string | null; url?: string | null; headers?: Record<string, string>; body?: unknown } | null; response: { headers?: Record<string, string>; body?: string; truncated?: boolean } | null; status: number | null; durationMs: number | null; responseTitle?: string }) {
+export function HttpPanels({ request, response, status, durationMs, responseTitle = 'Response' }: { request: { method?: string | null; url?: string | null; headers?: Record<string, string>; body?: unknown } | null; response: { headers?: Record<string, string>; body?: string; truncated?: boolean } | null; status: number | null; durationMs: number | null; responseTitle?: string }) {
   const { toast } = useFeedback();
   return (
     <div className="ci-http">

@@ -37,7 +37,7 @@ export default function IntegrationsPage() {
     <>
       <PageHeader title="Custom integrations"
         description="Connect the CRM to your other systems. Each integration can be tested with a real request before it goes live, and every send and every request received is kept in the history for 30 days."
-        actions={<><ButtonLink icon="plus" href="/settings/integrations/new/receive">Receive a webhook</ButtonLink><ButtonLink variant="primary" icon="plus" href="/settings/integrations/new">Send a webhook</ButtonLink></>} />
+        actions={<><ButtonLink icon="plus" href="/settings/integrations/new/api">Connect an API</ButtonLink><ButtonLink icon="plus" href="/settings/integrations/new/receive">Receive a webhook</ButtonLink><ButtonLink variant="primary" icon="plus" href="/settings/integrations/new">Send a webhook</ButtonLink></>} />
       {setup && !setup.encryption && <Alert tone="warning">The server has no encryption key yet, so tokens, passwords and signing secrets cannot be saved. An admin adds INTEGRATIONS_ENCRYPTION_KEY to the API project in Vercel (see docs/integrations.md).</Alert>}
       {setup && !setup.scheduler && <Alert tone="info">Sends happen straight after each change. Automatic retries of failed sends also need CRON_SECRET in Vercel; until then, use Retry now in the history.</Alert>}
       {error && <Alert onRetry={load}>{error}</Alert>}
@@ -51,7 +51,7 @@ export default function IntegrationsPage() {
         </div>
         {!list && !error && <div className="pad stack-sm">{Array.from({ length: 3 }, (_, i) => <Skeleton key={i} height={40} />)}</div>}
         {list && list.length === 0 && (
-          <EmptyState icon="link" title="No integrations yet" action={<span className="row"><ButtonLink size="sm" icon="plus" href="/settings/integrations/new">Send a webhook</ButtonLink><ButtonLink size="sm" icon="plus" href="/settings/integrations/new/receive">Receive a webhook</ButtonLink></span>}>
+          <EmptyState icon="link" title="No integrations yet" action={<span className="row"><ButtonLink size="sm" icon="plus" href="/settings/integrations/new">Send a webhook</ButtonLink><ButtonLink size="sm" icon="plus" href="/settings/integrations/new/receive">Receive a webhook</ButtonLink><ButtonLink size="sm" icon="plus" href="/settings/integrations/new/api">Connect an API</ButtonLink></span>}>
             For example: tell your website the moment a lead is created, or let your website's enquiry form add contacts here.
           </EmptyState>
         )}
@@ -66,7 +66,7 @@ export default function IntegrationsPage() {
                     <td><Link href={`/settings/integrations/${i.id}`} className="ci-name">{i.name}</Link>{i.description && <div className="muted small">{i.description}</div>}</td>
                     <td>{KIND_LABEL[i.kind]}</td>
                     <td><Badge tone={STATUS_TONE[i.status]}>{STATUS_LABEL[i.status]}</Badge></td>
-                    <td className="small">{i.config.events?.length ? i.config.events.join(', ') : <span className="muted">Not chosen</span>}</td>
+                    <td className="small">{i.kind === 'api' ? `${((i.config as unknown as { requests?: unknown[] }).requests ?? []).length} saved requests` : i.config.events?.length ? i.config.events.join(', ') : <span className="muted">Not chosen</span>}</td>
                     <td>{fmtWhen(i.lastExecutedAt)}</td>
                     <td>{i.successCount}</td>
                     <td>{i.failureCount > 0 ? <span className="ci-error">{i.failureCount}</span> : 0}</td>

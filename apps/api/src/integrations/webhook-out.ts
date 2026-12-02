@@ -74,7 +74,7 @@ export function validateWebhookOut(input: Partial<WebhookOutConfig>, forActivati
 
 /** Secret names this configuration uses (anything else in the sealed box is dropped on save). */
 export function secretKeysFor(cfg: WebhookOutConfig): string[] {
-  return [...AUTH_SECRET_KEYS[cfg.auth.type], ...cfg.headers.filter((h) => h.secret).map((h) => `header:${h.name}`), 'signingSecret'];
+  return [...AUTH_SECRET_KEYS[cfg.auth.type], ...(cfg.auth.customHeaders ?? []).map((h) => `custom:${h}`), ...cfg.headers.filter((h) => h.secret).map((h) => `header:${h.name}`), 'signingSecret'];
 }
 
 export function isSuccess(status: number, codes: string): boolean {
@@ -153,11 +153,12 @@ export async function deliver(http: SafeHttp, cfg: WebhookOutConfig, req: BuiltR
   const response = { headers: maskHeaders(res.headers, req.secrets), body: clip(scrubJson(res.body, req.secrets)), truncated: res.truncated };
   return {
     ok, retryable: !ok && retryableStatus(res.status), status: res.status, durationMs: res.durationMs, request, response,
-    error: ok ? null : `The other system answered ${res.status}${hint(res.status)}`,
+    error: ok ? null : `The other system answered ${res.status}${failureHint(res.status)}`,
   };
 }
 
-function hint(status: number): string {
+/** A plain next step for a failed answer, starting ". " (empty when there is nothing useful to say). */
+export function failureHint(status: number): string {
   if (status === 401 || status === 403) return '. Check the authentication settings.';
   if (status === 404) return '. Check the address.';
   if (status === 405) return '. Check the HTTP method.';

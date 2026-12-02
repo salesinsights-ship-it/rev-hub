@@ -9,9 +9,10 @@ import {
 } from '@/lib/integrations';
 import { ExecutionHistory, TestResultView } from '../parts';
 import { AddressBox, TryResultView } from '../receive-wizard';
+import type { ApiConfig } from '@/lib/integrations';
 
 const STATUS_LABEL = { draft: 'Draft', active: 'Active', paused: 'Paused' } as const;
-const AUTH_LABEL: Record<string, string> = { none: 'None', bearer: 'Bearer token', api_key: 'API key', basic: 'Basic authentication', oauth2: 'OAuth 2.0' };
+const AUTH_LABEL: Record<string, string> = { none: 'None', bearer: 'Bearer token', api_key: 'API key', basic: 'Basic authentication', oauth2: 'OAuth 2.0', custom: 'Custom authentication headers' };
 
 /** One integration: what it does, its actions (test, activate or pause, duplicate, rotate secret, delete) and its history. */
 export function IntegrationDetail({ id }: { id: string }) {
@@ -40,6 +41,7 @@ export function IntegrationDetail({ id }: { id: string }) {
   if (!x) return <Card>{error ? <Alert onRetry={load}>{error}</Alert> : <div className="stack-sm">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} height={32} />)}</div>}</Card>;
   const c = x.config;
   const incoming = x.kind === 'webhook_in';
+  const apiConn = x.kind === 'api';
   const setStatus = (status: Integration['status'], done: string) => run(() => api('POST', `/integrations/${id}/status`, { status }), done);
 
   return (
@@ -47,10 +49,12 @@ export function IntegrationDetail({ id }: { id: string }) {
       <PageHeaderWithBack x={x} actions={
         <>
           <ButtonLink icon="edit" href={`/settings/integrations/${id}/edit`}>Edit</ButtonLink>
-          <Button disabled={busy} onClick={() => setTesting(true)}>{incoming ? 'Try the mapping' : 'Send a test'}</Button>
+          {apiConn
+            ? <ButtonLink href={`/settings/integrations/${id}/edit?step=requests`}>Test requests</ButtonLink>
+            : <Button disabled={busy} onClick={() => setTesting(true)}>{incoming ? 'Try the mapping' : 'Send a test'}</Button>}
           {x.status === 'active'
-            ? <Button disabled={busy} onClick={() => setStatus('paused', incoming ? 'Paused. Requests are refused (503) until you activate it again.' : 'Paused. Nothing more is sent until you activate it again.')}>Pause</Button>
-            : <Button variant="primary" disabled={busy} onClick={() => setStatus('active', incoming ? 'Active. Each request now creates or updates a contact.' : 'Active. It sends from the next matching change.')}>Activate</Button>}
+            ? <Button disabled={busy} onClick={() => setStatus('paused', incoming ? 'Paused. Requests are refused (503) until you activate it again.' : apiConn ? 'Paused. Its requests cannot be used until you activate it again.' : 'Paused. Nothing more is sent until you activate it again.')}>Pause</Button>
+            : <Button variant="primary" disabled={busy} onClick={() => setStatus('active', incoming ? 'Active. Each request now creates or updates a contact.' : apiConn ? 'Active. Its saved requests can now be used.' : 'Active. It sends from the next matching change.')}>Activate</Button>}
         </>
       } />
       {error && <Alert onRetry={load}>{error}</Alert>}
@@ -60,7 +64,7 @@ export function IntegrationDetail({ id }: { id: string }) {
         </Alert>
       )}
 
-      {incoming ? <InboundSummary x={x} /> : (
+      {apiConn ? <ApiSummary x={x} /> : incoming ? <InboundSummary x={x} /> : (
       <Card title="What it does" label="Settings summary">
         <ul className="ci-summary">
           <li><span>Type</span><strong>{KIND_LABEL[x.kind]}</strong></li>
@@ -80,12 +84,12 @@ export function IntegrationDetail({ id }: { id: string }) {
 
       <Card title="More actions">
         <div className="form-actions">
-          <Button disabled={busy} onClick={() => run(async () => { const r = await api<{ id: string }>('POST', `/integrations/${id}/duplicate`); router.push(`/settings/integrations/${r.id}/edit`); }, 'Copied as a draft. Its signing secret is new: use New signing secret on the copy to see it.')}>Duplicate</Button>
-          <Button disabled={busy} onClick={async () => {
+          <Button disabled={busy} onClick={() => run(async () => { const r = await api<{ id: string }>('POST', `/integrations/${id}/duplicate`); router.push(`/settings/integrations/${r.id}/edit`); }, apiConn ? 'Copied as a draft, with the same credentials.' : 'Copied as a draft. Its signing secret is new: use New signing secret on the copy to see it.')}>Duplicate</Button>
+          {!apiConn && <Button disabled={busy} onClick={async () => {
             if (await confirm({ title: 'Make a new signing secret?', body: incoming ? 'The current secret stops working at once: requests signed (or sent) with it are refused until the other system has the new one.' : 'The current secret stops working at once. The other system must be given the new one to keep checking signatures.', confirm: 'Make new secret' })) {
               run(async () => { const r = await api<{ signingSecret: string }>('POST', `/integrations/${id}/signing-secret`); setSecret(r.signingSecret); }, 'New signing secret made.');
             }
-          }}>New signing secret</Button>
+          }}>New signing secret</Button>}
           {incoming && <Button disabled={busy} onClick={async () => {
             if (await confirm({ title: 'Make a new address?', body: 'The current address stops working at once (requests to it are refused). The secret, settings and history stay the same. Give the new address to the other system.', confirm: 'Make new address' })) {
               run(() => api('POST', `/integrations/${id}/address`), 'New address made. Copy it from the summary above.');
@@ -103,6 +107,35 @@ export function IntegrationDetail({ id }: { id: string }) {
 
       {testing && (incoming ? <TryDialog x={x} onClose={() => setTesting(false)} /> : <TestDialog x={x} onClose={() => setTesting(false)} onDone={() => { load(); setRefresh((n) => n + 1); }} />)}
     </>
+  );
+}
+
+function ApiSummary({ x }: { x: Integration }) {
+  const c = x.config as unknown as ApiConfig;
+  return (
+    <Card title="What it does" label="Settings summary">
+      <ul className="ci-summary">
+        <li><span>Type</span><strong>{KIND_LABEL[x.kind]}</strong></li>
+        <li><span>Base address</span><strong className="ci-break">{c.baseUrl || 'Not set'}{c.version?.in === 'path' ? `/${c.version.value}` : ''}</strong></li>
+        {c.version?.in && c.version.in !== 'none' && c.version.in !== 'path' && <li><span>Version</span><strong>{c.version.value} ({c.version.in === 'header' ? `header ${c.version.name}` : `parameter ${c.version.name}`})</strong></li>}
+        <li><span>Sign-in</span><strong>{AUTH_LABEL[c.auth?.type ?? 'none'] ?? c.auth?.type}{x.hasSecrets ? ' · secrets stored encrypted' : ''}</strong></li>
+        <li><span>Time limit</span><strong>{c.timeoutSeconds} seconds, {c.retry?.attempts ?? 0} {(c.retry?.attempts ?? 0) === 1 ? 'retry' : 'retries'}</strong></li>
+        <li><span>Last run</span><strong>{fmtWhen(x.lastExecutedAt)} · {x.successCount} successful, {x.failureCount} failed</strong></li>
+      </ul>
+      <table className="table ci-fields">
+        <thead><tr><th>Request</th><th>Saved as</th><th>Last test</th></tr></thead>
+        <tbody>
+          {(c.requests ?? []).length === 0 && <tr><td colSpan={3} className="muted">No requests saved yet.</td></tr>}
+          {(c.requests ?? []).map((r) => (
+            <tr key={r.id}>
+              <td><span className="ci-method">{r.method}</span> {r.name} <code className="ci-code">{r.path}</code></td>
+              <td>{r.use === 'search' ? 'Search function' : 'API action'}</td>
+              <td>{r.lastTest ? <Badge tone={r.lastTest.ok ? 'success' : 'danger'}>{r.lastTest.ok ? `Passed (${r.lastTest.status})` : `Failed${r.lastTest.status ? ` (${r.lastTest.status})` : ''}`}</Badge> : <Badge>Not tested</Badge>} {r.lastTest && <span className="muted small">{fmtWhen(r.lastTest.at)}</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Card>
   );
 }
 

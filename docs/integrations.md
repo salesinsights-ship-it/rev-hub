@@ -67,3 +67,32 @@ a private address that creates or updates **contacts**:
 Every request (refused ones too, without their body) appears in the history with what the CRM did and a link to the
 contact. Data problems (for example an invalid email) fail at once; fix the mapping and press **Process again**.
 Database trouble is retried up to 5 times. History is kept 30 days.
+
+## Connecting an API (part 4)
+
+Settings > Custom integrations > **Connect an API** connects the CRM to another system's API without a built-in
+integration.
+
+1. **Connection.** Name, description, base address (`https://api.example.com/v1`), an optional API version (added to
+   the address, or sent as a header or query parameter), and how the CRM signs in: none, API key (header or query
+   parameter), bearer token, basic authentication, OAuth 2.0 (client credentials, or a refresh token you paste), or
+   custom authentication headers. Credentials are set once on the connection, stored sealed, and never shown again
+   (only the last four characters). Default headers (plain or secret), a time limit (up to 30 seconds) and retries
+   (0 to 3, only when there is no answer or the answer is 408, 429 or 5xx; `Retry-After` is honoured up to 10 seconds).
+2. **Requests.** Any number of saved requests per connection, each an **API action** or a **search function**: method
+   (GET, POST, PUT, PATCH, DELETE), endpoint path (added to the base address; it can never point to another site),
+   path parameters (`/contacts/{id}`), query parameters, headers, body (JSON, form fields or text) and an optional
+   time limit of its own. Values can use inputs, `{{input.email}}`; typing one adds it to the request's inputs.
+   Variables in the path are URL-encoded, so a value cannot add path segments.
+3. **Test.** **Test request** sends the saved request for real with the values you enter and shows the request (secret
+   headers and parameters masked), status, response headers and body, time taken, every attempt, and a suggestion when
+   it fails. Each test is kept in the history and the request shows its last result (Tested / Failed). Only a test can
+   set that result.
+4. **Answer.** The CRM lists every field in a JSON answer. Choose where the records are (for example `data`) and keep
+   the fields you want, each under a name (`external_id` ← `id`). Paths can be written as JSONPath (`$.data[0].id`) or
+   dotted (`data.0.id`). Several records or one record; pagination by page number, offset and limit, a cursor from the
+   answer, or a next-page link (in the answer or the `Link` header), up to 10 pages. A next-page link to another site is
+   never followed, because the credentials would go with it.
+5. **Activate.** Needs a valid base address and at least one saved request. Pausing stops the requests being used.
+
+Running saved search functions from contact and deal pages, and using results to update records, comes in the next part.

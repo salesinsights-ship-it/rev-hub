@@ -255,9 +255,10 @@ function groupEvents(list: EventInfo[]): [string, EventInfo[]][] {
   return [...m];
 }
 
-interface SecretProps { cfg: WebhookConfig; set: (p: Partial<WebhookConfig>) => void; hints: Record<string, string>; secrets: Record<string, string | null | undefined>; setSecrets: (f: (s: Record<string, string | null | undefined>) => Record<string, string | null | undefined>) => void }
+type AuthAndHeaders = Pick<WebhookConfig, 'auth' | 'headers'>;
+export interface SecretProps { cfg: AuthAndHeaders; set: (p: Partial<AuthAndHeaders>) => void; hints: Record<string, string>; secrets: Record<string, string | null | undefined>; setSecrets: (f: (s: Record<string, string | null | undefined>) => Record<string, string | null | undefined>) => void }
 
-function AuthFields({ cfg, set, hints, secrets, setSecrets }: SecretProps) {
+export function AuthFields({ cfg, set, hints, secrets, setSecrets }: SecretProps) {
   const a = cfg.auth;
   const setA = (p: Partial<WebhookConfig['auth']>) => set({ auth: { ...a, ...p } });
   return (
@@ -278,6 +279,7 @@ function AuthFields({ cfg, set, hints, secrets, setSecrets }: SecretProps) {
           <label className="field"><span>Scope</span><input className="input" value={a.scope ?? ''} onChange={(e) => setA({ scope: e.target.value })} placeholder="Optional" /></label>
         </>
       )}
+      {a.type === 'custom' && <CustomAuthHeaders a={a} setA={setA} hints={hints} secrets={secrets} setSecrets={setSecrets} />}
       {AUTH_SECRETS[a.type].map((s) => (
         <SecretInput key={s.key} label={s.label} hint={hints[s.key]} value={secrets[s.key]} onChange={(v) => setSecrets((x) => ({ ...x, [s.key]: v }))} />
       ))}
@@ -285,7 +287,25 @@ function AuthFields({ cfg, set, hints, secrets, setSecrets }: SecretProps) {
   );
 }
 
-function HeaderRows({ cfg, set, hints, secrets, setSecrets }: SecretProps) {
+export /** Custom authentication: header names the other system expects, each with a secret value. */
+function CustomAuthHeaders({ a, setA, hints, secrets, setSecrets }: { a: WebhookConfig['auth']; setA: (p: Partial<WebhookConfig['auth']>) => void } & Pick<SecretProps, 'hints' | 'secrets' | 'setSecrets'>) {
+  const names = a.customHeaders ?? [];
+  return (
+    <div className="stack-sm ci-span">
+      <span className="ci-legend">Authentication headers</span>
+      {names.map((n, i) => (
+        <div key={i} className="ci-header-row">
+          <input className="input" value={n} onChange={(e) => setA({ customHeaders: names.map((x, j) => (j === i ? e.target.value : x)) })} placeholder="Header name, for example X-Client-Token" aria-label="Authentication header name" />
+          <SecretInput label={`Value of ${n || 'header'}`} hideLabel hint={hints[`custom:${n}`]} value={secrets[`custom:${n}`]} onChange={(v) => setSecrets((x) => ({ ...x, [`custom:${n}`]: v }))} />
+          <IconButton icon="trash" size="sm" label={`Remove header ${n}`} onClick={() => setA({ customHeaders: names.filter((_, j) => j !== i) })} />
+        </div>
+      ))}
+      <div><Button size="sm" icon="plus" onClick={() => setA({ customHeaders: [...names, ''] })}>Add authentication header</Button></div>
+    </div>
+  );
+}
+
+export function HeaderRows({ cfg, set, hints, secrets, setSecrets, placeholder = 'Value, can use {{record.email}}' }: SecretProps & { placeholder?: string }) {
   const hs = cfg.headers;
   const upd = (i: number, p: Partial<WebhookConfig['headers'][number]>) => set({ headers: hs.map((h, j) => (j === i ? { ...h, ...p } : h)) });
   return (
@@ -297,7 +317,7 @@ function HeaderRows({ cfg, set, hints, secrets, setSecrets }: SecretProps) {
           <input className="input" value={h.name} onChange={(e) => upd(i, { name: e.target.value })} placeholder="Header name" aria-label="Header name" />
           {h.secret
             ? <SecretInput label="Value" hideLabel hint={hints[`header:${h.name}`]} value={secrets[`header:${h.name}`]} onChange={(v) => setSecrets((x) => ({ ...x, [`header:${h.name}`]: v }))} />
-            : <input className="input" value={h.value ?? ''} onChange={(e) => upd(i, { value: e.target.value })} placeholder="Value, can use {{record.email}}" aria-label="Header value" />}
+            : <input className="input" value={h.value ?? ''} onChange={(e) => upd(i, { value: e.target.value })} placeholder={placeholder} aria-label="Header value" />}
           <label className="cf-check small"><input type="checkbox" checked={!!h.secret} onChange={(e) => upd(i, { secret: e.target.checked, value: e.target.checked ? undefined : '' })} />Secret</label>
           <IconButton icon="trash" size="sm" label={`Remove header ${h.name}`} onClick={() => set({ headers: hs.filter((_, j) => j !== i) })} />
         </div>
