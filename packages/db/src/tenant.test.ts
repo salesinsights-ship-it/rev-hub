@@ -23,7 +23,7 @@ afterAll(async () => { await env?.drop(); });
 
 describe('baseline migration', () => {
   it('creates all 55 tables and the starting data', async () => {
-    const { rows } = await env.pool.query("SELECT COUNT(*)::int AS n FROM information_schema.tables WHERE table_schema = current_schema() AND table_name <> 'schema_migrations'");
+    const { rows } = await env.pool.query("SELECT COUNT(*)::int AS n FROM information_schema.tables WHERE table_schema = current_schema() AND table_name <> 'schema_migrations' AND table_name NOT IN ('custom_integrations', 'integration_jobs', 'integration_executions')");
     expect(rows[0].n).toBe(55);
     const t = new TenantDb(env.db, SURAASA);
     const people = await listUsers(t);

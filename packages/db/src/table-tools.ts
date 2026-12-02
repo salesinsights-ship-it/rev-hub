@@ -7,6 +7,7 @@ import { clean, col, cols, listWhere, normalise, objectDef, recountBranches, ref
 import { exportsLog, objectTypes, propertyHistory, savedViews, teamMembers } from './schema';
 import type { TenantDb } from './tenant';
 import { writeAudit } from './users';
+import { eventsForChange, recordEvents } from './integrations/events';
 
 async function objectTypeId(t: TenantDb, key: string) {
   const [o] = await t.select(objectTypes, eq(objectTypes.key, key)).limit(1);
@@ -118,6 +119,7 @@ export async function bulkAction(t: TenantDb, actor: Actor, key: string, input: 
       for (let i = 0; i < ids.length; i += 1000) await tx.update(def.table, { deletedAt: now, updatedBy: actor.userId }, inArray(c.id, ids.slice(i, i + 1000)));
       if (def.key === 'school_branch') await recountBranches(tx, rows.map((r) => r.schoolGroupId as string).filter(Boolean));
       await writeAudit(tx, { actorType: 'user', actorId: actor.userId, action: 'bulk.delete', objectType: def.key, details: { count: ids.length } });
+      await recordEvents(tx, rows.flatMap((r) => eventsForChange(def.key, 'deleted', r, { ...r, deletedAt: now, updatedBy: actor.userId }, 'bulk', actor.userId)));
     });
     return { affected: ids.length };
   }
@@ -147,6 +149,11 @@ export async function bulkAction(t: TenantDb, actor: Actor, key: string, input: 
     for (let i = 0; i < history.length; i += 1000) await tx.insert(propertyHistory, history.slice(i, i + 1000));
     if (def.key === 'school_branch' && 'schoolGroupId' in data) await recountBranches(tx, [...rows.map((r) => r.schoolGroupId as string), data.schoolGroupId as string].filter(Boolean));
     await writeAudit(tx, { actorType: 'user', actorId: actor.userId, action: 'bulk.update', objectType: def.key, details: { count: ids.length, fields: keys } });
+    for (let i = 0; i < ids.length; i += 1000) {
+      const afterRows = (await tx.select(def.table, inArray(c.id, ids.slice(i, i + 1000)))) as Row[];
+      const beforeById = new Map(rows.map((r) => [r.id as string, r]));
+      await recordEvents(tx, afterRows.flatMap((a) => eventsForChange(def.key, 'updated', beforeById.get(a.id as string) ?? null, a, 'bulk', actor.userId)));
+    }
   });
   return { affected: ids.length };
 }

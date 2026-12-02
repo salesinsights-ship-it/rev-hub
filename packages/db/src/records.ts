@@ -11,6 +11,7 @@ import {
 } from './schema';
 import type { OrgTable, TenantDb } from './tenant';
 import { writeAudit } from './users';
+import { eventsForChange, recordEvents, type EventSource } from './integrations/events';
 
 export type ObjectKey = 'school_group' | 'school_branch' | 'contact' | 'lead' | 'deal';
 export const OBJECT_KEYS: ObjectKey[] = ['school_group', 'school_branch', 'contact', 'lead', 'deal'];
@@ -456,6 +457,12 @@ export async function findDuplicates(t: TenantDb, actor: Actor, key: string, inp
 
 // ---------------------------------------------------------------- writing
 
+/** Records the integration events for one change, inside the change's transaction (see integrations/events.ts). */
+async function emit(tx: TenantDb, def: ObjectDef, kind: 'created' | 'updated' | 'deleted' | 'restored', id: string, before: Row | null, source: EventSource, actorId: string) {
+  const [after] = (await tx.select(def.table, eq(cols(def.table).id, id)).limit(1)) as Row[];
+  if (after) await recordEvents(tx, eventsForChange(def.key, kind, before, after, source, actorId));
+}
+
 interface WriteOpts { source?: ChangeSource }
 
 export async function createRecord(t: TenantDb, actor: Actor, key: string, input: Row, opts: WriteOpts = {}) {
@@ -483,6 +490,7 @@ export async function createRecord(t: TenantDb, actor: Actor, key: string, input
     }
     if (def.key === 'school_branch' && data.schoolGroupId) await recountBranches(tx, [data.schoolGroupId as string]);
     await writeAudit(tx, { actorType: 'user', actorId: actor.userId, action: 'record.create', objectType: def.key, recordId: id, details: { title: def.title(data), source: opts.source ?? 'ui' } });
+    await emit(tx, def, 'created', id, null, opts.source ?? 'ui', actor.userId);
   });
   return id;
 }
@@ -521,6 +529,7 @@ export async function updateRecord(t: TenantDb, actor: Actor, key: string, id: s
     }
     if (def.key === 'school_branch' && changed.includes('schoolGroupId')) await recountBranches(tx, [before.schoolGroupId as string, data.schoolGroupId as string].filter(Boolean));
     await writeAudit(tx, { actorType: 'user', actorId: actor.userId, action: 'record.update', objectType: def.key, recordId: id, details: { fields: changed, source: opts.source ?? 'ui' } });
+    await emit(tx, def, 'updated', id, before, opts.source ?? 'ui', actor.userId);
   });
   return { changed };
 }
@@ -535,6 +544,7 @@ export async function deleteRecord(t: TenantDb, actor: Actor, key: string, id: s
     await tx.update(def.table, { deletedAt: new Date(), updatedBy: actor.userId }, eq(cols(def.table).id, id));
     if (def.key === 'school_branch' && before.schoolGroupId) await recountBranches(tx, [before.schoolGroupId as string]);
     await writeAudit(tx, { actorType: 'user', actorId: actor.userId, action: 'record.delete', objectType: def.key, recordId: id, details: { title: def.title(before) } });
+    await emit(tx, def, 'deleted', id, before, 'ui', actor.userId);
   });
 }
 
@@ -548,6 +558,7 @@ export async function restoreRecord(t: TenantDb, actor: Actor, key: string, id: 
     try { await tx.update(def.table, { deletedAt: null, updatedBy: actor.userId }, eq(c.id, id)); } catch (e) { throw duplicateError(e, def.key); }
     if (def.key === 'school_branch' && row.schoolGroupId) await recountBranches(tx, [row.schoolGroupId as string]);
     await writeAudit(tx, { actorType: 'user', actorId: actor.userId, action: 'record.restore', objectType: def.key, recordId: id });
+    await emit(tx, def, 'restored', id, row, 'ui', actor.userId);
   });
 }
 
@@ -695,11 +706,17 @@ export async function convertLead(t: TenantDb, actor: Actor, leadId: string, inp
     branchId: lead.branchId ?? undefined, contactIds: lead.contactId ? [lead.contactId] : [],
   });
   const now = new Date();
-  await t.update(leads, { status: 'qualified', convertedDealId: dealId, convertedAt: now, updatedBy: actor.userId, updatedAt: now }, eq(leads.id, leadId));
-  await t.insert(propertyHistory, [
-    { objectType: 'lead', recordId: leadId, propertyKey: 'status', oldValue: lead.status, newValue: 'qualified', changedBy: actor.userId, changeSource: 'ui', changedAt: now },
-    { objectType: 'lead', recordId: leadId, propertyKey: 'convertedDealId', oldValue: null, newValue: dealId, changedBy: actor.userId, changeSource: 'ui', changedAt: now },
-  ]);
-  await writeAudit(t, { actorType: 'user', actorId: actor.userId, action: 'lead.convert', objectType: 'lead', recordId: leadId, details: { dealId } });
+  await t.transaction(async (tx) => {
+    await tx.update(leads, { status: 'qualified', convertedDealId: dealId, convertedAt: now, updatedBy: actor.userId, updatedAt: now }, eq(leads.id, leadId));
+    await tx.insert(propertyHistory, [
+      { objectType: 'lead', recordId: leadId, propertyKey: 'status', oldValue: lead.status, newValue: 'qualified', changedBy: actor.userId, changeSource: 'ui', changedAt: now },
+      { objectType: 'lead', recordId: leadId, propertyKey: 'convertedDealId', oldValue: null, newValue: dealId, changedBy: actor.userId, changeSource: 'ui', changedAt: now },
+    ]);
+    await writeAudit(tx, { actorType: 'user', actorId: actor.userId, action: 'lead.convert', objectType: 'lead', recordId: leadId, details: { dealId } });
+    const [after] = (await tx.select(leads, eq(leads.id, leadId)).limit(1)) as Row[];
+    const events = eventsForChange('lead', 'updated', lead, after, 'ui', actor.userId);
+    events.push({ ...events[0], type: 'lead.converted', changes: { convertedDealId: { from: null, to: dealId } } });
+    await recordEvents(tx, events);
+  });
   return dealId;
 }

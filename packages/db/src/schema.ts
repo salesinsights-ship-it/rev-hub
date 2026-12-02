@@ -403,3 +403,79 @@ export const exportsLog = pgTable('exports', {
   createdBy: id('created_by'),
   createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
 });
+
+// ---- Custom integrations (migration 0003): event log, integrations, job queue, execution history ----
+
+/** The CRM's event log: one row per change integrations can react to, written in the same transaction as the change. */
+export const outboxEvents = pgTable('outbox_events', {
+  id: bigint('id', { mode: 'number' }).generatedByDefaultAsIdentity().notNull(),
+  orgId: id('org_id').notNull(),
+  type: varchar('type', { length: 64 }).notNull(),
+  objectType: varchar('object_type', { length: 64 }),
+  recordId: id('record_id'),
+  payload: json('payload').$type<Record<string, unknown>>().notNull(),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+  processedAt: ts('processed_at'),
+});
+
+export const integrationKinds = ['webhook_out', 'webhook_in', 'api'] as const;
+export const customIntegrations = pgTable('custom_integrations', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  kind: oneOf('kind', integrationKinds).notNull(),
+  name: varchar('name', { length: 200 }).notNull(),
+  description: varchar('description', { length: 2000 }),
+  status: oneOf('status', ['draft', 'active', 'paused']).notNull().default('draft'),
+  config: json('config').$type<Record<string, unknown>>().notNull(),
+  secretsSealed: text('secrets_sealed'),
+  secretHints: json('secret_hints').$type<Record<string, string>>().notNull(),
+  publicKey: varchar('public_key', { length: 64 }),
+  lastExecutedAt: ts('last_executed_at'),
+  successCount: integer('success_count').notNull().default(0),
+  failureCount: integer('failure_count').notNull().default(0),
+  createdBy: id('created_by'),
+  updatedBy: id('updated_by'),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+  updatedAt: ts('updated_at').notNull().$defaultFn(() => new Date()),
+});
+
+export const jobStatuses = ['pending', 'running', 'retrying', 'done', 'dead', 'cancelled'] as const;
+export const integrationJobs = pgTable('integration_jobs', {
+  id: bigint('id', { mode: 'number' }).generatedByDefaultAsIdentity().notNull(),
+  orgId: id('org_id').notNull(),
+  integrationId: id('integration_id'),
+  kind: varchar('kind', { length: 32 }).notNull(),
+  payload: json('payload').$type<Record<string, unknown>>().notNull(),
+  status: oneOf('status', jobStatuses).notNull().default('pending'),
+  attempts: integer('attempts').notNull().default(0),
+  maxAttempts: integer('max_attempts').notNull().default(8),
+  runAt: ts('run_at').notNull().$defaultFn(() => new Date()),
+  lockedUntil: ts('locked_until'),
+  lastError: varchar('last_error', { length: 2000 }),
+  idempotencyKey: varchar('idempotency_key', { length: 200 }),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+  updatedAt: ts('updated_at').notNull().$defaultFn(() => new Date()),
+});
+
+export const executionStatuses = ['pending', 'processing', 'success', 'failed', 'retrying', 'abandoned'] as const;
+export const integrationExecutions = pgTable('integration_executions', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  integrationId: id('integration_id').notNull(),
+  jobId: bigint('job_id', { mode: 'number' }),
+  direction: oneOf('direction', ['out', 'in']).notNull(),
+  eventType: varchar('event_type', { length: 64 }),
+  eventId: bigint('event_id', { mode: 'number' }),
+  isTest: boolean('is_test').notNull().default(false),
+  method: varchar('method', { length: 8 }),
+  url: varchar('url', { length: 2000 }),
+  request: json('request').$type<Record<string, unknown>>(),
+  responseStatus: integer('response_status'),
+  response: json('response').$type<Record<string, unknown>>(),
+  durationMs: integer('duration_ms'),
+  attempt: integer('attempt').notNull().default(1),
+  status: oneOf('status', executionStatuses).notNull(),
+  error: varchar('error', { length: 2000 }),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+  finishedAt: ts('finished_at'),
+});
