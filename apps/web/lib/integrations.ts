@@ -2,11 +2,11 @@
 
 export interface EventField { path: string; label: string; type: string }
 export interface EventInfo { type: string; label: string; objectType: string; description: string; fields: EventField[] }
-export type AuthType = 'none' | 'bearer' | 'api_key' | 'basic' | 'oauth2';
+export type AuthType = 'none' | 'bearer' | 'api_key' | 'basic' | 'oauth2' | 'custom';
 export interface Rule { field: string; op: string; value?: unknown }
 export interface WebhookConfig {
   url: string; method: 'POST' | 'PUT' | 'PATCH'; contentType: 'json' | 'form' | 'urlencoded';
-  auth: { type: AuthType; apiKeyName?: string; apiKeyIn?: 'header' | 'query'; username?: string; tokenUrl?: string; clientId?: string; scope?: string };
+  auth: { type: AuthType; apiKeyName?: string; apiKeyIn?: 'header' | 'query'; username?: string; tokenUrl?: string; clientId?: string; scope?: string; customHeaders?: string[] };
   headers: { name: string; value?: string; secret?: boolean }[];
   events: string[]; conditions: { match: 'all' | 'any'; rules: Rule[] } | null; includeImports: boolean;
   payload: unknown; successCodes: string; retry: { maxAttempts: number; baseSeconds: number }; timeoutSeconds: number; sign: boolean;
@@ -42,7 +42,7 @@ export const NO_VALUE = new Set(['is_empty', 'is_not_empty', 'changed']);
 
 export const AUTH_SECRETS: Record<AuthType, { key: string; label: string }[]> = {
   none: [], bearer: [{ key: 'token', label: 'Bearer token' }], api_key: [{ key: 'apiKey', label: 'API key' }], basic: [{ key: 'password', label: 'Password' }],
-  oauth2: [{ key: 'clientSecret', label: 'Client secret' }, { key: 'refreshToken', label: 'Refresh token (optional)' }],
+  oauth2: [{ key: 'clientSecret', label: 'Client secret' }, { key: 'refreshToken', label: 'Refresh token (optional)' }], custom: [],
 };
 
 export const DEFAULT_CONFIG: WebhookConfig = {
@@ -181,3 +181,59 @@ export function suggestInbound(fields: DetectedField[], recordPath: string, targ
   for (const t of targets.filter((x) => x.name.startsWith('props.'))) add(t.name, leaves.find((l) => norm(l) === norm(t.name.slice(6)) || norm(l) === norm(t.label.replace(/\(custom field\)/, ''))));
   return out;
 }
+
+// ---------------------------------------------------------------- API connections
+
+export type ApiMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+export interface NameValue { name: string; value: string }
+export interface ApiInput { name: string; label?: string; required?: boolean; example?: string }
+export interface ApiPagination {
+  type: 'none' | 'page' | 'offset' | 'cursor' | 'link';
+  param?: string; sizeParam?: string; size?: number; start?: number; cursorPath?: string; nextPath?: string; maxPages: number;
+}
+export interface ApiRequest {
+  id: string; name: string; description?: string; use: 'action' | 'search'; method: ApiMethod; path: string;
+  pathParams: NameValue[]; query: NameValue[]; headers: NameValue[]; bodyType: 'none' | 'json' | 'form' | 'text'; body: string;
+  timeoutSeconds: number | null; responseFormat: 'auto' | 'json' | 'text'; inputs: ApiInput[];
+  listPath: string; result: 'single' | 'list'; fields: { name: string; path: string }[]; pagination: ApiPagination;
+  lastTest?: { ok: boolean; status: number | null; at: string } | null;
+}
+export interface ApiConfig {
+  baseUrl: string; version: { value: string; in: 'none' | 'path' | 'header' | 'query'; name: string };
+  auth: WebhookConfig['auth']; headers: WebhookConfig['headers']; timeoutSeconds: number; retry: { attempts: number; delaySeconds: number };
+  requests: ApiRequest[];
+}
+export interface ApiTestResult {
+  ok: boolean; status: number | null; error: string | null; hint: string | null; durationMs: number; executionId: string;
+  attempts: { status: number | null; error: string | null; durationMs: number }[];
+  request: { method: string; url: string; headers: Record<string, string>; body: string | null } | null;
+  response: { headers: Record<string, string>; body: string; truncated: boolean; format: 'json' | 'text' } | null;
+  data: unknown; fields: { path: string; type: string; sample?: unknown }[];
+  records: Record<string, unknown>[]; record: Record<string, unknown> | null; pages: number; morePages: boolean;
+}
+
+export const DEFAULT_API: ApiConfig = {
+  baseUrl: '', version: { value: '', in: 'none', name: '' }, auth: { type: 'none' }, headers: [], timeoutSeconds: 10, retry: { attempts: 2, delaySeconds: 1 }, requests: [],
+};
+
+export const AUTH_LABEL: Record<AuthType, string> = {
+  none: 'No authentication', api_key: 'API key', bearer: 'Bearer token', basic: 'Basic authentication', oauth2: 'OAuth 2.0 (client credentials or refresh token)', custom: 'Custom authentication headers',
+};
+
+const rid = () => Math.random().toString(36).slice(2, 10);
+export function newApiRequest(use: ApiRequest['use'] = 'action'): ApiRequest {
+  return {
+    id: rid(), name: use === 'search' ? 'New search' : 'New request', use, method: 'GET', path: '/', pathParams: [], query: [], headers: [], bodyType: 'none', body: '',
+    timeoutSeconds: null, responseFormat: 'auto', inputs: [], listPath: '', result: use === 'search' ? 'list' : 'single', fields: [], pagination: { type: 'none', maxPages: 5 }, lastTest: null,
+  };
+}
+
+/** {name} parts of a path (not {{variables}}). */
+export const pathParamNames = (path: string) => [...path.matchAll(/(?<!\{)\{([A-Za-z_][A-Za-z0-9_-]*)\}(?!\})/g)].map((m) => m[1]);
+/** {{input.x}} names used anywhere in a request. */
+export function inputNamesIn(r: ApiRequest): string[] {
+  const text = JSON.stringify([r.path, r.pathParams, r.query, r.headers, r.body]);
+  return [...new Set([...text.matchAll(/\{\{\s*input\.([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]))];
+}
+/** "data.0.id" → a field name such as "id". */
+export const fieldNameFor = (path: string) => (path.split('.').filter((p) => !/^\d+$/.test(p)).pop() ?? 'value').replace(/[^A-Za-z0-9_]/g, '_').replace(/^(\d)/, '_$1') || 'value';

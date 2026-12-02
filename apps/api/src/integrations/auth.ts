@@ -3,7 +3,7 @@
 import { invalid } from '@crm/db';
 import type { SafeHttp } from './safe-http';
 
-export type AuthType = 'none' | 'bearer' | 'api_key' | 'basic' | 'oauth2';
+export type AuthType = 'none' | 'bearer' | 'api_key' | 'basic' | 'oauth2' | 'custom';
 export interface AuthConfig {
   type: AuthType;
   apiKeyName?: string;          // api_key: header or query parameter name, e.g. X-API-Key
@@ -12,16 +12,17 @@ export interface AuthConfig {
   tokenUrl?: string;            // oauth2 (client credentials, or a refresh token you paste)
   clientId?: string;
   scope?: string;
+  customHeaders?: string[];     // custom: header names; their values are secrets ("custom:<name>")
 }
 export const AUTH_SECRET_KEYS: Record<AuthType, string[]> = {
-  none: [], bearer: ['token'], api_key: ['apiKey'], basic: ['password'], oauth2: ['clientSecret', 'refreshToken'],
+  none: [], bearer: ['token'], api_key: ['apiKey'], basic: ['password'], oauth2: ['clientSecret', 'refreshToken'], custom: [],
 };
 
 const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$/;
 
 export function validateAuth(a: unknown): AuthConfig {
   const x = (a ?? { type: 'none' }) as AuthConfig;
-  if (!['none', 'bearer', 'api_key', 'basic', 'oauth2'].includes(x.type)) throw invalid('Choose how to sign in to the other system');
+  if (!['none', 'bearer', 'api_key', 'basic', 'oauth2', 'custom'].includes(x.type)) throw invalid('Choose how to sign in to the other system');
   const out: AuthConfig = { type: x.type };
   if (x.type === 'api_key') {
     out.apiKeyIn = x.apiKeyIn === 'query' ? 'query' : 'header';
@@ -38,6 +39,13 @@ export function validateAuth(a: unknown): AuthConfig {
     out.scope = x.scope ? String(x.scope).trim() : undefined;
     if (!out.tokenUrl) throw invalid('Enter the token address for OAuth 2.0');
     if (!out.clientId) throw invalid('Enter the client ID for OAuth 2.0');
+  }
+  if (x.type === 'custom') {
+    const names = [...new Set((Array.isArray(x.customHeaders) ? x.customHeaders : []).map((n) => String(n ?? '').trim()).filter(Boolean))];
+    if (names.length === 0) throw invalid('Add at least one authentication header, for example X-Client-Token');
+    if (names.length > 10) throw invalid('Add up to 10 authentication headers');
+    for (const n of names) if (!HEADER_NAME.test(n) || ['host', 'content-length', 'transfer-encoding', 'connection'].includes(n.toLowerCase())) throw invalid(`"${n}" is not a valid header name`);
+    out.customHeaders = names;
   }
   return out;
 }
@@ -90,6 +98,16 @@ export async function applyAuth(a: AuthConfig, secrets: Record<string, string>, 
       const token = await oauthToken(cacheKey, a, secrets, http);
       req.headers.authorization = `Bearer ${token}`;
       return [token, secrets.clientSecret, secrets.refreshToken].filter(Boolean) as string[];
+    }
+    case 'custom': {
+      const used: string[] = [];
+      for (const name of a.customHeaders ?? []) {
+        const v = secrets[`custom:${name}`];
+        if (!v) throw new Error(`The value of the ${name} header is missing; enter it again in the connection settings`);
+        req.headers[name.toLowerCase()] = v;
+        used.push(v);
+      }
+      return used;
     }
     default:
       return [];

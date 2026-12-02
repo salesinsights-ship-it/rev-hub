@@ -14,6 +14,7 @@ import { hints, newSecret, safeEqual, type SecretBox, type Secrets } from './sec
 import {
   RECEIVE, actorFor, contactTargets, findMatch, mapRecord, sampleOf, validateWebhookIn, type ReceivePayload, type WebhookInConfig,
 } from './webhook-in';
+import { API_CALL, apiSecretKeys, callApi, validateApiConnection, type ApiConnectionConfig, type ApiRequest } from './api-connection';
 import { DELIVER, buildRequest, deliver, openSecrets, presentConfig, secretKeysFor, validateWebhookOut, type WebhookOutConfig } from './webhook-out';
 
 const date = (s?: string) => (s && !Number.isNaN(Date.parse(s)) ? new Date(s) : undefined);
@@ -37,7 +38,7 @@ export class IntegrationsController {
   /** Whether the server is ready: secrets can only be saved once the encryption key is set. */
   @Can('integration', 'manage') @Get('setup')
   setup() {
-    return { encryption: !!this.box, scheduler: !!process.env.CRON_SECRET, kinds: ['webhook_out', 'webhook_in'] };
+    return { encryption: !!this.box, scheduler: !!process.env.CRON_SECRET, kinds: ['webhook_out', 'webhook_in', 'api'] };
   }
 
   /** Events the CRM can really detect, each with the fields it carries (including this org's custom fields). */
@@ -144,6 +145,13 @@ export class IntegrationsController {
       });
       return { id, signingSecret };
     }
+    if (b?.kind === 'api') {
+      const config = validateApiConnection((b.config ?? {}) as Partial<ApiConnectionConfig>, false, this.runner.http.rules);
+      for (const r of config.requests) r.lastTest = null;
+      const secrets = this.mergeSecrets({}, b.secrets ?? {}, apiSecretKeys(config));
+      const id = await createIntegration(t, c.userId, { kind: 'api', name: b.name, description: b.description ?? null, config: config as unknown as Record<string, unknown>, ...this.seal(secrets) });
+      return { id, signingSecret: null };
+    }
     if (b?.kind !== 'webhook_out') throw invalid('This kind of integration is not available yet');
     const config = validateWebhookOut((b.config ?? {}) as Partial<WebhookOutConfig>, false, this.runner.http.rules);
     // Deliveries are signed when the server can store the signing secret (it needs the encryption key).
@@ -167,6 +175,20 @@ export class IntegrationsController {
       const config = b?.config !== undefined ? validateWebhookIn(b.config as Partial<WebhookInConfig>, integ.status === 'active', await contactTargets(t)) : undefined;
       if (config) await this.checkOwner(t, config.ownerId);
       await updateIntegration(t, c.userId, id, { name: b?.name, description: b?.description, ...(config ? { config: config as unknown as Record<string, unknown> } : {}) });
+      return;
+    }
+    if (integ.kind === 'api') {
+      const old = integ.config as unknown as ApiConnectionConfig;
+      const config = b?.config !== undefined ? validateApiConnection(b.config as Partial<ApiConnectionConfig>, integ.status === 'active', this.runner.http.rules) : old;
+      // A request keeps its last test result only while it is unchanged (the browser cannot set it).
+      if (b?.config !== undefined) for (const r of config.requests) r.lastTest = sameRequest(r, old.requests?.find((x) => x.id === r.id)) ? old.requests.find((x) => x.id === r.id)!.lastTest ?? null : null;
+      const touchSecrets = b?.secrets !== undefined || b?.config !== undefined;
+      const secrets = touchSecrets ? this.mergeSecrets(this.open(integ), b?.secrets ?? {}, apiSecretKeys(config)) : null;
+      await updateIntegration(t, c.userId, id, {
+        name: b?.name, description: b?.description,
+        ...(b?.config !== undefined ? { config: config as unknown as Record<string, unknown> } : {}),
+        ...(secrets ? this.seal(secrets) : {}),
+      });
       return;
     }
     const config = b?.config !== undefined ? validateWebhookOut(b.config as Partial<WebhookOutConfig>, integ.status === 'active', this.runner.http.rules) : (integ.config as unknown as WebhookOutConfig);
@@ -221,6 +243,7 @@ export class IntegrationsController {
     if (b?.status === 'active') {
       const integ = await loadIntegration(t, id);
       if (integ.kind === 'webhook_out') validateWebhookOut(integ.config as Partial<WebhookOutConfig>, true, this.runner.http.rules);
+      if (integ.kind === 'api') validateApiConnection(integ.config as Partial<ApiConnectionConfig>, true, this.runner.http.rules);
       if (integ.kind === 'webhook_in') {
         const cfg = validateWebhookIn(integ.config as Partial<WebhookInConfig>, true, await contactTargets(t));
         await this.checkOwner(t, cfg.ownerId);
@@ -236,9 +259,10 @@ export class IntegrationsController {
    * other system answered. Success is shown only if its answer matches the success codes.
    */
   @Can('integration', 'manage') @Post(':id/test') @HttpCode(200)
-  async test(@Tenant() t: TenantDb, @Param('id') id: string, @Body() b: { event?: string; executionId?: string }) {
+  async test(@Tenant() t: TenantDb, @Param('id') id: string, @Body() b: { event?: string; executionId?: string; requestId?: string; inputs?: Record<string, unknown> }) {
     const integ = await loadIntegration(t, id);
     if (integ.kind === 'webhook_in') return this.tryMapping(t, integ, b?.executionId);
+    if (integ.kind === 'api') return this.testApi(t, integ, b?.requestId, b?.inputs);
     const cfg = validateWebhookOut(integ.config as Partial<WebhookOutConfig>, true, this.runner.http.rules);
     const eventType = b?.event && cfg.events.includes(b.event) ? b.event : cfg.events[0];
     const s = await sampleEvent(t, eventType);
@@ -295,6 +319,29 @@ export class IntegrationsController {
     return { executionId: sample.executionId, receivedAt: sample.receivedAt, recordFound: record !== undefined, input, problem: problem ?? matchProblem, match, action };
   }
 
+  /**
+   * API connections: sends one saved request for real with the values given for its inputs, and shows exactly what
+   * was sent (secrets masked) and what came back. The result is kept in the history as a test.
+   */
+  private async testApi(t: TenantDb, integ: IntegrationRow, requestId?: string, inputs?: Record<string, unknown>) {
+    const cfg = validateApiConnection(integ.config as Partial<ApiConnectionConfig>, false, this.runner.http.rules);
+    if (!cfg.baseUrl) throw invalid('Enter the base address first');
+    const req = cfg.requests.find((r) => r.id === requestId);
+    if (!req) throw invalid('Save the request before testing it');
+    const out = await callApi(integ, cfg, req, this.open(integ), this.runner.http, { inputs: inputs && typeof inputs === 'object' ? inputs : {} });
+    const executionId = await logExecution(t, {
+      integrationId: integ.id, direction: 'out', eventType: API_CALL, isTest: true, method: req.method, url: out.request?.url ?? null,
+      request: out.request ? { headers: out.request.headers, body: out.request.body, requestName: req.name } : { requestName: req.name },
+      responseStatus: out.status, response: out.response ? { ...out.response, pages: out.pages, records: out.records.length } : null,
+      durationMs: out.durationMs, status: out.ok ? 'success' : 'failed', error: out.error,
+    });
+    // Remember the outcome on the request itself (shown in the list of requests).
+    const stored = integ.config as unknown as ApiConnectionConfig;
+    const requests = (stored.requests ?? []).map((r) => (r.id === req.id ? { ...r, lastTest: { ok: out.ok, status: out.status, at: new Date().toISOString() } } : r));
+    await t.update(schema.customIntegrations, { config: { ...stored, requests } }, eq(schema.customIntegrations.id, integ.id));
+    return { ...out, executionId };
+  }
+
   /** The owner chosen for new contacts must be an active user of this org. */
   private async checkOwner(t: TenantDb, ownerId: string | null) {
     if (!ownerId) return;
@@ -326,6 +373,13 @@ export class IntegrationsController {
     if (any && !this.box) throw invalid('Secrets cannot be saved yet: the server has no INTEGRATIONS_ENCRYPTION_KEY (see docs/integrations.md)');
     return { secretsSealed: any ? this.box!.seal(secrets) : null, secretHints: hints(secrets) };
   }
+}
+
+/** Two versions of a saved request are the same when everything but the last test result matches. */
+function sameRequest(a: ApiRequest, b: ApiRequest | undefined) {
+  if (!b) return false;
+  const strip = ({ lastTest: _l, ...rest }: ApiRequest) => rest;
+  try { return JSON.stringify(strip(a)) === JSON.stringify(strip(validateApiConnection({ requests: [b] }).requests[0])); } catch { return false; }
 }
 
 /** After any request that may have changed data, start a background pass once the reply is sent. */
