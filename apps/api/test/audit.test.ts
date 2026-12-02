@@ -85,11 +85,13 @@ describe('Concurrency (audit section 4)', () => {
     expect(deals.body.total).toBe(1);
   });
 
-  it.fails('AUD-C3: two people creating the same contact (same mobile, no email) at once get a duplicate warning, not two records', async () => {
+  it('AUD-C3: two people creating the same contact (same mobile, no email) at once get a duplicate warning, not two records', async () => {
     const results = await Promise.all([ANISHA, MANISH].map((u) => api().post('/api/records/contacts').set(as(u)).send({ firstName: 'Meena', mobile: '9811122233' })));
     const list = await api().get('/api/records/contacts?q=9811122233').set(as(ANISHA)).expect(200);
-    expect(results.map((r) => r.status)).toEqual([201, 201]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
     expect(list.body.total, 'two contacts with the same mobile number exist').toBe(1);
+    // "Create anyway" after the warning still works.
+    await api().post('/api/records/contacts').set(as(ANISHA)).send({ firstName: 'Meena (school office)', mobile: '9811122233', allowDuplicate: true }).expect(201);
   });
 });
 
