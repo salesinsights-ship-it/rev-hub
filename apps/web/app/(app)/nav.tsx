@@ -15,7 +15,7 @@ const RECORDS: Item[] = [
   ['/records/leads', 'Leads', 'lead'], ['/deals/board', 'Deals', 'deal'],
 ];
 // Arrive in later stages; listed so people see where things will be.
-const LATER: [string, IconName][] = [['Segments', 'pipeline'], ['Reports', 'board']];
+const LATER: [string, IconName][] = [['Segments', 'pipeline']];
 
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
 
@@ -47,10 +47,12 @@ export function AppShell({ isAdmin, name, role, canImport, children }: { isAdmin
           <div className="nav-label">Records</div>
           {RECORDS.map(link)}
           {canImport && link(['/import', 'Import', 'upload'])}
+          {link(['/reports', 'Reports', 'board'])}
           {LATER.map(([l, icon]) => <span key={l} className="nav-link soon" title={`${l}: coming in a later stage`}><Icon name={icon} size={18} /><span>{l}</span><span className="nav-meta">Soon</span></span>)}
           {isAdmin && <div className="nav-label">Settings</div>}
           {isAdmin && link(['/settings/users', 'Users and teams', 'users'])}
           {isAdmin && link(['/settings/pipelines', 'Pipelines', 'pipeline'])}
+          {isAdmin && link(['/settings/fields', 'Custom fields', 'table'])}
           <div className="sidebar-foot">
             <div className="user-chip">
               <span className="avatar" aria-hidden>{initials(name)}</span>

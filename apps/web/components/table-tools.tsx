@@ -37,10 +37,12 @@ export function BulkBar({ slug, fields, count, total, allMatching, onAllMatching
       </select>
       {f?.type === 'user' ? (
         <select className="input compact" aria-label="New value" value={value} onChange={(e) => setValue(e.target.value)}><option value="">No owner</option>{lk?.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
+      ) : f?.custom && f.type === 'checkbox' ? (
+        <select className="input compact" aria-label="New value" value={value} onChange={(e) => setValue(e.target.value)}><option value="">— clear —</option><option value="true">Yes</option><option value="false">No</option></select>
       ) : f?.values ? (
         <select className="input compact" aria-label="New value" value={value} onChange={(e) => setValue(e.target.value)}><option value="">— clear —</option>{f.values.map((v) => <option key={v} value={v}>{LEAD_STATUS[v] ?? v}</option>)}</select>
       ) : (
-        <input className="input compact" aria-label="New value" value={value} onChange={(e) => setValue(e.target.value)} placeholder="New value (empty clears it)" type={f?.type === 'date' ? 'date' : f?.type === 'int' || f?.type === 'money' ? 'number' : 'text'} />
+        <input className="input compact" aria-label="New value" value={value} onChange={(e) => setValue(e.target.value)} placeholder="New value (empty clears it)" type={f?.type === 'date' ? 'date' : f?.type === 'int' || f?.type === 'money' || f?.type === 'number' ? 'number' : 'text'} />
       )}
       <Button size="sm" loading={busy} onClick={() => run({ action: 'update', changes: { [field]: value || null } }, 'Updated')}>Apply to {n.toLocaleString('en-IN')}</Button>
       {canDelete && <Button size="sm" variant="danger" icon="trash" disabled={busy} onClick={async () => {
@@ -52,10 +54,10 @@ export function BulkBar({ slug, fields, count, total, allMatching, onAllMatching
   );
 }
 
-export interface SavedView { id: string; name: string; visibility: 'private' | 'team' | 'everyone'; filter: Record<string, string>; sort: { key: string; dir: 'asc' | 'desc' } | null; mine: boolean }
+export interface SavedView { id: string; name: string; visibility: 'private' | 'team' | 'everyone'; filter: Record<string, string>; sort: { key: string; dir: 'asc' | 'desc' } | null; columns?: string[]; mine: boolean }
 
 /** Saved views (FR-RC-3): pick one to apply its filters and sort; save the current table as a view. */
-export function ViewsMenu({ slug, current, onApply, canShare }: { slug: string; current: { filter: Record<string, string>; sort: { key: string; dir: 'asc' | 'desc' } | null }; onApply: (v: SavedView | null) => void; canShare: boolean }) {
+export function ViewsMenu({ slug, current, onApply, canShare }: { slug: string; current: { filter: Record<string, string>; sort: { key: string; dir: 'asc' | 'desc' } | null; columns?: string[] }; onApply: (v: SavedView | null) => void; canShare: boolean }) {
   const [views, setViews] = useState<SavedView[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -75,7 +77,7 @@ export function ViewsMenu({ slug, current, onApply, canShare }: { slug: string; 
           <form className="form" onSubmit={async (e) => {
             e.preventDefault(); setError('');
             const f = new FormData(e.currentTarget);
-            try { await api('POST', `/records/${slug}/views`, { name: f.get('name'), visibility: f.get('visibility') ?? 'private', filter: current.filter, sort: current.sort }); setSaving(false); toast(`View “${f.get('name')}” saved.`); load(); }
+            try { await api('POST', `/records/${slug}/views`, { name: f.get('name'), visibility: f.get('visibility') ?? 'private', filter: current.filter, sort: current.sort, columns: current.columns ?? [] }); setSaving(false); toast(`View “${f.get('name')}” saved.`); load(); }
             catch (x) { setError((x as Error).message); }
           }}>
             <label className="field"><span>Name<span className="req">*</span></span><input className="input" name="name" required placeholder="For example: My new leads" /></label>

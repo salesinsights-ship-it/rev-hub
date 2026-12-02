@@ -2,6 +2,7 @@
 import { and, asc, eq, inArray, or, type SQL } from 'drizzle-orm';
 import { conflict, forbidden, invalid, notFound, requireScope, scopeFor, teamMateIds, type Actor } from './access';
 import { csvLine } from './csv';
+import { customFields, customText, isCustomName, propsMerge, CUSTOM_PREFIX } from './custom-fields';
 import { newId } from './ids';
 import { clean, col, cols, listWhere, normalise, objectDef, recountBranches, refsFor, type ListOptions, type Row } from './records';
 import { exportsLog, objectTypes, propertyHistory, savedViews, teamMembers } from './schema';
@@ -51,11 +52,13 @@ async function checkView(t: TenantDb, actor: Actor, def: ReturnType<typeof objec
   if (input.filter !== undefined) {
     const f = input.filter ?? {};
     if (typeof f !== 'object' || Array.isArray(f)) throw invalid('Filter must be an object');
-    for (const k of Object.keys(f)) if (k !== 'q' && !def.filters.includes(k)) throw invalid(`Cannot filter on "${k}"`);
+    const custom = new Set((await customFields(t, def.key)).map((x) => x.name));
+    for (const k of Object.keys(f)) if (k !== 'q' && !def.filters.includes(k) && !custom.has(k)) throw invalid(`Cannot filter on "${k}"`);
     out.filter = Object.fromEntries(Object.entries(f).map(([k, v]) => [k, String(v)]));
   }
   if (input.sort !== undefined) {
-    if (input.sort && !(def.fields[input.sort.key] || ['createdAt', 'updatedAt'].includes(input.sort.key))) throw invalid('Cannot sort on that column');
+    const customSort = !!input.sort && isCustomName(input.sort.key) && (await customFields(t, def.key)).some((x) => x.name === input.sort!.key);
+    if (input.sort && !(def.fields[input.sort.key] || ['createdAt', 'updatedAt'].includes(input.sort.key) || customSort)) throw invalid('Cannot sort on that column');
     out.sort = input.sort ? { key: input.sort.key, dir: input.sort.dir === 'desc' ? 'desc' : 'asc' } : null;
   }
   if (input.columns !== undefined) {
@@ -125,8 +128,9 @@ export async function bulkAction(t: TenantDb, actor: Actor, key: string, input: 
   const keys = Object.keys(changes);
   if (keys.length === 0) throw invalid('Choose what to change');
   for (const k of keys) if (NOT_IN_BULK.has(k) || k === 'props') throw invalid(`"${def.fields[k]?.label ?? k}" cannot be changed in bulk`);
-  const data = await clean(t, def, changes);
+  const { props: propsPatch, ...data } = await clean(t, def, changes) as Row & { props?: Row };
   for (const [k, f] of Object.entries(def.fields)) if (k in data && f.required && data[k] === null) throw invalid(`${f.label} is required`);
+  const propKeys = Object.keys(propsPatch ?? {});
   if ('ownerId' in data) {
     const scope = await scopeFor(t, actor, def.key, 'bulk_edit');
     const allowed = scope === 'all' || (data.ownerId && (scope === 'own' ? data.ownerId === actor.userId : (await teamMateIds(t, actor.userId)).includes(data.ownerId as string)));
@@ -136,14 +140,19 @@ export async function bulkAction(t: TenantDb, actor: Actor, key: string, input: 
   await t.transaction(async (tx) => {
     for (let i = 0; i < ids.length; i += 1000) {
       try {
-        await tx.update(def.table, { ...data, updatedBy: actor.userId, updatedAt: now }, inArray(c.id, ids.slice(i, i + 1000)));
+        await tx.update(def.table, { ...data, ...(propKeys.length ? { props: propsMerge(def.table, propsPatch!) } : {}), updatedBy: actor.userId, updatedAt: now }, inArray(c.id, ids.slice(i, i + 1000)));
       } catch (e) {
         throw invalid(`The change could not be saved: ${(e as Error).message.split('\n')[0]}`);
       }
     }
-    const history = rows.flatMap((r) => keys.filter((k) => JSON.stringify(normalise(r[k])) !== JSON.stringify(data[k] ?? null)).map((k) => ({
-      objectType: def.key, recordId: r.id, propertyKey: k, oldValue: normalise(r[k]), newValue: data[k] ?? null, changedBy: actor.userId, changeSource: 'ui' as const, changedAt: now,
-    })));
+    const history = rows.flatMap((r) => [
+      ...Object.keys(data).filter((k) => JSON.stringify(normalise(r[k])) !== JSON.stringify(data[k] ?? null)).map((k) => ({
+        objectType: def.key, recordId: r.id, propertyKey: k, oldValue: normalise(r[k]), newValue: data[k] ?? null, changedBy: actor.userId, changeSource: 'ui' as const, changedAt: now,
+      })),
+      ...propKeys.filter((k) => JSON.stringify(((r.props ?? {}) as Row)[k] ?? null) !== JSON.stringify(propsPatch![k] ?? null)).map((k) => ({
+        objectType: def.key, recordId: r.id, propertyKey: CUSTOM_PREFIX + k, oldValue: ((r.props ?? {}) as Row)[k] ?? null, newValue: propsPatch![k] ?? null, changedBy: actor.userId, changeSource: 'ui' as const, changedAt: now,
+      })),
+    ]);
     for (let i = 0; i < history.length; i += 1000) await tx.insert(propertyHistory, history.slice(i, i + 1000));
     if (def.key === 'school_branch' && 'schoolGroupId' in data) await recountBranches(tx, [...rows.map((r) => r.schoolGroupId as string), data.schoolGroupId as string].filter(Boolean));
     await writeAudit(tx, { actorType: 'user', actorId: actor.userId, action: 'bulk.update', objectType: def.key, details: { count: ids.length, fields: keys } });
@@ -162,7 +171,8 @@ export async function exportCsv(t: TenantDb, actor: Actor, key: string, opts: Li
   const total = await t.count(def.table, where);
   if (total > EXPORT_LIMIT) throw conflict(`That is ${total.toLocaleString('en-IN')} records; narrow the filter to ${EXPORT_LIMIT.toLocaleString('en-IN')} or fewer`);
   const fields = Object.entries(def.fields);
-  const lines = [csvLine(['Record ID', ...fields.map(([, f]) => f.label), 'Created', 'Updated'])];
+  const custom = await customFields(t, def.key);
+  const lines = [csvLine(['Record ID', ...fields.map(([, f]) => f.label), ...custom.map((f) => f.label), 'Created', 'Updated'])];
   const c = cols(def.table);
   for (let offset = 0; offset < total; offset += 2000) {
     const rows = (await t.select(def.table, where).orderBy(asc(col(def.table, 'createdAt')), asc(c.id)).limit(2000).offset(offset)) as Row[];
@@ -174,7 +184,7 @@ export async function exportCsv(t: TenantDb, actor: Actor, key: string, opts: Li
         if (f.type === 'user') return refs.users[String(v)] ?? '';
         if (f.type === 'ref') return refs[f.ref!]?.[String(v)] ?? String(v);
         return String(v);
-      }), (r.createdAt as Date).toISOString(), (r.updatedAt as Date).toISOString()]));
+      }), ...custom.map((f) => customText(f, ((r.props ?? {}) as Row)[f.key])), (r.createdAt as Date).toISOString(), (r.updatedAt as Date).toISOString()]));
     }
   }
   await t.insert(exportsLog, { id: newId(), objectTypeId: await objectTypeId(t, def.key), filter: { ...opts }, rowCount: total, fileKey: null, createdBy: actor.userId });

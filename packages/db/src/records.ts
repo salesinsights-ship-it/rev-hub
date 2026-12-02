@@ -4,6 +4,7 @@
 import { and, asc, desc, eq, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { PgColumn } from 'drizzle-orm/pg-core';
 import { conflict, forbidden, invalid, notFound, ownerInScope, ownerWhere, requireScope, scopeFor, type Action, type Actor } from './access';
+import { customFields, customSortExpr, customWhere, cleanCustomValue, CUSTOM_PREFIX, CUSTOM_TYPE_LABELS, isCustomName, propsMerge } from './custom-fields';
 import { newId } from './ids';
 import {
   associations, associationTypes, contacts, deals, dealStageHistory, leads, pipelineStages, pipelines, products,
@@ -144,9 +145,18 @@ export function objectFields(key: string) {
   return Object.entries(d.fields).map(([name, f]) => ({ name, label: f.label, type: f.type, required: !!f.required, values: f.values ?? null, ref: f.ref ?? null }));
 }
 
+/** Built-in fields followed by the org's custom fields ("props.<key>", custom: true). */
+export async function objectFieldsFor(t: TenantDb, key: string) {
+  const d = objectDef(key);
+  const custom = (await customFields(t, d.key)).map((f) => ({
+    name: f.name, label: f.label, type: f.type, required: f.required, values: f.options, ref: null, custom: true, helpText: f.helpText, typeLabel: CUSTOM_TYPE_LABELS[f.type],
+  }));
+  return [...objectFields(d.key).map((f) => ({ ...f, custom: false })), ...custom];
+}
+
 export const col = (table: OrgTable, key: string) => (table as unknown as Record<string, PgColumn>)[key];
 /** ORDER BY with empty values first when ascending and last when descending (the order MySQL used). */
-export const sortBy = (c: PgColumn, dir: 'asc' | 'desc') => (dir === 'asc' ? sql`${c} asc nulls first` : sql`${c} desc nulls last`);
+export const sortBy = (c: PgColumn | SQL, dir: 'asc' | 'desc') => (dir === 'asc' ? sql`${c} asc nulls first` : sql`${c} desc nulls last`);
 
 /** True when the database refused a row because a unique rule (for example one email per contact) was broken. */
 export function isUniqueViolation(e: unknown): boolean {
@@ -157,7 +167,7 @@ export const cols = (table: OrgTable) => table as unknown as Record<string, PgCo
 
 // ---------------------------------------------------------------- validation
 
-function normPhone(v: string): string {
+export function normPhone(v: string): string {
   const s = v.replace(/[\s\-().]/g, '');
   const e = /^\d{10}$/.test(s) ? `+91${s}` : /^0\d{10}$/.test(s) ? `+91${s.slice(1)}` : /^91\d{10}$/.test(s) ? `+${s}` : s;
   if (!/^\+[1-9]\d{6,14}$/.test(e)) throw invalid(`"${v}" is not a valid phone number`);
@@ -197,10 +207,21 @@ function dbResolver(t: TenantDb): Resolver {
 /** Checks and cleans the input for this object; unknown keys are refused. */
 export async function clean(t: TenantDb, def: ObjectDef, input: Row, resolver: Resolver = dbResolver(t)): Promise<Row> {
   const out: Row = {};
+  // Custom fields arrive as "props.<key>" keys, or together as a props object.
+  const entries: [string, unknown][] = [];
   for (const [k, raw] of Object.entries(input ?? {})) {
     if (k === 'props') {
-      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw invalid('Custom properties must be an object');
-      out.props = raw;
+      if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) throw invalid('Custom fields must be an object');
+      for (const [pk, pv] of Object.entries(raw as Row)) entries.push([CUSTOM_PREFIX + pk, pv]);
+    } else entries.push([k, raw]);
+  }
+  for (const [k, raw] of entries) {
+    if (isCustomName(k)) {
+      const cf = (await customFields(t, def.key)).find((x) => x.name === k);
+      if (!cf) throw invalid(`Unknown field "${k.slice(CUSTOM_PREFIX.length)}"`);
+      const v = cleanCustomValue(cf, raw);
+      if (v === null && cf.required) throw invalid(`${cf.label} is required`);
+      out.props = { ...(out.props as Row | undefined), [cf.key]: v };
       continue;
     }
     const f = def.fields[k];
@@ -291,6 +312,12 @@ export async function listWhere(t: TenantDb, actor: Actor, def: ObjectDef, opts:
   }
   for (const [k, v] of Object.entries(opts.filters ?? {})) {
     if (v === undefined || v === '') continue;
+    if (isCustomName(k)) {
+      const cf = (await customFields(t, def.key)).find((x) => x.name === k);
+      if (!cf) throw invalid(`Cannot filter on "${k}"`);
+      parts.push(customWhere(def.table, cf, String(v)));
+      continue;
+    }
     if (!def.filters.includes(k)) throw invalid(`Cannot filter on "${k}"`);
     parts.push(v === 'none' ? isNull(col(def.table, k)) : eq(col(def.table, k), v));
   }
@@ -304,8 +331,9 @@ export async function listRecords(t: TenantDb, actor: Actor, key: string, opts: 
   const where = await listWhere(t, actor, def, opts, opts.deleted ? 'delete' : 'view');
   const limit = [25, 50, 100, 200].includes(Number(opts.limit)) ? Number(opts.limit) : 50;
   const offset = Math.max(0, Number(opts.offset) || 0);
+  const sortField = opts.sort && isCustomName(opts.sort) ? (await customFields(t, def.key)).find((x) => x.name === opts.sort) : undefined;
   const sortKey = opts.sort && (def.fields[opts.sort] || ['createdAt', 'updatedAt'].includes(opts.sort)) ? opts.sort : 'updatedAt';
-  const order = sortBy(col(def.table, sortKey), opts.dir === 'asc' ? 'asc' : 'desc');
+  const order = sortBy(sortField ? customSortExpr(def.table, sortField) : col(def.table, sortKey), opts.dir === 'asc' ? 'asc' : 'desc');
   const [rows, total] = await Promise.all([
     t.select(def.table, where).orderBy(order, asc(c.id)).limit(limit).offset(offset),
     t.count(def.table, where),
@@ -465,6 +493,7 @@ export async function createRecord(t: TenantDb, actor: Actor, key: string, input
   const { contactIds, branchId, ...dealFields } = input ?? {};
   const data = await clean(t, def, def.key === 'deal' ? dealFields : input ?? {});
   for (const [k, f] of Object.entries(def.fields)) if (f.required && (data[k] === undefined || data[k] === null)) throw invalid(`${f.label} is required`);
+  await checkRequiredCustom(t, def.key, data);
   if (data.ownerId === undefined) data.ownerId = actor.userId;
   if (!(await ownerInScope(t, actor, scope, data.ownerId as string | null))) throw forbidden('You can only create records you own');
   if (def.key === 'contact' && !data.firstName && !data.lastName && !data.email) throw invalid('Enter a name or an email');
@@ -506,23 +535,30 @@ export async function updateRecord(t: TenantDb, actor: Actor, key: string, id: s
     await checkLeadStatus(data, before);
   }
   const stageMove = def.key === 'deal' ? await prepareDeal(t, data, before) : null;
-  const changed = Object.keys(data).filter((k) => JSON.stringify(data[k] ?? null) !== JSON.stringify(normalise(before[k])));
-  if (changed.length === 0) return { changed: [] };
+  const { props: propsPatch, ...plain } = data as Row & { props?: Row };
+  const beforeProps = (before.props ?? {}) as Row;
+  const propChanges = Object.entries(propsPatch ?? {}).filter(([k, v]) => JSON.stringify(v ?? null) !== JSON.stringify(beforeProps[k] ?? null));
+  const changed = Object.keys(plain).filter((k) => JSON.stringify(plain[k] ?? null) !== JSON.stringify(normalise(before[k])));
+  if (changed.length === 0 && propChanges.length === 0) return { changed: [] };
   const now = new Date();
   await t.transaction(async (tx) => {
     const set: Row = { updatedBy: actor.userId, updatedAt: now };
-    for (const k of changed) set[k] = data[k];
-    for (const k of ['probability', 'amountInr', 'stageEnteredAt', 'closedAt']) if (k in data) set[k] = data[k];
+    for (const k of changed) set[k] = plain[k];
+    for (const k of ['probability', 'amountInr', 'stageEnteredAt', 'closedAt']) if (k in plain) set[k] = plain[k];
+    if (propChanges.length) set.props = propsMerge(def.table, Object.fromEntries(propChanges));
     try { await tx.update(def.table, set, eq(cols(def.table).id, id)); } catch (e) { throw duplicateError(e, def.key); }
-    await tx.insert(propertyHistory, changed.map((k) => ({ objectType: def.key, recordId: id, propertyKey: k, oldValue: normalise(before[k]) ?? null, newValue: data[k] ?? null, changedBy: actor.userId, changeSource: opts.source ?? 'ui', changedAt: now })));
+    await tx.insert(propertyHistory, [
+      ...changed.map((k) => ({ objectType: def.key, recordId: id, propertyKey: k, oldValue: normalise(before[k]) ?? null, newValue: plain[k] ?? null, changedBy: actor.userId, changeSource: opts.source ?? 'ui', changedAt: now })),
+      ...propChanges.map(([k, v]) => ({ objectType: def.key, recordId: id, propertyKey: CUSTOM_PREFIX + k, oldValue: beforeProps[k] ?? null, newValue: v ?? null, changedBy: actor.userId, changeSource: opts.source ?? 'ui', changedAt: now })),
+    ]);
     if (stageMove) {
       await tx.update(dealStageHistory, { exitedAt: now }, and(eq(dealStageHistory.dealId, id), isNull(dealStageHistory.exitedAt)) as SQL);
       await tx.insert(dealStageHistory, { id: newId(), dealId: id, pipelineId: data.pipelineId ?? before.pipelineId, fromStageId: before.stageId, toStageId: data.stageId, enteredAt: now, changedBy: actor.userId });
     }
     if (def.key === 'school_branch' && changed.includes('schoolGroupId')) await recountBranches(tx, [before.schoolGroupId as string, data.schoolGroupId as string].filter(Boolean));
-    await writeAudit(tx, { actorType: 'user', actorId: actor.userId, action: 'record.update', objectType: def.key, recordId: id, details: { fields: changed, source: opts.source ?? 'ui' } });
+    await writeAudit(tx, { actorType: 'user', actorId: actor.userId, action: 'record.update', objectType: def.key, recordId: id, details: { fields: [...changed, ...propChanges.map(([k]) => CUSTOM_PREFIX + k)], source: opts.source ?? 'ui' } });
   });
-  return { changed };
+  return { changed: [...changed, ...propChanges.map(([k]) => CUSTOM_PREFIX + k)] };
 }
 
 /** Moves a record to the recycle bin (kept 90 days, FR-RC-7). */
@@ -557,6 +593,13 @@ export async function recordHistory(t: TenantDb, actor: Actor, key: string, id: 
   await loadVisible(t, actor, def, id);
   const rows = await t.select(propertyHistory, and(eq(propertyHistory.objectType, def.key), eq(propertyHistory.recordId, id)) as SQL).orderBy(desc(propertyHistory.changedAt)).limit(200);
   return { rows, refs: await refsFor(t, rows as unknown as Row[]) };
+}
+
+/** A new record needs every required custom field; empty ones are left out of props. */
+export async function checkRequiredCustom(t: TenantDb, key: ObjectKey, data: Row) {
+  const props = Object.fromEntries(Object.entries((data.props ?? {}) as Row).filter(([, v]) => v !== null && v !== undefined));
+  for (const f of await customFields(t, key)) if (f.required && props[f.key] === undefined) throw invalid(`${f.label} is required`);
+  data.props = props;
 }
 
 export function normalise(v: unknown) {

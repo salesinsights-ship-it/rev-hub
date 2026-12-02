@@ -10,6 +10,7 @@ import { Icon } from '@/components/icons';
 import { Alert, Badge, Button, ButtonLink, Card, EmptyState, PageHeader, Skeleton, toneFor, useFeedback } from '@/components/ui';
 import { isAdminRole, useFields, useMe, type Field } from '@/components/lookups';
 import { api, ApiError } from '@/lib/client';
+import { customDisplay, valueOf } from '@/lib/custom';
 import { byKey, bySlug, cell, LEAD_STATUS, money, when, type Refs, type Row } from '@/lib/objects';
 
 interface RecordData { record: Row; title: string; can: { edit: boolean; delete: boolean }; related: Record<string, (Row & { linkId?: string; linkLabel?: string })[]>; refs: Refs }
@@ -28,6 +29,7 @@ const SOURCE: Record<string, string> = { import: 'from an import', bulk: 'bulk e
 function show(f: Field | undefined, v: unknown, refs: Refs, r: Row): string {
   if (v === null || v === undefined || v === '') return '—';
   if (!f) return String(v);
+  if (f.custom) return customDisplay(f.type, v) || '—';
   if (f.type === 'user') return refs.users?.[String(v)] ?? '—';
   if (f.type === 'ref') return refs[f.ref === 'school_branch' ? 'school_branch' : f.ref!]?.[String(v)] ?? String(v);
   if (f.type === 'money') return money(v, String(r.currency ?? 'INR'));
@@ -126,7 +128,7 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
               onSubmit={async (changes) => { if (Object.keys(changes).length) { await api('PATCH', `/records/${slug}/${id}`, changes); toast('Changes saved.'); } setEditing(false); await load(); }} />
           ) : (
             <dl className="props">
-              {shownFields.map((f) => { const v = show(f, r[f.name], data.refs, r); return <div key={f.name}><dt>{f.label}</dt><dd className={v === '—' ? 'empty-value' : undefined}>{v}</dd></div>; })}
+              {shownFields.map((f) => { const v = show(f, valueOf(r, f.name), data.refs, r); return <div key={f.name}><dt>{f.label}</dt><dd className={v === '—' ? 'empty-value' : undefined}>{v}</dd></div>; })}
               {o.key === 'school_group' && <div><dt>Branches</dt><dd>{String(r.branchCount ?? 0)}</dd></div>}
               {o.key === 'deal' && <div><dt>Probability</dt><dd>{r.probability === null ? '—' : `${r.probability}%`}</dd></div>}
               {o.key === 'deal' && r.currency !== 'INR' && <div><dt>Amount in INR</dt><dd>{r.amountInr === null ? 'Needs an exchange rate' : money(r.amountInr)}</dd></div>}

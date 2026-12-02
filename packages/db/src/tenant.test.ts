@@ -22,9 +22,9 @@ beforeAll(async () => {
 afterAll(async () => { await env?.drop(); });
 
 describe('baseline migration', () => {
-  it('creates all 55 tables and the starting data', async () => {
+  it('creates all 55 baseline tables (56 with reports) and the starting data', async () => {
     const { rows } = await env.pool.query("SELECT COUNT(*)::int AS n FROM information_schema.tables WHERE table_schema = current_schema() AND table_name <> 'schema_migrations'");
-    expect(rows[0].n).toBe(55);
+    expect(rows[0].n).toBe(56); // 55 from 0000_baseline, plus reports from 0002_reports
     const t = new TenantDb(env.db, SURAASA);
     const people = await listUsers(t);
     expect(people.map((p) => p.email).sort()).toEqual(['anisha.behera@suraasa.com', 'manish@suraasa.com', 'shrayansh.sood@suraasa.com']);
