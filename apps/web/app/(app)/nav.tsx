@@ -53,6 +53,7 @@ export function AppShell({ isAdmin, name, role, canImport, children }: { isAdmin
           {isAdmin && link(['/settings/users', 'Users and teams', 'users'])}
           {isAdmin && link(['/settings/pipelines', 'Pipelines', 'pipeline'])}
           {isAdmin && link(['/settings/fields', 'Custom fields', 'table'])}
+          {isAdmin && link(['/settings/integrations', 'Custom integrations', 'link'])}
           <div className="sidebar-foot">
             <div className="user-chip">
               <span className="avatar" aria-hidden>{initials(name)}</span>

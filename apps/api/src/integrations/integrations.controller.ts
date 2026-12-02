@@ -10,7 +10,7 @@ import type { RequestContext } from '../tokens';
 import { IntegrationRunner, SECRET_BOX } from './runner';
 import { explainFailure } from './safe-http';
 import { hints, newSecret, safeEqual, type SecretBox, type Secrets } from './secrets';
-import { DELIVER, buildRequest, deliver, openSecrets, secretKeysFor, validateWebhookOut, type WebhookOutConfig } from './webhook-out';
+import { DELIVER, buildRequest, deliver, openSecrets, presentConfig, secretKeysFor, validateWebhookOut, type WebhookOutConfig } from './webhook-out';
 
 const date = (s?: string) => (s && !Number.isNaN(Date.parse(s)) ? new Date(s) : undefined);
 
@@ -108,8 +108,9 @@ export class IntegrationsController {
   // ---------------------------------------------------------------- integrations
 
   @Can('integration', 'manage') @Get()
-  list(@Tenant() t: TenantDb, @Query('kind') kind?: string, @Query('status') status?: string) {
-    return listIntegrations(t, { kind: (kind || undefined) as IntegrationKind | undefined, status: (status || undefined) as IntegrationStatus | undefined });
+  async list(@Tenant() t: TenantDb, @Query('kind') kind?: string, @Query('status') status?: string) {
+    const list = await listIntegrations(t, { kind: (kind || undefined) as IntegrationKind | undefined, status: (status || undefined) as IntegrationStatus | undefined });
+    return list.map((x) => ({ ...x, config: presentConfig(x.config as Record<string, unknown>) }));
   }
 
   /** Creates a draft. For outgoing webhooks a signing secret is made and shown once in the reply. */
@@ -125,7 +126,10 @@ export class IntegrationsController {
   }
 
   @Can('integration', 'manage') @Get(':id')
-  async get(@Tenant() t: TenantDb, @Param('id') id: string) { return publicIntegration(await loadIntegration(t, id)); }
+  async get(@Tenant() t: TenantDb, @Param('id') id: string) {
+    const x = publicIntegration(await loadIntegration(t, id));
+    return { ...x, config: presentConfig(x.config as Record<string, unknown>) };
+  }
 
   @Can('integration', 'manage') @Patch(':id') @HttpCode(204)
   async update(@Tenant() t: TenantDb, @Ctx() c: RequestContext, @Param('id') id: string, @Body() b: SaveBody) {

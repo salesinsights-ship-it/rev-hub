@@ -22,6 +22,7 @@ export interface WebhookOutConfig {
   conditions: ConditionGroup | null;
   includeImports: boolean;
   payload: unknown;              // template, see @crm/db integrations/template
+  payloadJson?: string;          // the same template as text: the database reorders object keys, this keeps the user's order
   successCodes: string;          // e.g. "2xx" or "200,201,202"
   retry: { maxAttempts: number; baseSeconds: number };
   timeoutSeconds: number;
@@ -56,7 +57,8 @@ export function validateWebhookOut(input: Partial<WebhookOutConfig>, forActivati
   try { conditions = validateConditions(c.conditions); } catch (e) { throw invalid((e as Error).message); }
   const successCodes = String(c.successCodes ?? '2xx').trim() || '2xx';
   if (!/^(2xx|\d{3}(\s*,\s*\d{3})*)$/.test(successCodes)) throw invalid('Success codes must be "2xx" or a list such as 200, 201');
-  const payload = c.payload === undefined ? DEFAULT_PAYLOAD : c.payload;
+  const given = payloadOf(c);
+  const payload = given === undefined ? DEFAULT_PAYLOAD : given;
   if (JSON.stringify(payload).length > 50_000) throw invalid('The payload design is too large');
   const maxAttempts = Math.round(Number(c.retry?.maxAttempts ?? 8));
   const baseSeconds = Math.round(Number(c.retry?.baseSeconds ?? 60));
@@ -65,7 +67,7 @@ export function validateWebhookOut(input: Partial<WebhookOutConfig>, forActivati
   const timeoutSeconds = Math.round(Number(c.timeoutSeconds ?? 10));
   if (!(timeoutSeconds >= 1 && timeoutSeconds <= 30)) throw invalid('The time limit must be between 1 and 30 seconds');
   return {
-    url, method, contentType, auth: validateAuth(c.auth), headers, events, conditions, includeImports: !!c.includeImports, payload,
+    url, method, contentType, auth: validateAuth(c.auth), headers, events, conditions, includeImports: !!c.includeImports, payload, payloadJson: JSON.stringify(payload),
     successCodes, retry: { maxAttempts, baseSeconds }, timeoutSeconds, sign: c.sign !== false,
   };
 }
@@ -83,11 +85,24 @@ export function isSuccess(status: number, codes: string): boolean {
 /** Failures worth trying again: no answer, time-outs, rate limits and server errors. */
 export const retryableStatus = (status: number) => status === 408 || status === 425 || status === 429 || status >= 500;
 
+/** The payload design in the order the user made it (stored configs keep it as text; see payloadJson). */
+export function payloadOf(c: Partial<WebhookOutConfig>): unknown {
+  if (typeof c.payloadJson === 'string') { try { return JSON.parse(c.payloadJson); } catch { /* fall back */ } }
+  return c.payload;
+}
+
+/** A stored config as the screens see it: the payload in the user's order, without the text copy. */
+export function presentConfig(c: Record<string, unknown>): Record<string, unknown> {
+  if (typeof c.payloadJson !== 'string') return c;
+  const { payloadJson: _p, ...rest } = c;
+  return { ...rest, payload: payloadOf(c as Partial<WebhookOutConfig>) };
+}
+
 export interface BuiltRequest { method: string; url: string; headers: Record<string, string>; body: string; payload: unknown; secrets: string[] }
 
 /** Builds the exact request for one event (or a test). */
 export async function buildRequest(integ: Pick<IntegrationRow, 'id'>, cfg: WebhookOutConfig, secrets: Record<string, string>, ctx: Record<string, unknown>, http: SafeHttp, meta: { eventId: string; eventType: string; test?: boolean }): Promise<BuiltRequest> {
-  const payload = render(cfg.payload, ctx);
+  const payload = render(payloadOf(cfg), ctx);
   let body: string;
   const headers: Record<string, string> = {};
   if (cfg.contentType === 'json') { body = JSON.stringify(payload); headers['content-type'] = 'application/json'; }
@@ -124,7 +139,8 @@ export interface DeliveryOutcome {
 /** Sends a built request and describes the outcome with every secret removed. */
 export async function deliver(http: SafeHttp, cfg: WebhookOutConfig, req: BuiltRequest): Promise<DeliveryOutcome> {
   const started = Date.now();
-  const shownBody = cfg.contentType === 'json' ? scrubJson(req.payload, req.secrets) : clip(scrubJson(req.body, req.secrets));
+  // Kept as text so the history shows the fields in the order they were sent.
+  const shownBody = cfg.contentType === 'json' ? clip(JSON.stringify(scrubJson(req.payload, req.secrets))) : clip(scrubJson(req.body, req.secrets));
   const request = { method: req.method, url: maskUrl(req.url, req.secrets), headers: maskHeaders(req.headers, req.secrets), body: shownBody };
   let res: SafeResponse;
   try {
@@ -146,8 +162,8 @@ function hint(status: number): string {
   if (status === 404) return '. Check the address.';
   if (status === 405) return '. Check the HTTP method.';
   if (status === 400 || status === 422) return '. The other system did not accept the data; check the payload.';
-  if (status === 429) return '. The other system is limiting requests; it will be tried again.';
-  if (status >= 500) return '. The other system had an error; it will be tried again.';
+  if (status === 429) return '. The other system is limiting requests. Live sends are retried automatically.';
+  if (status >= 500) return '. The other system had an error. Live sends are retried automatically.';
   return '';
 }
 

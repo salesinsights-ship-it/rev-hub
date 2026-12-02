@@ -199,7 +199,13 @@ describe('live deliveries', () => {
     expect(ex[0]).toMatchObject({ status: 'success', responseStatus: 200, isTest: false });
     const detail = await srv().get(`/api/integrations/executions/${ex[0].id}`).set(as()).expect(200);
     expect(JSON.stringify(detail.body)).not.toContain(TOKEN);
-    expect(detail.body.request.body.data.first_name).toBe('Ravi');
+    expect(JSON.parse(detail.body.request.body).data.first_name).toBe('Ravi');
+    // Fields arrive, and are shown, in the order the payload was designed (the database would otherwise sort keys).
+    expect(Object.keys(got[0].json as object)).toEqual(['event', 'data', 'tags', 'static']);
+    expect(Object.keys(JSON.parse(detail.body.request.body))).toEqual(['event', 'data', 'tags', 'static']);
+    const saved = await srv().get(`/api/integrations/${id}`).set(as()).expect(200);
+    expect(Object.keys(saved.body.config.payload)).toEqual(['event', 'data', 'tags', 'static']);
+    expect(saved.body.config.payloadJson).toBeUndefined();
     const [row] = await env.db.select().from(schema.customIntegrations).where(eq(schema.customIntegrations.id, id));
     expect(row.successCount).toBe(1);
 
