@@ -102,6 +102,14 @@ export const authVerifications = pgTable('auth_verifications', {
   updatedAt: ts('updated_at').notNull().$defaultFn(() => new Date()),
 });
 
+/** Sign-in rate-limit counters, shared by every copy of the API (see rate-limits.ts). Not per organisation:
+ *  they are keyed by address and path, before anyone is signed in. */
+export const authRateLimits = pgTable('auth_rate_limits', {
+  key: varchar('key', { length: 512 }).primaryKey(),
+  count: integer('count').notNull(),
+  lastRequest: bigint('last_request', { mode: 'number' }).notNull(),
+});
+
 export const loginEvents = pgTable('login_events', {
   id: bigint('id', { mode: 'number' }).generatedByDefaultAsIdentity().primaryKey(),
   orgId: id('org_id').notNull(),

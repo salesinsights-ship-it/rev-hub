@@ -257,3 +257,19 @@ describe('choosing your own password', () => {
     await request(app.getHttpServer()).post('/api/me/password').set(as(OTHER_USER, OTHER)).send({ newPassword: 'green lamp window' }).expect(204);
   });
 });
+
+describe('sign-in rate limit shared by every copy of the API (audit finding)', () => {
+  it('a limit reached on one copy also holds on another, because the count is in the database', async () => {
+    const cfg = { databaseUrl: env.url, appUrl: APP, authSecret: 'x'.repeat(40), port: 0 };
+    const [copyA, copyB] = [await createAuth(env.db, cfg), await createAuth(env.db, cfg)];
+    const attempt = (a: typeof copyA) => a.handler(new Request(`${APP}/api/auth/sign-in/email`, {
+      method: 'POST', headers: { 'content-type': 'application/json', origin: APP }, body: JSON.stringify({ email: 'nobody@suraasa.com', password: 'wrong password 1' }),
+    }));
+    const statuses: number[] = [];
+    for (let i = 0; i < 3; i++) statuses.push((await attempt(copyA)).status);
+    expect(statuses).not.toContain(429);
+    expect((await attempt(copyB)).status, 'the other copy knows about the earlier attempts').toBe(429);
+    const [row] = await env.db.select().from(schema.authRateLimits).where(eq(schema.authRateLimits.key, '127.0.0.1/sign-in/email'));
+    expect(row.count).toBe(3);
+  });
+});

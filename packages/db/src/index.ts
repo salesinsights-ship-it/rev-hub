@@ -13,6 +13,7 @@ export * from './table-tools';
 export * from './imports';
 export { parseCsv, csvLine } from './csv';
 export * from './passwords';
+export * from './rate-limits';
 export * from './integrations/events';
 export * from './integrations/store';
 export * from './custom-fields';
