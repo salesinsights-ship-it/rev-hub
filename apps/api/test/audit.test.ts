@@ -156,10 +156,13 @@ describe('Authorisation (audit section 5)', () => {
     expect(list.body.total).toBe(0);
   });
 
-  it.fails('AUD-S4: a Sales Rep must not be able to attach tasks to deals they cannot see', async () => {
+  it('AUD-S4: a Sales Rep must not be able to attach tasks to deals they cannot see', async () => {
     const other = (await api().post('/api/records/deals').set(as(ANISHA)).send({ name: 'Hidden deal for task', pipelineId: TDC }).expect(201)).body.id;
     const r = await api().post('/api/tasks').set(as(U.rep1)).send({ subject: 'Snoop', links: [{ objectType: 'deal', recordId: other }] });
     expect(r.status, 'task linked to an invisible deal').not.toBe(201);
+    // Their own records still link fine.
+    const mine = (await api().post('/api/records/contacts').set(as(U.rep1)).send({ firstName: 'Linkable' }).expect(201)).body.id;
+    await api().post('/api/tasks').set(as(U.rep1)).send({ subject: 'Call back', links: [{ objectType: 'contact', recordId: mine }] }).expect(201);
   });
 
   it('AUD-S5: a Sales Rep cannot change pipelines, users or integrations (control: should pass)', async () => {

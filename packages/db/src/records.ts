@@ -359,7 +359,8 @@ export async function getRecord(t: TenantDb, actor: Actor, key: string, id: stri
   };
 }
 
-async function loadVisible(t: TenantDb, actor: Actor, def: ObjectDef, id: string): Promise<Row> {
+/** The record if the actor's role lets them see it; otherwise 404 (so its existence is not revealed). */
+export async function loadVisible(t: TenantDb, actor: Actor, def: ObjectDef, id: string): Promise<Row> {
   const c = cols(def.table);
   const scope = await requireScope(t, actor, def.key, 'view');
   const [row] = await t.select(def.table, and(eq(c.id, id), isNull(c.deletedAt), await ownerWhere(t, actor, scope, c.ownerId))).limit(1);
