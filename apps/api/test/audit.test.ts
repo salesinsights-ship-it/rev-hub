@@ -218,3 +218,30 @@ describe('Input handling (audit section 5)', () => {
     expect(csv.text).toContain(`"'=HYPERLINK(`);
   });
 });
+
+describe('Exports on Vercel (audit section 6)', () => {
+  it('AUD-P1: a large export comes down in parts, each well under the 4.5 MB response limit, with nothing lost or doubled', async () => {
+    const rows = Array.from({ length: 9000 }, (_, i) => ({ id: newId(), orgId: ORG, firstName: `Bulk${i}`, lastName: 'Exportson', email: `bulk${i}@export.example`, ownerId: ANISHA, createdBy: ANISHA, updatedBy: ANISHA }));
+    for (let i = 0; i < rows.length; i += 1000) await env.db.insert(schema.contacts).values(rows.slice(i, i + 1000) as never);
+    const ids: string[] = [];
+    let after = '';
+    let parts = 0;
+    let headers = 0;
+    for (;;) {
+      const r = await api().get(`/api/records/contacts/export?q=Exportson&part=1${after ? `&after=${after}` : ''}`).set(as(ANISHA)).expect(200);
+      parts++;
+      expect(Buffer.byteLength(r.text), 'each part fits in a Vercel response').toBeLessThan(4.5 * 1024 * 1024);
+      expect(r.headers['x-row-count']).toBe('9000');
+      for (const line of r.text.replace(/^﻿/, '').split('\r\n').filter(Boolean)) {
+        if (line.startsWith('Record ID')) headers++;
+        else ids.push(line.split(',')[0]);
+      }
+      after = r.headers['x-next-part'];
+      if (!after) break;
+    }
+    expect(parts).toBe(3);
+    expect(headers, 'one header row in the joined file').toBe(1);
+    expect(ids.length).toBe(9000);
+    expect(new Set(ids).size, 'no row twice').toBe(9000);
+  });
+});

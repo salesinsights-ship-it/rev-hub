@@ -22,3 +22,42 @@ export async function api<T = unknown>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' 
 
 export const qs = (o: Record<string, string | number | undefined | null>) =>
   Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`).join('&');
+
+/**
+ * Downloads a CSV export part by part (each request stays well under the hosting limit on response size) and saves
+ * the joined file. `path` is the export address with its filters, for example /records/contacts/export?q=asha.
+ * onProgress gets rows saved so far and the total.
+ */
+export async function downloadCsv(path: string, onProgress?: (done: number, total: number) => void): Promise<number> {
+  const parts: string[] = [];
+  let after = '';
+  let total = 0;
+  let fileName = 'export.csv';
+  let done = 0;
+  for (;;) {
+    const sep = path.includes('?') ? '&' : '?';
+    const r = await fetch(`/api${path}${sep}${qs({ part: 1, after })}`, { credentials: 'same-origin' });
+    if (r.status === 401) { window.location.href = '/sign-in'; throw new ApiError(401, 'Please sign in'); }
+    if (!r.ok) {
+      const data = await r.json().catch(() => ({}));
+      throw new ApiError(r.status, data.message ?? 'The export did not work', data.details);
+    }
+    const text = await r.text();
+    parts.push(text);
+    total = Number(r.headers.get('x-row-count') ?? 0);
+    fileName = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? fileName;
+    done += text.split('\r\n').length - 1 - (after ? 0 : 1);
+    onProgress?.(Math.min(done, total), total);
+    after = r.headers.get('x-next-part') ?? '';
+    if (!after) break;
+  }
+  const url = URL.createObjectURL(new Blob(parts, { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  return total;
+}
