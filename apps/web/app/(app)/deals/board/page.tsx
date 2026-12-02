@@ -7,7 +7,7 @@ import { money, when } from '@/lib/objects';
 import { Alert, Button, ButtonLink, Dialog, EmptyState, PageHeader, Skeleton, useFeedback } from '@/components/ui';
 
 interface Card { id: string; name: string; amount: number | null; currency: string; closeDate: string | null; ownerId: string | null; daysInStage: number }
-interface Column { id: string; name: string; probability: number; state: 'open' | 'won' | 'lost'; total: number; deals: Card[] }
+interface Column { id: string; name: string; probability: number; state: 'open' | 'won' | 'lost'; total: number; count: number; more: number; deals: Card[] }
 interface Board { pipeline: { id: string; name: string }; canEdit: boolean; stages: Column[] }
 interface Pending { card: Card; to: Column }
 
@@ -47,7 +47,7 @@ export default function DealBoard() {
 
   const users = Object.fromEntries((lk?.users ?? []).map((u) => [u.id, u.name]));
   const openTotal = board?.stages.filter((s) => s.state === 'open').reduce((a, s) => a + Number(s.total || 0), 0) ?? 0;
-  const openCount = board?.stages.filter((s) => s.state === 'open').reduce((a, s) => a + s.deals.length, 0) ?? 0;
+  const openCount = board?.stages.filter((s) => s.state === 'open').reduce((a, s) => a + s.count, 0) ?? 0;
   return (
     <>
       <PageHeader title="Deals"
@@ -65,21 +65,21 @@ export default function DealBoard() {
         </>} />
       {error && <Alert onRetry={() => { setError(''); load().catch((e) => setError(e.message)); }}>{error}</Alert>}
       {!board && !error && <div className="board" aria-busy="true">{Array.from({ length: 5 }, (_, i) => <div key={i} className="lane"><Skeleton width="60%" /><Skeleton height={80} /><Skeleton height={80} /></div>)}</div>}
-      {board && board.stages.every((s) => s.deals.length === 0) && (
+      {board && board.stages.every((s) => s.count === 0) && (
         <EmptyState icon="deal" title={ownerId ? 'You have no deals in this pipeline' : 'No deals in this pipeline yet'}
           action={board.canEdit ? <ButtonLink href="/records/deals?new=1" variant="primary" size="sm" icon="plus">New deal</ButtonLink> : undefined}>
           Deals also appear here when a lead is qualified.
         </EmptyState>
       )}
-      {board && board.stages.some((s) => s.deals.length > 0) && (
+      {board && board.stages.some((s) => s.count > 0) && (
         <div className="board" aria-label={`${board.pipeline.name} pipeline`}>
           {board.stages.map((s) => (
-            <section key={s.id} className={`lane ${s.state}${over === s.id ? ' drop' : ''}`} aria-label={`${s.name}, ${s.deals.length} deals`}
+            <section key={s.id} className={`lane ${s.state}${over === s.id ? ' drop' : ''}`} aria-label={`${s.name}, ${s.count} deals`}
               onDragOver={(e) => { if (dragging && board.canEdit) { e.preventDefault(); setOver(s.id); } }}
               onDragLeave={() => setOver((o) => (o === s.id ? '' : o))}
               onDrop={(e) => { e.preventDefault(); setOver(''); if (dragging && s.deals.every((d) => d.id !== dragging.id)) move(dragging, s); setDragging(null); }}>
               <header>
-                <span className="lane-name">{s.name}<span className="lane-count">{s.deals.length}</span></span>
+                <span className="lane-name">{s.name}<span className="lane-count">{s.count}</span></span>
                 <span className="lane-sum">{money(s.total) || '₹0'} · {s.probability}%</span>
               </header>
               {s.deals.length === 0 && <div className="lane-empty">No deals</div>}
@@ -96,6 +96,11 @@ export default function DealBoard() {
                   )}
                 </article>
               ))}
+              {s.more > 0 && (
+                <Link className="lane-more" href={`/records/deals?${qs({ pipelineId: board.pipeline.id, ownerId })}`}>
+                  {s.more} more not shown here. See them all in the table.
+                </Link>
+              )}
             </section>
           ))}
         </div>

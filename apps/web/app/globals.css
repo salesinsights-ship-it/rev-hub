@@ -350,6 +350,7 @@ td a.row-title:hover { color: var(--blue); }
 .lane header .lane-sum { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .lane.won .lane-name { color: var(--success); } .lane.lost .lane-name { color: var(--danger); }
 .lane-empty { border: 1px dashed var(--line-strong); border-radius: var(--r); padding: var(--s4); text-align: center; color: var(--faint); font-size: var(--fs-sm); }
+.lane-more { display: block; padding: var(--s2) var(--s3); text-align: center; color: var(--muted); font-size: var(--fs-sm); }
 .deal-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; box-shadow: var(--shadow-1); transition: box-shadow var(--fast), transform var(--fast); }
 .deal-card[draggable="true"] { cursor: grab; }
 .deal-card:hover { box-shadow: var(--shadow-2); }
