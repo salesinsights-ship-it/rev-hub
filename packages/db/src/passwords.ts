@@ -90,7 +90,7 @@ export type FirstAdminResult =
   | { action: 'problem'; message: string };
 
 /** How long a first-admin temporary password stays put before a restart of the API issues a fresh one. */
-export const FIRST_ADMIN_REISSUE_MS = 15 * 60 * 1000;
+export const FIRST_ADMIN_REISSUE_MS = 55 * 60 * 1000;
 
 /** The first admins, as named by Sales Office on 2 Dec 2026. FIRST_ADMIN_EMAIL (comma-separated) replaces this list. */
 export const DEFAULT_FIRST_ADMINS = ['shrayansh.sood@suraasa.com', 'manish@suraasa.com'];
@@ -105,8 +105,8 @@ export const DEFAULT_FIRST_ADMINS = ['shrayansh.sood@suraasa.com', 'manish@suraa
  *   Each is made a Super Admin; an address that is not a user yet is added in the organisation that allows its domain.
  * - Once anyone has chosen their own password, this never does anything again (they can then give others a
  *   password from the users page). A first admin who has already signed in with theirs is left alone.
- * - Until then, a restart more than 15 minutes after the last one issues a fresh password (logs are kept only for
- *   a while), and the earlier one stops working. Within 15 minutes the earlier one is kept, so two copies of the
+ * - Until then, a restart more than 55 minutes after the last one issues a fresh password (logs are kept only for
+ *   a while), and the earlier one stops working. Within 55 minutes the earlier one is kept, so two copies of the
  *   API starting together do not undo each other. A lock makes the whole check run one copy at a time.
  */
 export async function ensureFirstAdmins(

@@ -39,9 +39,9 @@ This only matters before anyone has chosen a password.
    as one admin has done that, the log messages stop for good; that admin can then give anyone else a password
    from the users page (below).
 
-If you cannot find the message (Vercel keeps logs only for a short time on the free plan), wait 15 minutes, then
+If you cannot find the message (Vercel keeps logs only for a short time on the free plan), wait an hour after the last message, then
 **Redeploy** the api project and repeat steps 1 and 2: a fresh temporary password is made for any first admin who
-has not signed in with theirs yet, and their old one stops working.
+has not signed in with theirs yet, and their old one stops working. Always use the newest message.
 
 ## Adding people and forgotten passwords
 
