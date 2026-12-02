@@ -253,6 +253,7 @@ export function RecordTable({ slug }: { slug: string }) {
               if (o.key === 'contact' || o.key === 'school_branch' || o.key === 'school_group') {
                 const dups = await api<{ id: string; title: string }[]>('POST', `/records/${slug}/duplicates`, values);
                 if (dups.length && !(await confirm({ title: 'This may already exist', body: <>Similar {o.plural.toLowerCase()}: <strong>{dups.map((d) => d.title).join(', ')}</strong>. Create a new one anyway?</>, confirm: 'Create anyway' }))) return;
+                if (dups.length) values = { ...values, allowDuplicate: true };
               }
               const body = o.key === 'deal' ? { ...values, branchId: dealLinks.branchId ?? undefined, contactIds: dealLinks.contactId ? [dealLinks.contactId] : [] } : values;
               const r = await api<{ id: string }>('POST', `/records/${slug}`, body);

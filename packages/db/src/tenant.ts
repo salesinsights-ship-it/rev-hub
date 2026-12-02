@@ -2,7 +2,7 @@
 // that always adds `org_id = ?` itself (no database row-level security is needed for that).
 // Code outside this package cannot import drizzle or pg directly (see eslint.config.mjs),
 // so it cannot skip the filter. Cross-org tests in tenant.test.ts and the API tests prove it.
-import { and, count, eq, type SQL } from 'drizzle-orm';
+import { and, count, eq, sql, type SQL } from 'drizzle-orm';
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 import type { Db } from './client';
 import { organizations } from './schema';
@@ -40,6 +40,12 @@ export class TenantDb {
   async count<T extends OrgTable>(table: T, where?: SQL): Promise<number> {
     const [r] = await this.db.select({ n: count() }).from(table as PgTable).where(this.scope(table, where));
     return Number(r?.n ?? 0);
+  }
+
+  /** Inside a transaction: waits for, then holds until the transaction ends, a lock named by this org and `key`.
+   *  Two writers that take the same lock run one after the other (used to stop duplicate records racing in). */
+  async lock(key: string): Promise<void> {
+    await this.db.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${this.orgId + ':' + key}))`);
   }
 
   /** Runs fn inside one database transaction, still scoped to this org. */

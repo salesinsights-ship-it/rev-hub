@@ -168,7 +168,9 @@ export class RecordsController {
 
   @Post()
   async create(@Tenant() t: TenantDb, @Act() a: Actor, @Param('type') type: string, @Body() b: Row) {
-    return { id: await createRecord(t, a, keyOf(type), b) };
+    // allowDuplicate: the person saw the duplicate warning and chose "Create anyway".
+    const { allowDuplicate, ...input } = b ?? {};
+    return { id: await createRecord(t, a, keyOf(type), input, { allowDuplicate: allowDuplicate === true }) };
   }
 
   @Get(':id')

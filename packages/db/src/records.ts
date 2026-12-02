@@ -497,7 +497,11 @@ interface WriteOpts {
   /** The record's updatedAt as the person's screen last saw it. When given and the record has changed since, the save is
    *  refused with 409 instead of silently overwriting the newer change (optimistic concurrency, audit finding AUD-C1). */
   expectedUpdatedAt?: string;
+  /** The person saw the possible-duplicate warning and chose to create the record anyway. */
+  allowDuplicate?: boolean;
 }
+
+export const DUPLICATE_MOBILE = 'A contact with this mobile number already exists';
 
 export const STALE_MESSAGE = 'Someone else saved changes to this record after you opened it, so your changes were not saved. Copy anything you need, then reopen the record to see the latest version.';
 
@@ -525,6 +529,13 @@ export async function createRecord(t: TenantDb, actor: Actor, key: string, input
   const id = newId();
   const now = new Date();
   await t.transaction(async (tx) => {
+    // A contact with no email is identified by its mobile number. Two people adding the same one at the same moment
+    // must not both succeed (audit AUD-C3): the lock makes the second wait for the first, then see it.
+    if (def.key === 'contact' && data.mobile && !data.email && !opts.allowDuplicate) {
+      await tx.lock(`contact-mobile:${data.mobile}`);
+      const same = (await tx.select(contacts, and(eq(contacts.mobile, String(data.mobile)), isNull(contacts.deletedAt)) as SQL).limit(5)) as Row[];
+      if (same.length) throw conflict(DUPLICATE_MOBILE, { duplicates: same.map((r) => ({ id: r.id, title: def.title(r) })) });
+    }
     try {
       await tx.insert(def.table, { ...data, id, originalSource: data.originalSource ?? (opts.source === 'import' ? 'Import' : opts.source === 'api' ? 'API' : 'Manual'), createdBy: actor.userId, updatedBy: actor.userId, createdAt: now, updatedAt: now });
     } catch (e) { throw duplicateError(e, def.key); }
