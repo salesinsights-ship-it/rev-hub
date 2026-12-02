@@ -189,6 +189,19 @@ export class IntegrationsController {
     return { signingSecret };
   }
 
+  /**
+   * Incoming webhooks: a new address, for when the old one has leaked. The old address stops working at once
+   * (answers 404); the secret, settings and history stay.
+   */
+  @Can('integration', 'manage') @Post(':id/address') @HttpCode(200)
+  async newAddress(@Tenant() t: TenantDb, @Ctx() c: RequestContext, @Param('id') id: string) {
+    const integ = await loadIntegration(t, id);
+    if (integ.kind !== 'webhook_in') throw invalid('Only incoming webhooks have an address');
+    const publicKey = newSecret(24);
+    await updateIntegration(t, c.userId, id, { publicKey });
+    return { publicKey };
+  }
+
   @Can('integration', 'manage') @Post(':id/duplicate')
   async duplicate(@Tenant() t: TenantDb, @Ctx() c: RequestContext, @Param('id') id: string) {
     const integ = await loadIntegration(t, id);

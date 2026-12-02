@@ -8,7 +8,7 @@ import { Icon } from '@/components/icons';
 import { Alert, Badge, Button, Card, IconButton, PageHeader, Skeleton, useFeedback } from '@/components/ui';
 import { api } from '@/lib/client';
 import {
-  DEFAULT_INBOUND, ON_MATCH_LABEL, TRANSFORM_LABEL, hookUrl, suggestInbound,
+  DEFAULT_INBOUND, IN_CONTENT_LABEL, ON_MATCH_LABEL, TRANSFORM_LABEL, hookUrl, suggestInbound,
   type FieldMap, type InboundConfig, type Integration, type LastRequest, type OnMatch, type TargetField, type Transform, type TryResult,
 } from '@/lib/integrations';
 import '@/components/integrations.css';
@@ -42,7 +42,7 @@ export function ReceiveWizard({ id: initialId }: { id?: string }) {
     api<{ encryption: boolean }>('GET', '/integrations/setup').then((s) => setEncryption(s.encryption)).catch(() => {});
     if (!initialId) return;
     api<Integration>('GET', `/integrations/${initialId}`).then((x) => {
-      setName(x.name); setDescription(x.description ?? ''); setCfg({ ...DEFAULT_INBOUND, ...(x.config as unknown as InboundConfig) });
+      setName(x.name); setDescription(x.description ?? ''); setCfg({ ...DEFAULT_INBOUND, contentType: 'any', ...(x.config as unknown as Partial<InboundConfig>) });
       setPublicKey(x.publicKey ?? null); setHint(x.secretHints.signingSecret); setStatus(x.status); setLoaded(true);
     }).catch((e) => setError(e.message));
   }, [initialId]);
@@ -131,6 +131,18 @@ export function ReceiveWizard({ id: initialId }: { id?: string }) {
               <label className="field"><span>Integration name<span className="req">*</span></span><input className="input" maxLength={200} value={name} onChange={(e) => setName(e.target.value)} placeholder="For example: Website enquiry form" autoFocus /></label>
               <label className="field"><span>Description</span><input className="input" maxLength={2000} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional" /></label>
             </div>
+            <div className="form-grid">
+              <label className="field"><span>Expected HTTP method</span>
+                <select className="input" value={cfg.method} onChange={(e) => set({ method: e.target.value as InboundConfig['method'] })}><option>POST</option><option>PUT</option><option>PATCH</option></select>
+                <span className="hint">Requests with any other method are refused (405).</span>
+              </label>
+              <label className="field"><span>Expected content type</span>
+                <select className="input" value={cfg.contentType} onChange={(e) => set({ contentType: e.target.value as InboundConfig['contentType'] })}>
+                  {(Object.keys(IN_CONTENT_LABEL) as InboundConfig['contentType'][]).map((k) => <option key={k} value={k}>{IN_CONTENT_LABEL[k]}</option>)}
+                </select>
+                <span className="hint">Other types are refused (415). Up to 1 MB.</span>
+              </label>
+            </div>
             <fieldset className="cf-fieldset">
               <legend className="ci-legend">How the CRM checks each request comes from your system</legend>
               <label className="cf-check"><input type="radio" name="verify" checked={cfg.verification === 'hmac'} onChange={() => set({ verification: 'hmac' })} />
@@ -147,7 +159,7 @@ export function ReceiveWizard({ id: initialId }: { id?: string }) {
 
         {step === 1 && publicKey && (
           <div className="form">
-            <AddressBox publicKey={publicKey} />
+            <AddressBox publicKey={publicKey} method={cfg.method} />
             <p>Send one real request to this address from the other system. While this integration is a draft, requests are only recorded: nothing is added to the CRM. This page checks for it every few seconds.</p>
             <SenderHelp cfg={cfg} url={hookUrl(publicKey)} hint={hint} />
             {last ? (
@@ -186,6 +198,7 @@ export function ReceiveWizard({ id: initialId }: { id?: string }) {
             <p>{status === 'active' ? 'This integration is active. Saving keeps it running with the new settings.' : 'Activate to start creating and updating contacts from each request, or keep it as a draft.'}</p>
             <ul className="ci-summary">
               <li><span>Address</span><strong className="ci-break">{publicKey ? hookUrl(publicKey) : '-'}</strong></li>
+              <li><span>Accepts</span><strong>{cfg.method} · {IN_CONTENT_LABEL[cfg.contentType]}</strong></li>
               <li><span>Checked by</span><strong>{cfg.verification === 'hmac' ? 'Signature (X-CRM-Signature), within 5 minutes' : `Secret key in ${cfg.headerName}`}</strong></li>
               <li><span>Creates</span><strong>Contacts · {cfg.mappings.length} fields mapped</strong></li>
               <li><span>Existing contact</span><strong>{ON_MATCH_LABEL[cfg.onMatch]}</strong></li>
@@ -222,12 +235,12 @@ function guessRecordPath(last: LastRequest): string {
 }
 const guessEventId = (last: LastRequest) => last.fields.find((f) => /^(id|event_?id|eventId|submission_?id)$/i.test(f.path) && f.type !== 'object')?.path ?? '';
 
-export function AddressBox({ publicKey }: { publicKey: string }) {
+export function AddressBox({ publicKey, method = 'POST' }: { publicKey: string; method?: string }) {
   const { toast } = useFeedback();
   const url = hookUrl(publicKey);
   return (
     <div className="field">
-      <span>Address for the other system (POST)</span>
+      <span>Address for the other system ({method})</span>
       <span className="row"><code className="ci-code ci-grow">{url}</code><Button size="sm" onClick={async () => { await navigator.clipboard.writeText(url); toast('Address copied.'); }}>Copy</Button></span>
     </div>
   );
@@ -239,16 +252,16 @@ function SenderHelp({ cfg, url, hint }: { cfg: InboundConfig; url: string; hint?
 const body = JSON.stringify({ id: 'evt_123', email: 'asha@example.com', name: 'Asha Rao' });
 const t = Math.floor(Date.now() / 1000);
 const v1 = require('crypto').createHmac('sha256', SECRET).update(\`\${t}.\${body}\`).digest('hex');
-await fetch('${url}', { method: 'POST', body,
+await fetch('${url}', { method: '${cfg.method}', body,
   headers: { 'content-type': 'application/json', 'x-crm-signature': \`t=\${t},v1=\${v1}\` } });`
-    : `curl -X POST '${url}' \\
+    : `curl -X ${cfg.method} '${url}' \\
   -H 'content-type: application/json' \\
   -H '${cfg.headerName}: <SECRET>' \\
   -d '{"id":"evt_123","email":"asha@example.com","name":"Asha Rao"}'`;
   return (
     <details className="ci-details">
       <summary>How the other system sends it</summary>
-      <p className="muted small">JSON or form fields, up to 1 MB. The CRM answers 202 at once and saves the contact a moment later; a repeat of the same event (same id field, Idempotency-Key or X-Event-Id header, or identical body) is not processed twice.</p>
+      <p className="muted small">{IN_CONTENT_LABEL[cfg.contentType]}, up to 1 MB.{cfg.contentType === 'form' ? ' (The example sends JSON; send the same fields as form fields.)' : ''} The CRM answers 202 at once and saves the contact a moment later; a repeat of the same event (same id field, Idempotency-Key or X-Event-Id header, or identical body) is not processed twice.</p>
       <pre className="ci-pre">{node}</pre>
     </details>
   );

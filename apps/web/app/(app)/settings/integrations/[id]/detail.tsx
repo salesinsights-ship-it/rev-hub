@@ -5,7 +5,7 @@ import type { ReactNode } from 'react';
 import { Alert, Badge, Button, ButtonLink, Card, Dialog, PageHeader, Skeleton, useFeedback } from '@/components/ui';
 import { api } from '@/lib/client';
 import {
-  KIND_LABEL, ON_MATCH_LABEL, STATUS_TONE, fmtWhen, type EventInfo, type InboundConfig, type Integration, type TargetField, type TestResult, type TryResult,
+  IN_CONTENT_LABEL, KIND_LABEL, ON_MATCH_LABEL, STATUS_TONE, fmtWhen, type EventInfo, type InboundConfig, type Integration, type TargetField, type TestResult, type TryResult,
 } from '@/lib/integrations';
 import { ExecutionHistory, TestResultView } from '../parts';
 import { AddressBox, TryResultView } from '../receive-wizard';
@@ -86,6 +86,11 @@ export function IntegrationDetail({ id }: { id: string }) {
               run(async () => { const r = await api<{ signingSecret: string }>('POST', `/integrations/${id}/signing-secret`); setSecret(r.signingSecret); }, 'New signing secret made.');
             }
           }}>New signing secret</Button>
+          {incoming && <Button disabled={busy} onClick={async () => {
+            if (await confirm({ title: 'Make a new address?', body: 'The current address stops working at once (requests to it are refused). The secret, settings and history stay the same. Give the new address to the other system.', confirm: 'Make new address' })) {
+              run(() => api('POST', `/integrations/${id}/address`), 'New address made. Copy it from the summary above.');
+            }
+          }}>New address</Button>}
           {x.status !== 'draft' && <Button disabled={busy} onClick={() => setStatus('draft', 'Moved back to draft.')}>Back to draft</Button>}
           <Button variant="danger" disabled={busy} onClick={async () => {
             if (await confirm({ title: `Delete “${x.name}”?`, body: incoming ? 'Its address stops working at once, requests waiting to be processed are dropped and its secret is removed. Contacts it already made stay. This cannot be undone.' : 'Nothing more is sent, waiting retries are cancelled and its stored secrets are removed. This cannot be undone.', confirm: 'Delete', danger: true })) {
@@ -142,9 +147,10 @@ function InboundSummary({ x }: { x: Integration }) {
   return (
     <Card title="What it does" label="Settings summary">
       <div className="stack">
-        {x.publicKey && <AddressBox publicKey={x.publicKey} />}
+        {x.publicKey && <AddressBox publicKey={x.publicKey} method={c.method ?? 'POST'} />}
         <ul className="ci-summary">
           <li><span>Type</span><strong>{KIND_LABEL[x.kind]} · creates or updates contacts</strong></li>
+          <li><span>Accepts</span><strong>{c.method ?? 'POST'} · {IN_CONTENT_LABEL[c.contentType ?? 'any']}</strong></li>
           <li><span>Checked by</span><strong>{c.verification === 'hmac' ? 'Signature in X-CRM-Signature (within 5 minutes)' : `Secret key in the ${c.headerName} header`}{x.secretHints.signingSecret ? ` · secret ${x.secretHints.signingSecret}` : ''}</strong></li>
           <li><span>Fields</span><strong>{c.mappings?.length ? c.mappings.map((m) => `${label(m.target)} ← ${m.source !== undefined ? `${c.recordPath ? `${c.recordPath}.` : ''}${m.source}` : `“${m.value}”`}`).join(', ') : 'None mapped yet'}</strong></li>
           <li><span>Existing contact</span><strong>{ON_MATCH_LABEL[c.onMatch ?? 'fill']}</strong></li>

@@ -41,8 +41,10 @@ Off Vercel (the Windows copy or our own server) a timer in the API runs a pass e
 Settings > Custom integrations > **Receive a webhook** gives another system (a website form, an event tool, an LMS)
 a private address that creates or updates **contacts**:
 
-1. **Setup.** Name it and choose how requests are checked. The address is `https://<crm>/api/hooks/in/<random id>`
-   and a secret is shown once.
+1. **Setup.** Name it, choose the expected HTTP method (POST, PUT or PATCH; others answer 405), the expected content
+   type (JSON, form fields or either; others answer 415) and how requests are checked. The address is
+   `https://<crm>/api/hooks/in/<random id>` and a secret is shown once. **New signing secret** replaces the secret and
+   keeps the address; **New address** replaces the address (the old one answers 404 at once) and keeps the secret.
    - **Signature (default).** Header `X-CRM-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>" with
      the secret>`. Requests more than 5 minutes old are refused. This is the same scheme the CRM uses when it sends.
    - **Secret key in a header** for tools that cannot sign (Zapier, Make, Apps Script): the secret in the chosen

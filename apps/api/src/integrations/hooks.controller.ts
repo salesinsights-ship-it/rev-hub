@@ -1,6 +1,6 @@
 // The public address other systems send to: POST /api/hooks/in/<key>. No sign-in; every request must carry the
 // integration's signature or key. The reply is quick (202): the contact is made in the background.
-import { Controller, HttpException, Inject, Param, Post, Req, Res } from '@nestjs/common';
+import { All, Controller, HttpException, Inject, Param, Req, Res } from '@nestjs/common';
 import type { INestApplication } from '@nestjs/common';
 import express, { type Request, type Response } from 'express';
 import { TenantDb, enqueueJob, findByPublicKey, logExecution, updateExecution, type Db } from '@crm/db';
@@ -36,12 +36,14 @@ const fail = (status: number, error: string) => new HttpException({ error }, sta
 export class HooksController {
   constructor(@Inject(DB) private readonly db: Db, @Inject(SECRET_BOX) private readonly box: SecretBox | null, private readonly runner: IntegrationRunner) {}
 
-  @Public() @Post(':key')
+  @Public() @All(':key')
   async receive(@Param('key') key: string, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     if (!/^[A-Za-z0-9_-]{16,64}$/.test(key)) throw fail(404, 'Unknown webhook address');
     const integ = await findByPublicKey(this.db, key);
     if (!integ) throw fail(404, 'Unknown webhook address');
     if (integ.status === 'paused') { res.setHeader('Retry-After', '3600'); throw fail(503, 'This webhook is paused in the CRM'); }
+    const expected = (integ.config as { method?: string }).method ?? 'POST';
+    if (req.method !== expected) { res.setHeader('Allow', expected); throw fail(405, `This webhook expects ${expected} requests`); }
     if (overLimit(integ.id)) { res.setHeader('Retry-After', '60'); throw fail(429, 'Too many requests; try again in a minute'); }
     const t = new TenantDb(this.db, integ.orgId);
     const cfg = integ.config as unknown as WebhookInConfig;
@@ -49,7 +51,7 @@ export class HooksController {
     const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
     const secret = openSigning(this.box, integ);
     const headers = shownHeaders(req.headers, secret);
-    const base = { integrationId: integ.id, direction: 'in' as const, eventType: 'webhook.received', isTest: listening, method: 'POST', url: maskKey(key) };
+    const base = { integrationId: integ.id, direction: 'in' as const, eventType: 'webhook.received', isTest: listening, method: req.method, url: maskKey(key) };
 
     const check = verifyRequest(cfg, secret, req.headers, raw);
     if (!check.ok) {
@@ -59,7 +61,7 @@ export class HooksController {
     }
     const contentType = req.headers['content-type'] ?? null;
     const request = { headers, contentType, body: keptBody(raw) };
-    const parsed = parseBody(raw, contentType ?? undefined);
+    const parsed = parseBody(raw, contentType ?? undefined, cfg.contentType ?? 'any');
     if (!parsed.ok) {
       await logExecution(t, { ...base, request, responseStatus: parsed.status, status: 'failed', error: `Refused: ${parsed.error}` });
       throw fail(parsed.status, parsed.error);
