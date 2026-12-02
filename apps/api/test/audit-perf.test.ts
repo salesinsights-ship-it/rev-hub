@@ -7,7 +7,7 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 import { TenantDb, schema } from '@crm/db';
-import { loadSampleData } from '../../../packages/db/src/sample-data';
+import { join } from 'node:path';
 import { freshDatabase } from '@crm/db/src/test-db';
 import { sql } from 'drizzle-orm';
 import { AppModule } from '../src/app.module';
@@ -35,6 +35,9 @@ async function time(fn: () => Promise<{ text?: string; body?: unknown }>, runs =
 
 describe.skipIf(!process.env.AUDIT_PERF)('audit performance', () => {
   it('times the main screens at each data size', async () => {
+    // The sample-data loader is not part of @crm/db's public exports; load the built file (pnpm --filter @crm/db build).
+    const loaderPath = join(__dirname, '../../../packages/db/dist/sample-data.js');
+    const { loadSampleData } = (await import(loaderPath)) as { loadSampleData: (t: TenantDb, n: Record<string, number>) => Promise<unknown> };
     const out: Record<string, unknown>[] = [];
     for (const n of SIZES) {
       const env = await freshDatabase();

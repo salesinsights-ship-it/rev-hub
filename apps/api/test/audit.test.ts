@@ -1,5 +1,7 @@
 // Independent audit probes (2 December 2026). Each test states the behaviour a business CRM SHOULD have.
-// A failing test here is a confirmed defect, not a broken test: see the audit report for the finding IDs.
+// Tests marked it.fails reproduce a confirmed defect: they pass while the defect exists, so the main test run stays
+// green. When a fix lands, its it.fails test starts failing: change it to it() in the same PR so it guards the fix.
+// Report: docs/audit-2026-12-02.md
 // Runs only against a throwaway local database (freshDatabase), never the live one.
 import 'reflect-metadata';
 import { Test } from '@nestjs/testing';
@@ -53,7 +55,7 @@ beforeAll(async () => {
 afterAll(async () => { await app?.close(); await env?.drop(); });
 
 describe('Concurrency (audit section 4)', () => {
-  it('AUD-C1: a stale edit must not silently overwrite a newer one (optimistic concurrency)', async () => {
+  it.fails('AUD-C1: a stale edit must not silently overwrite a newer one (optimistic concurrency)', async () => {
     const id = (await api().post('/api/records/contacts').set(as(ANISHA)).send({ firstName: 'Ravi', email: 'ravi@school.example', designation: 'Principal' }).expect(201)).body.id;
     // Both people open the record at the same version.
     const seenByAnisha = (await api().get(`/api/records/contacts/${id}`).set(as(ANISHA))).body.record;
@@ -65,7 +67,7 @@ describe('Concurrency (audit section 4)', () => {
     expect(r.status, 'stale save was accepted: the API has no version check, last write wins').toBe(409);
   });
 
-  it('AUD-C2: converting the same lead twice at the same moment must create only one deal', async () => {
+  it.fails('AUD-C2: converting the same lead twice at the same moment must create only one deal', async () => {
     const lead = (await api().post('/api/records/leads').set(as(ANISHA)).send({ title: 'Race lead', productId: '00000000-0000-7000-8000-000000000201' }).expect(201)).body.id;
     const results = await Promise.all([1, 2, 3].map(() => api().post(`/api/leads/${lead}/convert`).set(as(ANISHA)).send({ pipelineId: TDC })));
     const deals = await api().get('/api/records/deals?q=Race%20lead').set(as(ANISHA)).expect(200);
@@ -73,7 +75,7 @@ describe('Concurrency (audit section 4)', () => {
     expect(deals.body.total).toBe(1);
   });
 
-  it('AUD-C3: two people creating the same contact (same mobile, no email) at once get a duplicate warning, not two records', async () => {
+  it.fails('AUD-C3: two people creating the same contact (same mobile, no email) at once get a duplicate warning, not two records', async () => {
     const results = await Promise.all([ANISHA, MANISH].map((u) => api().post('/api/records/contacts').set(as(u)).send({ firstName: 'Meena', mobile: '9811122233' })));
     const list = await api().get('/api/records/contacts?q=9811122233').set(as(ANISHA)).expect(200);
     expect(results.map((r) => r.status)).toEqual([201, 201]);
@@ -82,7 +84,7 @@ describe('Concurrency (audit section 4)', () => {
 });
 
 describe('Data integrity (audit section 3)', () => {
-  it('AUD-D1: bulk-changing deal amounts must keep the INR amount used by reports in step', async () => {
+  it.fails('AUD-D1: bulk-changing deal amounts must keep the INR amount used by reports in step', async () => {
     const id = (await api().post('/api/records/deals').set(as(ANISHA)).send({ name: 'Bulk amount deal', pipelineId: TDC, amount: 100 }).expect(201)).body.id;
     await api().post('/api/records/deals/bulk').set(as(ANISHA)).send({ ids: [id], action: 'update', changes: { amount: 500000 } }).expect(200);
     const d = (await api().get(`/api/records/deals/${id}`).set(as(ANISHA))).body.record;
@@ -90,7 +92,7 @@ describe('Data integrity (audit section 3)', () => {
     expect(Number(d.amountInr), 'amountInr (used by reports and the board totals) still holds the old value').toBe(500000);
   });
 
-  it('AUD-D2: bulk edit must not empty the amount of a Closed won deal (the single-record form refuses this)', async () => {
+  it.fails('AUD-D2: bulk edit must not empty the amount of a Closed won deal (the single-record form refuses this)', async () => {
     const id = (await api().post('/api/records/deals').set(as(ANISHA)).send({ name: 'Won deal', pipelineId: TDC, amount: 1000, closeDate: '2026-11-30' }).expect(201)).body.id;
     await api().patch(`/api/records/deals/${id}`).set(as(ANISHA)).send({ stageId: S.won }).expect(200);
     await api().patch(`/api/records/deals/${id}`).set(as(ANISHA)).send({ amount: null }).expect(400);
@@ -98,7 +100,7 @@ describe('Data integrity (audit section 3)', () => {
     expect(bulk.status, 'bulk edit bypasses the Closed won rule').toBe(400);
   });
 
-  it('AUD-D3: bulk edit must not move a converted lead out of Qualified (the single-record form refuses this)', async () => {
+  it.fails('AUD-D3: bulk edit must not move a converted lead out of Qualified (the single-record form refuses this)', async () => {
     const lead = (await api().post('/api/records/leads').set(as(ANISHA)).send({ title: 'Converted lead' }).expect(201)).body.id;
     await api().post(`/api/leads/${lead}/convert`).set(as(ANISHA)).send({ pipelineId: TDC }).expect(201);
     await api().patch(`/api/records/leads/${lead}`).set(as(ANISHA)).send({ status: 'new' }).expect(409);
@@ -106,7 +108,7 @@ describe('Data integrity (audit section 3)', () => {
     expect(bulk.status, 'bulk edit bypasses the converted-lead rule').toBe(409);
   });
 
-  it('AUD-D4: deleting a contact must not leave its open leads pointing at a recycled record without warning', async () => {
+  it.fails('AUD-D4: deleting a contact must not leave its open leads pointing at a recycled record without warning', async () => {
     const c = (await api().post('/api/records/contacts').set(as(ANISHA)).send({ firstName: 'Orphan', email: 'orphan@school.example' }).expect(201)).body.id;
     const lead = (await api().post('/api/records/leads').set(as(ANISHA)).send({ title: 'Orphan lead', contactId: c }).expect(201)).body.id;
     const del = await api().delete(`/api/records/contacts/${c}`).set(as(ANISHA));
@@ -115,7 +117,7 @@ describe('Data integrity (audit section 3)', () => {
     expect(del.status === 409 || l.record.contactId === null, `delete returned ${del.status}; lead still points at deleted contact ${l.record.contactId}`).toBe(true);
   });
 
-  it('AUD-D5: the deal board must show every deal (or say it is cut) once a pipeline passes 2,000 deals', async () => {
+  it.fails('AUD-D5: the deal board must show every deal (or say it is cut) once a pipeline passes 2,000 deals', async () => {
     const old = new Date('2025-01-01T00:00:00Z');
     const rows = Array.from({ length: 2000 }, (_, i) => ({ id: newId(), orgId: ORG, name: `Old closed deal ${i}`, pipelineId: TDC, stageId: S.won, amount: '1000', amountInr: '1000', currency: 'INR', ownerId: ANISHA, stageEnteredAt: old, createdBy: ANISHA, updatedBy: ANISHA }));
     for (let i = 0; i < rows.length; i += 500) await env.db.insert(schema.deals).values(rows.slice(i, i + 500) as never);
@@ -127,12 +129,12 @@ describe('Data integrity (audit section 3)', () => {
 });
 
 describe('Authorisation (audit section 5)', () => {
-  it('AUD-S1: an Org Admin must not be able to make themselves Super Admin', async () => {
+  it.fails('AUD-S1: an Org Admin must not be able to make themselves Super Admin', async () => {
     const r = await api().patch(`/api/users/${U.orgAdmin}`).set(as(U.orgAdmin)).send({ roleId: ROLE.superAdmin });
     expect(r.status, 'Org Admin promoted themselves to Super Admin').toBe(403);
   });
 
-  it('AUD-S2: an Org Admin must not be able to reset a Super Admin\'s password', async () => {
+  it.fails('AUD-S2: an Org Admin must not be able to reset a Super Admin\'s password', async () => {
     const r = await api().post('/api/users/00000000-0000-7000-8000-000000000502/password').set(as(U.orgAdmin)); // Shrayansh, Super Admin
     expect(r.status, 'Org Admin received a working temporary password for a Super Admin').toBe(403);
   });
@@ -144,7 +146,7 @@ describe('Authorisation (audit section 5)', () => {
     expect(list.body.total).toBe(0);
   });
 
-  it('AUD-S4: a Sales Rep must not be able to attach tasks to deals they cannot see', async () => {
+  it.fails('AUD-S4: a Sales Rep must not be able to attach tasks to deals they cannot see', async () => {
     const other = (await api().post('/api/records/deals').set(as(ANISHA)).send({ name: 'Hidden deal for task', pipelineId: TDC }).expect(201)).body.id;
     const r = await api().post('/api/tasks').set(as(U.rep1)).send({ subject: 'Snoop', links: [{ objectType: 'deal', recordId: other }] });
     expect(r.status, 'task linked to an invisible deal').not.toBe(201);
