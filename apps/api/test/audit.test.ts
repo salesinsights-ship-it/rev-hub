@@ -127,7 +127,7 @@ describe('Data integrity (audit section 3)', () => {
     expect(del.status === 409 || l.record.contactId === null, `delete returned ${del.status}; lead still points at deleted contact ${l.record.contactId}`).toBe(true);
   });
 
-  it.fails('AUD-D5: the deal board must show every deal (or say it is cut) once a pipeline passes 2,000 deals', async () => {
+  it('AUD-D5: the deal board must show every deal (or say it is cut) once a pipeline passes 2,000 deals', async () => {
     const old = new Date('2025-01-01T00:00:00Z');
     const rows = Array.from({ length: 2000 }, (_, i) => ({ id: newId(), orgId: ORG, name: `Old closed deal ${i}`, pipelineId: TDC, stageId: S.won, amount: '1000', amountInr: '1000', currency: 'INR', ownerId: ANISHA, stageEnteredAt: old, createdBy: ANISHA, updatedBy: ANISHA }));
     for (let i = 0; i < rows.length; i += 500) await env.db.insert(schema.deals).values(rows.slice(i, i + 500) as never);
@@ -135,6 +135,10 @@ describe('Data integrity (audit section 3)', () => {
     const board = (await api().get(`/api/pipelines/${TDC}/board`).set(as(ANISHA)).expect(200)).body;
     const ids = board.stages.flatMap((st: { deals: { id: string }[] }) => st.deals.map((d) => d.id));
     expect(ids.includes(fresh), `board returned ${ids.length} deals and silently left out today's new deal`).toBe(true);
+    const won = board.stages.find((st: { id: string }) => st.id === S.won);
+    expect(won.count, 'the column says how many deals it holds in all').toBeGreaterThanOrEqual(2000);
+    expect(won.more, 'and how many are not shown as cards').toBe(won.count - won.deals.length);
+    expect(won.total, 'the column total covers every deal, not only the cards').toBeGreaterThanOrEqual(2_000_000);
   });
 });
 
