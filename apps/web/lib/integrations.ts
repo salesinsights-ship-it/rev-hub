@@ -13,14 +13,14 @@ export interface WebhookConfig {
 }
 export interface Integration {
   id: string; kind: 'webhook_out' | 'webhook_in' | 'api'; name: string; description: string | null; status: 'draft' | 'active' | 'paused';
-  config: WebhookConfig; secretHints: Record<string, string>; hasSecrets: boolean; lastExecutedAt: string | null;
+  config: WebhookConfig; secretHints: Record<string, string>; hasSecrets: boolean; publicKey?: string | null; lastExecutedAt: string | null;
   successCount: number; failureCount: number; createdBy: string | null; createdAt: string; updatedAt: string;
 }
 export interface Execution {
   id: string; integrationId: string; jobId: number | null; direction: 'out' | 'in'; eventType: string | null; eventId: number | null; isTest: boolean;
   method: string | null; url: string | null; responseStatus: number | null; durationMs: number | null; attempt: number;
   status: 'pending' | 'processing' | 'success' | 'failed' | 'retrying' | 'abandoned'; error: string | null; createdAt: string; finishedAt: string | null;
-  request?: { headers?: Record<string, string>; body?: unknown } | null; response?: { headers?: Record<string, string>; body?: string; truncated?: boolean } | null;
+  request?: { headers?: Record<string, string>; body?: unknown } | null; response?: { headers?: Record<string, string>; body?: string; truncated?: boolean; summary?: string; recordId?: string; action?: string } | null;
 }
 export interface TestResult {
   ok: boolean; status: number | null; error: string | null; durationMs: number; executionId: string; eventType: string; isTestData: boolean;
@@ -131,3 +131,52 @@ export function suggestRows(event: EventInfo | undefined): MapRow[] {
 }
 
 export const fmtWhen = (s: string | null) => (s ? new Date(s).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : 'Never');
+
+// ---------------------------------------------------------------- incoming webhooks
+
+export type Transform = 'none' | 'trim' | 'lower' | 'upper' | 'title' | 'first_word' | 'after_first_word' | 'digits' | 'date';
+export const TRANSFORM_LABEL: Record<Transform, string> = {
+  none: 'As sent', trim: 'Remove extra spaces', lower: 'lowercase', upper: 'UPPERCASE', title: 'Capitalise Each Word',
+  first_word: 'First word (first name)', after_first_word: 'All but the first word (last name)', digits: 'Digits only', date: 'Date (YYYY-MM-DD)',
+};
+export interface FieldMap { target: string; source?: string; value?: string; transform?: Transform; fallback?: string }
+export type OnMatch = 'fill' | 'update' | 'skip' | 'create';
+export interface InboundConfig {
+  verification: 'hmac' | 'header_key'; headerName: string; object: 'contact'; recordPath: string; eventIdPath: string;
+  mappings: FieldMap[]; onMatch: OnMatch; ownerId: string | null;
+}
+export const DEFAULT_INBOUND: InboundConfig = { verification: 'hmac', headerName: 'X-Webhook-Key', object: 'contact', recordPath: '', eventIdPath: '', mappings: [], onMatch: 'fill', ownerId: null };
+export interface TargetField { name: string; label: string; type: string; values: string[] | null }
+export interface DetectedField { path: string; type: 'text' | 'number' | 'boolean' | 'object' | 'list' | 'empty'; sample: unknown }
+export interface LastRequest { executionId: string; receivedAt: string; isTest: boolean; body: unknown; fields: DetectedField[] }
+export interface TryResult {
+  executionId: string; receivedAt: string; recordFound: boolean; input: Record<string, unknown>; problem: string | null;
+  match: { id: string; title: string; by: string } | null; action: 'create' | 'fill' | 'update' | 'skip' | 'fail';
+}
+export const ON_MATCH_LABEL: Record<OnMatch, string> = {
+  fill: 'Fill in only the empty fields (never overwrite)', update: 'Update the contact with the new values', skip: 'Leave it unchanged', create: 'Always create a new contact',
+};
+
+/** The receiving address, as other systems must call it (through the web address, which forwards /api). */
+export const hookUrl = (publicKey: string) => `${typeof window === 'undefined' ? '' : window.location.origin}/api/hooks/in/${publicKey}`;
+
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+/** Suggests a mapping from the request's field names (email, name, phone...). */
+export function suggestInbound(fields: DetectedField[], recordPath: string, targets: TargetField[]): FieldMap[] {
+  const prefix = recordPath ? `${recordPath}.` : '';
+  const leaves = fields.filter((f) => f.path.startsWith(prefix) && f.type !== 'object' && f.type !== 'list' && !f.path.slice(prefix.length).includes('.')).map((f) => f.path.slice(prefix.length));
+  const find = (...re: RegExp[]) => leaves.find((l) => re.some((r) => r.test(norm(l))));
+  const out: FieldMap[] = [];
+  const add = (target: string, source: string | undefined, transform: Transform = 'none') => { if (source && targets.some((t) => t.name === target) && !out.some((m) => m.target === target)) out.push({ target, source, transform }); };
+  add('email', find(/^e?mail/, /email/), 'lower');
+  const first = find(/^first/, /^fname$/, /^given/);
+  const last = find(/^last/, /^lname$/, /^surname/, /^family/);
+  if (first) add('firstName', first, 'trim');
+  if (last) add('lastName', last, 'trim');
+  if (!first && !last) { const full = find(/^(full)?name$/, /fullname/, /^name/); add('firstName', full, 'first_word'); add('lastName', full, 'after_first_word'); }
+  add('mobile', find(/mobile/, /whatsapp/, /^cell/));
+  add('phone', find(/^phone/, /telephone/, /^tel$/, /contactnumber/));
+  add('designation', find(/designation/, /jobtitle/, /^role$/));
+  for (const t of targets.filter((x) => x.name.startsWith('props.'))) add(t.name, leaves.find((l) => norm(l) === norm(t.name.slice(6)) || norm(l) === norm(t.label.replace(/\(custom field\)/, ''))));
+  return out;
+}

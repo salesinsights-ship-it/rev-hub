@@ -4,8 +4,11 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Alert, Badge, Button, ButtonLink, Card, Dialog, PageHeader, Skeleton, useFeedback } from '@/components/ui';
 import { api } from '@/lib/client';
-import { KIND_LABEL, STATUS_TONE, fmtWhen, type EventInfo, type Integration, type TestResult } from '@/lib/integrations';
+import {
+  KIND_LABEL, ON_MATCH_LABEL, STATUS_TONE, fmtWhen, type EventInfo, type InboundConfig, type Integration, type TargetField, type TestResult, type TryResult,
+} from '@/lib/integrations';
 import { ExecutionHistory, TestResultView } from '../parts';
+import { AddressBox, TryResultView } from '../receive-wizard';
 
 const STATUS_LABEL = { draft: 'Draft', active: 'Active', paused: 'Paused' } as const;
 const AUTH_LABEL: Record<string, string> = { none: 'None', bearer: 'Bearer token', api_key: 'API key', basic: 'Basic authentication', oauth2: 'OAuth 2.0' };
@@ -36,6 +39,7 @@ export function IntegrationDetail({ id }: { id: string }) {
 
   if (!x) return <Card>{error ? <Alert onRetry={load}>{error}</Alert> : <div className="stack-sm">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} height={32} />)}</div>}</Card>;
   const c = x.config;
+  const incoming = x.kind === 'webhook_in';
   const setStatus = (status: Integration['status'], done: string) => run(() => api('POST', `/integrations/${id}/status`, { status }), done);
 
   return (
@@ -43,19 +47,20 @@ export function IntegrationDetail({ id }: { id: string }) {
       <PageHeaderWithBack x={x} actions={
         <>
           <ButtonLink icon="edit" href={`/settings/integrations/${id}/edit`}>Edit</ButtonLink>
-          <Button disabled={busy} onClick={() => setTesting(true)}>Send a test</Button>
+          <Button disabled={busy} onClick={() => setTesting(true)}>{incoming ? 'Try the mapping' : 'Send a test'}</Button>
           {x.status === 'active'
-            ? <Button disabled={busy} onClick={() => setStatus('paused', 'Paused. Nothing more is sent until you activate it again.')}>Pause</Button>
-            : <Button variant="primary" disabled={busy} onClick={() => setStatus('active', 'Active. It sends from the next matching change.')}>Activate</Button>}
+            ? <Button disabled={busy} onClick={() => setStatus('paused', incoming ? 'Paused. Requests are refused (503) until you activate it again.' : 'Paused. Nothing more is sent until you activate it again.')}>Pause</Button>
+            : <Button variant="primary" disabled={busy} onClick={() => setStatus('active', incoming ? 'Active. Each request now creates or updates a contact.' : 'Active. It sends from the next matching change.')}>Activate</Button>}
         </>
       } />
       {error && <Alert onRetry={load}>{error}</Alert>}
       {secret && (
         <Alert tone="info">
-          <span className="stack-sm"><span>New signing secret, shown only now. The old one has stopped working, so update the other system.</span><code className="ci-code">{secret}</code></span>
+          <span className="stack-sm"><span>New secret, shown only now. The old one has stopped working, so update the other system.</span><code className="ci-code">{secret}</code></span>
         </Alert>
       )}
 
+      {incoming ? <InboundSummary x={x} /> : (
       <Card title="What it does" label="Settings summary">
         <ul className="ci-summary">
           <li><span>Type</span><strong>{KIND_LABEL[x.kind]}</strong></li>
@@ -67,7 +72,7 @@ export function IntegrationDetail({ id }: { id: string }) {
           <li><span>Retries</span><strong>Up to {c.retry?.maxAttempts} attempts, waiting longer each time</strong></li>
           <li><span>Last run</span><strong>{fmtWhen(x.lastExecutedAt)} · {x.successCount} successful, {x.failureCount} failed</strong></li>
         </ul>
-      </Card>
+      </Card>)}
 
       <Card title="History" label="History of this integration">
         <ExecutionHistory integrationId={id} refreshKey={refresh} onChanged={load} />
@@ -77,13 +82,13 @@ export function IntegrationDetail({ id }: { id: string }) {
         <div className="form-actions">
           <Button disabled={busy} onClick={() => run(async () => { const r = await api<{ id: string }>('POST', `/integrations/${id}/duplicate`); router.push(`/settings/integrations/${r.id}/edit`); }, 'Copied as a draft. Its signing secret is new: use New signing secret on the copy to see it.')}>Duplicate</Button>
           <Button disabled={busy} onClick={async () => {
-            if (await confirm({ title: 'Make a new signing secret?', body: 'The current secret stops working at once. The other system must be given the new one to keep checking signatures.', confirm: 'Make new secret' })) {
+            if (await confirm({ title: 'Make a new signing secret?', body: incoming ? 'The current secret stops working at once: requests signed (or sent) with it are refused until the other system has the new one.' : 'The current secret stops working at once. The other system must be given the new one to keep checking signatures.', confirm: 'Make new secret' })) {
               run(async () => { const r = await api<{ signingSecret: string }>('POST', `/integrations/${id}/signing-secret`); setSecret(r.signingSecret); }, 'New signing secret made.');
             }
           }}>New signing secret</Button>
           {x.status !== 'draft' && <Button disabled={busy} onClick={() => setStatus('draft', 'Moved back to draft.')}>Back to draft</Button>}
           <Button variant="danger" disabled={busy} onClick={async () => {
-            if (await confirm({ title: `Delete “${x.name}”?`, body: 'Nothing more is sent, waiting retries are cancelled and its stored secrets are removed. This cannot be undone.', confirm: 'Delete', danger: true })) {
+            if (await confirm({ title: `Delete “${x.name}”?`, body: incoming ? 'Its address stops working at once, requests waiting to be processed are dropped and its secret is removed. Contacts it already made stay. This cannot be undone.' : 'Nothing more is sent, waiting retries are cancelled and its stored secrets are removed. This cannot be undone.', confirm: 'Delete', danger: true })) {
               setBusy(true);
               try { await api('DELETE', `/integrations/${id}`); toast('Integration deleted.'); router.replace('/settings/integrations'); } catch (e) { toast((e as Error).message, 'danger'); setBusy(false); }
             }
@@ -91,7 +96,7 @@ export function IntegrationDetail({ id }: { id: string }) {
         </div>
       </Card>
 
-      {testing && <TestDialog x={x} onClose={() => setTesting(false)} onDone={() => { load(); setRefresh((n) => n + 1); }} />}
+      {testing && (incoming ? <TryDialog x={x} onClose={() => setTesting(false)} /> : <TestDialog x={x} onClose={() => setTesting(false)} onDone={() => { load(); setRefresh((n) => n + 1); }} />)}
     </>
   );
 }
@@ -125,6 +130,44 @@ function TestDialog({ x, onClose, onDone }: { x: Integration; onClose: () => voi
         {error && <Alert>{error}</Alert>}
         {r && <TestResultView r={r} />}
       </div>
+    </Dialog>
+  );
+}
+
+function InboundSummary({ x }: { x: Integration }) {
+  const c = x.config as unknown as InboundConfig;
+  const [targets, setTargets] = useState<TargetField[]>([]);
+  useEffect(() => { api<TargetField[]>('GET', '/integrations/inbound/fields').then(setTargets).catch(() => {}); }, []);
+  const label = (n: string) => targets.find((t) => t.name === n)?.label ?? n;
+  return (
+    <Card title="What it does" label="Settings summary">
+      <div className="stack">
+        {x.publicKey && <AddressBox publicKey={x.publicKey} />}
+        <ul className="ci-summary">
+          <li><span>Type</span><strong>{KIND_LABEL[x.kind]} · creates or updates contacts</strong></li>
+          <li><span>Checked by</span><strong>{c.verification === 'hmac' ? 'Signature in X-CRM-Signature (within 5 minutes)' : `Secret key in the ${c.headerName} header`}{x.secretHints.signingSecret ? ` · secret ${x.secretHints.signingSecret}` : ''}</strong></li>
+          <li><span>Fields</span><strong>{c.mappings?.length ? c.mappings.map((m) => `${label(m.target)} ← ${m.source !== undefined ? `${c.recordPath ? `${c.recordPath}.` : ''}${m.source}` : `“${m.value}”`}`).join(', ') : 'None mapped yet'}</strong></li>
+          <li><span>Existing contact</span><strong>{ON_MATCH_LABEL[c.onMatch ?? 'fill']}</strong></li>
+          <li><span>Last request</span><strong>{fmtWhen(x.lastExecutedAt)} · {x.successCount} processed, {x.failureCount} failed</strong></li>
+        </ul>
+      </div>
+    </Card>
+  );
+}
+
+function TryDialog({ x, onClose }: { x: Integration; onClose: () => void }) {
+  const [r, setR] = useState<TryResult | null>(null);
+  const [error, setError] = useState('');
+  const [targets, setTargets] = useState<TargetField[]>([]);
+  useEffect(() => {
+    api<TargetField[]>('GET', '/integrations/inbound/fields').then(setTargets).catch(() => {});
+    api<TryResult>('POST', `/integrations/${x.id}/test`, {}).then(setR).catch((e) => setError((e as Error).message));
+  }, [x.id]);
+  return (
+    <Dialog wide title="Try the mapping" onClose={onClose} description="Runs the saved mapping on the last request received and shows what would happen. Nothing is saved.">
+      {error && <Alert>{error}</Alert>}
+      {!r && !error && <Skeleton height={80} />}
+      {r && <TryResultView r={r} label={(n) => targets.find((t) => t.name === n)?.label ?? n} />}
     </Dialog>
   );
 }

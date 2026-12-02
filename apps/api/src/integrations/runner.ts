@@ -16,6 +16,7 @@ import type { SafeHttp } from './safe-http';
 import type { SecretBox } from './secrets';
 import { DB } from '../tokens';
 import { DELIVER, deliveryHandler, matchEvents } from './webhook-out';
+import { RECEIVE, receiveHandler } from './webhook-in';
 
 export const INTEGRATION_HTTP = Symbol('INTEGRATION_HTTP');
 export const SECRET_BOX = Symbol('SECRET_BOX');
@@ -44,6 +45,8 @@ export class IntegrationRunner {
     // Feature 1: outgoing webhooks.
     this.onEvents(matchEvents);
     this.handle(DELIVER, deliveryHandler());
+    // Feature 2: incoming webhooks (requests are queued by HooksController).
+    this.handle(RECEIVE, receiveHandler());
   }
 
   handle(kind: string, fn: JobHandler) { this.handlers.set(kind, fn); return this; }
