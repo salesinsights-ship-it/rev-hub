@@ -15,6 +15,7 @@ import {
 } from './schema';
 import type { TenantDb } from './tenant';
 import { writeAudit } from './users';
+import { eventsForChange, recordEvents } from './integrations/events';
 
 export const IMPORT_MAX_ROWS = 100_000;
 const MATCH_ON: Record<string, string[]> = { contact: ['id', 'email'], school_branch: ['id', 'websiteDomain'], school_group: ['id', 'name'], lead: ['id'], deal: ['id'] };
@@ -183,6 +184,7 @@ async function runImport(t: TenantDb, actor: Actor, importId: string, def: Objec
       try {
         await t.transaction(async (tx) => {
           await tx.insert(def.table, batch.map((b) => b.data));
+          await recordEvents(tx, batch.flatMap((b) => eventsForChange(def.key, 'created', null, b.data, 'import', actor.userId)));
           if (def.key === 'deal') await tx.insert(dealStageHistory, batch.map((b) => ({ id: newId(), dealId: b.data.id, pipelineId: b.data.pipelineId, toStageId: b.data.stageId, enteredAt: now, changedBy: actor.userId })));
         });
         created += batch.length;
@@ -191,6 +193,7 @@ async function runImport(t: TenantDb, actor: Actor, importId: string, def: Objec
           try {
             await t.transaction(async (tx) => {
               await tx.insert(def.table, b.data);
+              await recordEvents(tx, eventsForChange(def.key, 'created', null, b.data, 'import', actor.userId));
               if (def.key === 'deal') await tx.insert(dealStageHistory, { id: newId(), dealId: b.data.id, pipelineId: b.data.pipelineId, toStageId: b.data.stageId, enteredAt: now, changedBy: actor.userId });
             });
             created++;

@@ -8,6 +8,7 @@ import { AppModule } from './app.module';
 import { createAuth } from './auth';
 import { loadConfig } from './config';
 import { issueFirstAdminPasswords } from './first-admin';
+import { IntegrationRunner } from './integrations/runner';
 import { betterAuthHasher } from './passwords';
 import type { SessionReader } from './tokens';
 
@@ -47,6 +48,11 @@ async function main() {
   app.enableShutdownHooks();
   await (cfg.host ? app.listen(cfg.port, cfg.host) : app.listen(cfg.port));
   console.log(`API listening on :${cfg.port}`);
+  // Off Vercel (Windows copy, own server) a timer replaces Vercel Cron for integration retries.
+  if (!process.env.VERCEL) {
+    const runner = app.get(IntegrationRunner);
+    setInterval(() => { void runner.runIfNeeded().catch((e) => console.error('Integration pass failed:', e)); }, 30_000).unref();
+  }
   if (!cfg.googleClientId) console.warn('Google sign-in is not set up yet (GOOGLE_CLIENT_ID is empty). Email and password sign-in works; see docs/password-sign-in.md and docs/google-sign-in.md.');
 }
 
