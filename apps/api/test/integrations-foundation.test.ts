@@ -295,9 +295,11 @@ describe('events, jobs and the integrations API', () => {
     [j] = await env.db.select().from(schema.integrationJobs).where(eq(schema.integrationJobs.id, id));
     expect(j).toMatchObject({ status: 'dead', attempts: 2 });
     // Retry now (admin) puts it back with fresh attempts.
+    // (The request itself starts a pass straight after replying, so wait for that pass instead of racing it.)
     await srv().post(`/api/integrations/jobs/${id}/retry`).set(as(ANISHA, SURAASA)).expect(202);
+    await runner.runPass();
     [j] = await env.db.select().from(schema.integrationJobs).where(eq(schema.integrationJobs.id, id));
-    expect(j).toMatchObject({ status: 'pending', attempts: 0 });
+    expect(j).toMatchObject({ status: 'retrying', attempts: 1, lastError: 'attempt 3 failed' });
     // Another org cannot touch it.
     await srv().post(`/api/integrations/jobs/${id}/retry`).set(as(OTHER_USER, OTHER)).expect((r) => expect([403, 404]).toContain(r.status));
   });
