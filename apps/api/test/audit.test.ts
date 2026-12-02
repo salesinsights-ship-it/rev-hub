@@ -94,7 +94,7 @@ describe('Concurrency (audit section 4)', () => {
 });
 
 describe('Data integrity (audit section 3)', () => {
-  it.fails('AUD-D1: bulk-changing deal amounts must keep the INR amount used by reports in step', async () => {
+  it('AUD-D1: bulk-changing deal amounts must keep the INR amount used by reports in step', async () => {
     const id = (await api().post('/api/records/deals').set(as(ANISHA)).send({ name: 'Bulk amount deal', pipelineId: TDC, amount: 100 }).expect(201)).body.id;
     await api().post('/api/records/deals/bulk').set(as(ANISHA)).send({ ids: [id], action: 'update', changes: { amount: 500000 } }).expect(200);
     const d = (await api().get(`/api/records/deals/${id}`).set(as(ANISHA))).body.record;
@@ -102,7 +102,7 @@ describe('Data integrity (audit section 3)', () => {
     expect(Number(d.amountInr), 'amountInr (used by reports and the board totals) still holds the old value').toBe(500000);
   });
 
-  it.fails('AUD-D2: bulk edit must not empty the amount of a Closed won deal (the single-record form refuses this)', async () => {
+  it('AUD-D2: bulk edit must not empty the amount of a Closed won deal (the single-record form refuses this)', async () => {
     const id = (await api().post('/api/records/deals').set(as(ANISHA)).send({ name: 'Won deal', pipelineId: TDC, amount: 1000, closeDate: '2026-11-30' }).expect(201)).body.id;
     await api().patch(`/api/records/deals/${id}`).set(as(ANISHA)).send({ stageId: S.won }).expect(200);
     await api().patch(`/api/records/deals/${id}`).set(as(ANISHA)).send({ amount: null }).expect(400);
@@ -110,7 +110,7 @@ describe('Data integrity (audit section 3)', () => {
     expect(bulk.status, 'bulk edit bypasses the Closed won rule').toBe(400);
   });
 
-  it.fails('AUD-D3: bulk edit must not move a converted lead out of Qualified (the single-record form refuses this)', async () => {
+  it('AUD-D3: bulk edit must not move a converted lead out of Qualified (the single-record form refuses this)', async () => {
     const lead = (await api().post('/api/records/leads').set(as(ANISHA)).send({ title: 'Converted lead' }).expect(201)).body.id;
     await api().post(`/api/leads/${lead}/convert`).set(as(ANISHA)).send({ pipelineId: TDC }).expect(201);
     await api().patch(`/api/records/leads/${lead}`).set(as(ANISHA)).send({ status: 'new' }).expect(409);
