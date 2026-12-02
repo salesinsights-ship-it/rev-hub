@@ -7,7 +7,7 @@ import { createDb } from '@crm/db';
 import { AppModule } from './app.module';
 import { createAuth } from './auth';
 import { loadConfig } from './config';
-import { issueFirstAdminPassword } from './first-admin';
+import { issueFirstAdminPasswords } from './first-admin';
 import { betterAuthHasher } from './passwords';
 import type { SessionReader } from './tokens';
 
@@ -30,8 +30,8 @@ async function main() {
 
   // Body parsing is off so Better Auth can read its own request bodies; Nest re-enables JSON for /api.
   const hasher = await betterAuthHasher();
-  // First-admin setup: while nobody has chosen a password yet, one Super Admin gets a temporary password in this log.
-  await issueFirstAdminPassword(db, hasher, cfg.firstAdminEmail).catch((e) => console.error('First-admin setup failed:', e));
+  // First-admin setup: while nobody has chosen a password yet, the first admins get temporary passwords in this log.
+  await issueFirstAdminPasswords(db, hasher, cfg.firstAdminEmails).catch((e) => console.error('First-admin setup failed:', e));
 
   const app = await NestFactory.create<NestExpressApplication>(AppModule.create(db, sessions, hasher), { bodyParser: false });
   const server = app.getHttpAdapter().getInstance();

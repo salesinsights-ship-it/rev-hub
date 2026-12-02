@@ -11,35 +11,37 @@ The rules are the same for both: only suraasa.com addresses, only people an admi
 themselves up, and anyone switched off cannot get in. Each person keeps their role and sees only their own
 organisation's data.
 
-## The very first sign-in (first admin)
+## The very first sign-in (first admins)
 
-A new database has admins already added (Anisha, Shrayansh and Manish), but nobody has a password. So the first
-time the CRM's API starts, it makes a **temporary password** for one Super Admin and writes it **only** in the API's
+A new database has admins already added, but nobody has a password. So when the CRM's API starts and nobody has
+chosen a password yet, it makes a **temporary password** for each first admin and writes it **only** in the API's
 log. Nobody else sees it: it is not in the code, the chat or any email.
 
-1. Decide who the first admin is.
-   - Do nothing, and it is the first Super Admin by email address: **anisha.behera@suraasa.com**.
-   - Or, to be the first admin yourself: in Vercel open the **api** project → **Settings → Environment Variables**,
-     add `FIRST_ADMIN_EMAIL` = your suraasa.com address (Production), save, then **Deployments → ⋯ → Redeploy**.
-     If that address is not in the CRM yet, it is added as a Super Admin.
-2. Open `https://web-rho-one-73.vercel.app/api/health` once. That starts the API. It should say
+The first admins are **Shrayansh Sood (shrayansh.sood@suraasa.com)** and **Manish Pandey (manish@suraasa.com)**,
+both Super Admins. To use different people, in Vercel open the **api** project → **Settings → Environment
+Variables**, add `FIRST_ADMIN_EMAIL` with one or more suraasa.com addresses separated by commas (Production), save,
+then **Deployments → ⋯ → Redeploy**. Each address is made a Super Admin, and added if it is not in the CRM yet.
+This only matters before anyone has chosen a password.
+
+1. Open `https://web-rho-one-73.vercel.app/api/health` once. That starts the API. It should say
    `{"ok":true,"db":true}`.
-3. In Vercel open the **api** project → **Logs**. Search for `FIRST ADMIN`. You will see:
+2. In Vercel open the **api** project → **Logs**. Search for `FIRST ADMIN`. There is one block per first admin:
 
    ```
    ==================== FIRST ADMIN SIGN-IN ====================
-     Email:              anisha.behera@suraasa.com
+     Email:              manish@suraasa.com
      Temporary password: abcd-efgh-jkmn-pqrs
    ```
 
-4. Open the CRM, type that email and temporary password under **Sign in with email**, and click
-   **Sign in with email**.
-5. The CRM asks you to **choose your own password** (at least 10 characters) before anything else opens. After that
-   the temporary password stops working and the log message never appears again.
+3. Give each admin their own block in person or on a call (not by email or chat). They open the CRM, type their
+   email and temporary password under **Sign in with email**, and click **Sign in with email**.
+4. The CRM asks them to **choose their own password** (at least 10 characters) before anything else opens. As soon
+   as one admin has done that, the log messages stop for good; that admin can then give anyone else a password
+   from the users page (below).
 
 If you cannot find the message (Vercel keeps logs only for a short time on the free plan), wait 15 minutes, then
-**Redeploy** the api project and repeat steps 2 and 3: a fresh temporary password is made and the old one stops
-working. This keeps happening until the first admin has signed in with one.
+**Redeploy** the api project and repeat steps 1 and 2: a fresh temporary password is made for any first admin who
+has not signed in with theirs yet, and their old one stops working.
 
 ## Adding people and forgotten passwords
 

@@ -106,7 +106,7 @@ host other than localhost, so it cannot touch the live database.
 | `STAGING_HOST` | Host name of the optional staging copy | No | No | `.env` |
 | `BETTER_AUTH_SECRET` | Signs session cookies; 32+ random characters, different per environment | Yes | Yes | `.env` |
 | `GOOGLE_CLIENT_ID` | Google OAuth client for sign-in; while unset, only email-and-password sign-in works | For Google sign-in | No | `.env` |
-| `FIRST_ADMIN_EMAIL` | Who gets the first-admin temporary password (`docs/password-sign-in.md`); default: first Super Admin by email | No | No | `.env` |
+| `FIRST_ADMIN_EMAIL` | Who gets first-admin temporary passwords, comma-separated (`docs/password-sign-in.md`); default: Shrayansh and Manish | No | No | `.env` |
 | `GOOGLE_CLIENT_SECRET` | Google OAuth client secret | For Google sign-in | Yes | `.env` |
 | `GOOGLE_HOSTED_DOMAIN` | Shows only `suraasa.com` accounts on Google's picker (the server still checks) | Recommended | No | `.env` |
 | `API_INTERNAL_URL` | How the website's server reaches the API (`http://api:4000` in Docker; the API project's address on Vercel) | Yes | No | `deploy/docker-compose.*.yml`; Vercel website project |

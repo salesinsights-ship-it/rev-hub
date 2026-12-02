@@ -1,6 +1,6 @@
 // Browser check of email-and-password sign-in, through the real sign-in page (no session shortcuts).
 //
-//   E2E_FIRST_ADMIN_EMAIL=anisha.behera@suraasa.com E2E_FIRST_ADMIN_PASSWORD=<from the API log> node e2e/password-sign-in.mjs
+//   E2E_FIRST_ADMIN_EMAIL=manish@suraasa.com E2E_FIRST_ADMIN_PASSWORD=<from the API log> node e2e/password-sign-in.mjs
 //
 // Run it on a fresh local database right after the API first starts and prints "FIRST ADMIN SIGN-IN".
 // It signs in as that admin, chooses a password, gives a sales rep a temporary password from the users page,

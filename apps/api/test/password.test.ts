@@ -6,17 +6,19 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { FIRST_ADMIN_REISSUE_MS, ensureFirstAdmin, newId, passwordProblem, schema, temporaryPassword } from '@crm/db';
+import { FIRST_ADMIN_REISSUE_MS, ensureFirstAdmins, newId, passwordProblem, schema, temporaryPassword } from '@crm/db';
 import { freshDatabase } from '@crm/db/src/test-db';
 import { AppModule } from '../src/app.module';
 import { createAuth, type Auth } from '../src/auth';
-import { issueFirstAdminPassword } from '../src/first-admin';
+import { issueFirstAdminPasswords } from '../src/first-admin';
 import { betterAuthHasher, type Hasher } from '../src/passwords';
 import type { SessionReader } from '../src/tokens';
 
 const SURAASA = '00000000-0000-7000-8000-000000000001';
 const ANISHA = '00000000-0000-7000-8000-000000000501';
+const SHRAYANSH = '00000000-0000-7000-8000-000000000502';
 const MANISH = '00000000-0000-7000-8000-000000000503';
+const SUPER_ADMIN_ROLE = '00000000-0000-7000-8000-000000000401';
 const REP_ROLE = '00000000-0000-7000-8000-000000000405';
 const OTHER = '00000000-0000-7000-8000-0000000000fe';
 const OTHER_USER = '00000000-0000-7000-8000-0000000009fe';
@@ -78,43 +80,42 @@ describe('password rules', () => {
 });
 
 describe('first-admin setup', () => {
-  let first = '';
-  it('gives the first Super Admin (by email) a temporary password and prints it', async () => {
+  const pw: Record<string, string> = {};
+  const one = (rs: Awaited<ReturnType<typeof ensureFirstAdmins>>, email: string) => rs.find((r) => 'email' in r && r.email === email);
+  it('gives Shrayansh and Manish each a temporary password and prints them', async () => {
     const lines: string[] = [];
-    const r = await issueFirstAdminPassword(env.db, hasher, undefined, (m) => lines.push(m));
-    expect(r).toMatchObject({ action: 'issued', email: 'anisha.behera@suraasa.com' });
-    first = (r as { password: string }).password;
-    expect(lines.join('\n')).toContain(first);
-    expect((await userRow(ANISHA)).mustChangePassword).toBe(true);
+    const rs = await issueFirstAdminPasswords(env.db, hasher, undefined, (m) => lines.push(m));
+    expect(rs.map((r) => [r.action, 'email' in r ? r.email : ''])).toEqual([['issued', 'shrayansh.sood@suraasa.com'], ['issued', 'manish@suraasa.com']]);
+    for (const r of rs) if (r.action === 'issued') pw[r.email] = r.password;
+    expect(pw['shrayansh.sood@suraasa.com']).not.toEqual(pw['manish@suraasa.com']);
+    expect(lines.join('\n')).toContain(pw['manish@suraasa.com']);
+    expect((await userRow(SHRAYANSH)).mustChangePassword).toBe(true);
+    expect((await userRow(MANISH)).mustChangePassword).toBe(true);
+    expect((await userRow(ANISHA)).mustChangePassword).toBe(false); // not a first admin
   });
   it('stores only a scrypt hash, never the password', async () => {
-    const [acct] = await env.db.select().from(schema.authAccounts).where(and(eq(schema.authAccounts.userId, ANISHA), eq(schema.authAccounts.providerId, 'credential')));
+    const [acct] = await env.db.select().from(schema.authAccounts).where(and(eq(schema.authAccounts.userId, MANISH), eq(schema.authAccounts.providerId, 'credential')));
     expect(acct.password).toBeTruthy();
-    expect(acct.password).not.toContain(first);
+    expect(acct.password).not.toContain(pw['manish@suraasa.com']);
     expect(acct.password).toMatch(/^[0-9a-f]+:[0-9a-f]+$/); // Better Auth's scrypt format, salt:key
-    const audit = await env.db.select().from(schema.auditLog).where(eq(schema.auditLog.recordId, ANISHA));
-    expect(JSON.stringify(audit)).not.toContain(first);
+    const audit = await env.db.select().from(schema.auditLog).where(eq(schema.auditLog.recordId, MANISH));
+    expect(JSON.stringify(audit)).not.toContain(pw['manish@suraasa.com']);
   });
-  it('a second start within 15 minutes keeps the same password', async () => {
-    const r = await ensureFirstAdmin(env.db, { hash: hasher.hash });
-    expect(r.action).toBe('recently_issued');
-    expect((await signIn('anisha.behera@suraasa.com', first)).status).toBe(200);
+  it('a second start within 15 minutes keeps the same passwords', async () => {
+    const rs = await ensureFirstAdmins(env.db, { hash: hasher.hash });
+    expect(rs.every((r) => r.action === 'recently_issued')).toBe(true);
+    expect((await signIn('shrayansh.sood@suraasa.com', pw['shrayansh.sood@suraasa.com'])).status).toBe(200);
   });
-  it('a start after 15 minutes, before anyone used it, issues a fresh one', async () => {
-    // Undo the sign-in above, so it counts as never used.
-    await env.db.update(schema.users).set({ lastLoginAt: null }).where(eq(schema.users.id, ANISHA));
+  it('after 15 minutes, a password nobody used is replaced; one already used is kept', async () => {
     const later = new Date(Date.now() + FIRST_ADMIN_REISSUE_MS + 60_000);
-    const r = await ensureFirstAdmin(env.db, { hash: hasher.hash, now: later });
-    expect(r.action).toBe('issued');
-    const fresh = (r as { password: string }).password;
-    expect((await signIn('anisha.behera@suraasa.com', first)).status).toBe(401);
-    expect((await signIn('anisha.behera@suraasa.com', fresh)).status).toBe(200);
-    first = fresh;
-  });
-  it('once the admin has signed in with it, restarts leave it alone', async () => {
-    const later = new Date(Date.now() + 2 * FIRST_ADMIN_REISSUE_MS);
-    expect((await ensureFirstAdmin(env.db, { hash: hasher.hash, now: later })).action).toBe('not_needed');
-    expect((await signIn('anisha.behera@suraasa.com', first)).status).toBe(200);
+    const rs = await ensureFirstAdmins(env.db, { hash: hasher.hash, now: later });
+    expect(one(rs, 'shrayansh.sood@suraasa.com')?.action).toBe('in_use');
+    const m = one(rs, 'manish@suraasa.com');
+    expect(m?.action).toBe('issued');
+    expect((await signIn('manish@suraasa.com', pw['manish@suraasa.com'])).status).toBe(401);
+    pw['manish@suraasa.com'] = (m as { password: string }).password;
+    expect((await signIn('manish@suraasa.com', pw['manish@suraasa.com'])).status).toBe(200);
+    expect((await signIn('shrayansh.sood@suraasa.com', pw['shrayansh.sood@suraasa.com'])).status).toBe(200);
   });
 });
 
@@ -123,28 +124,36 @@ describe('first-admin setup on a fresh database, FIRST_ADMIN_EMAIL', () => {
   beforeAll(async () => { env2 = await freshDatabase(); });
   afterAll(async () => { await env2?.drop(); });
   it('refuses an address outside the allowed domains', async () => {
-    const r = await ensureFirstAdmin(env2.db, { email: 'someone@gmail.com', hash: hasher.hash });
-    expect(r).toMatchObject({ action: 'problem' });
+    const rs = await ensureFirstAdmins(env2.db, { emails: ['someone@gmail.com'], hash: hasher.hash });
+    expect(rs).toMatchObject([{ action: 'problem' }]);
   });
-  it('adds a new suraasa.com address as a Super Admin and gives them the password', async () => {
-    const r = await ensureFirstAdmin(env2.db, { email: 'Sales.Desk@suraasa.com', hash: hasher.hash });
-    expect(r).toMatchObject({ action: 'issued', email: 'sales.desk@suraasa.com' });
+  it('adds a new suraasa.com address as a Super Admin, and makes an existing user a Super Admin', async () => {
+    const rs = await ensureFirstAdmins(env2.db, { emails: ['Sales.Desk@suraasa.com', 'anisha.behera@suraasa.com'], hash: hasher.hash });
+    expect(rs.map((r) => r.action)).toEqual(['issued', 'issued']);
     const [u] = await env2.db.select().from(schema.users).where(eq(schema.users.email, 'sales.desk@suraasa.com'));
     expect(u).toMatchObject({ orgId: SURAASA, mustChangePassword: true, name: 'Sales Desk' });
     const [ur] = await env2.db.select().from(schema.userRoles).where(eq(schema.userRoles.userId, u.id));
-    expect(ur.roleId).toBe('00000000-0000-7000-8000-000000000401'); // Super Admin
+    expect(ur.roleId).toBe(SUPER_ADMIN_ROLE);
   });
-  it('after the admin chooses their own password, setup never runs again', async () => {
+  it('a first admin who was not a Super Admin is promoted', async () => {
+    const id = newId();
+    await env2.db.insert(schema.users).values({ id, orgId: SURAASA, email: 'promote.me@suraasa.com', name: 'Promote Me', status: 'invited' });
+    await env2.db.insert(schema.userRoles).values({ orgId: SURAASA, userId: id, roleId: REP_ROLE });
+    await ensureFirstAdmins(env2.db, { emails: ['promote.me@suraasa.com'], hash: hasher.hash });
+    const [ur] = await env2.db.select().from(schema.userRoles).where(eq(schema.userRoles.userId, id));
+    expect(ur.roleId).toBe(SUPER_ADMIN_ROLE);
+  });
+  it('after anyone chooses their own password, setup never runs again', async () => {
     const [u] = await env2.db.select().from(schema.users).where(eq(schema.users.email, 'sales.desk@suraasa.com'));
     await env2.db.update(schema.users).set({ mustChangePassword: false }).where(eq(schema.users.id, u.id));
-    const r = await ensureFirstAdmin(env2.db, { hash: hasher.hash, now: new Date(Date.now() + 9e9) });
-    expect(r.action).toBe('not_needed');
+    const rs = await ensureFirstAdmins(env2.db, { hash: hasher.hash, now: new Date(Date.now() + 9e9) });
+    expect(rs).toEqual([{ action: 'not_needed' }]);
   });
 });
 
 describe('Better Auth email sign-in', () => {
   it('a wrong password or unknown email is refused the same way', async () => {
-    expect((await signIn('anisha.behera@suraasa.com', 'not-the-password')).status).toBe(401);
+    expect((await signIn('manish@suraasa.com', 'not-the-password')).status).toBe(401);
     expect((await signIn('nobody@suraasa.com', 'whatever-password')).status).toBe(401);
   });
   it('nobody can sign themselves up', async () => {
@@ -156,10 +165,10 @@ describe('Better Auth email sign-in', () => {
     expect(await env.db.select().from(schema.users).where(eq(schema.users.email, 'newbie@suraasa.com'))).toHaveLength(0);
   });
   it('a successful sign-in gives a session cookie carrying the org', async () => {
-    const r = await signIn('anisha.behera@suraasa.com', (await adminTemp(ANISHA)));
+    const r = await signIn('manish@suraasa.com', (await adminTemp(MANISH)));
     expect(r.status).toBe(200);
     expect(r.cookie).toMatch(/better-auth\.session_token=/);
-    const sessions = await env.db.select().from(schema.authSessions).where(eq(schema.authSessions.userId, ANISHA));
+    const sessions = await env.db.select().from(schema.authSessions).where(eq(schema.authSessions.userId, MANISH));
     expect(sessions.every((s) => s.orgId === SURAASA)).toBe(true);
   });
   it('a switched-off person cannot sign in even with the right password', async () => {
@@ -175,8 +184,8 @@ describe('Better Auth email sign-in', () => {
 
 /** Directly gives someone a temporary password (as the users page does), returning it. */
 async function adminTemp(userId: string) {
-  // Manish is a Super Admin who is not on a temporary password.
-  const r = await request(app.getHttpServer()).post(`/api/users/${userId}/password`).set(as(MANISH)).expect(200);
+  // Anisha is a Super Admin who is not on a temporary password.
+  const r = await request(app.getHttpServer()).post(`/api/users/${userId}/password`).set(as(ANISHA)).expect(200);
   return r.body.password as string;
 }
 
@@ -206,11 +215,11 @@ describe('temporary passwords from the users page', () => {
   });
   it('a sales rep cannot give anyone a password', async () => {
     await env.db.update(schema.users).set({ mustChangePassword: false }).where(eq(schema.users.id, rep));
-    await request(app.getHttpServer()).post(`/api/users/${MANISH}/password`).set(as(rep)).expect(403);
+    await request(app.getHttpServer()).post(`/api/users/${ANISHA}/password`).set(as(rep)).expect(403);
   });
   it('an admin cannot reset their own password here, nor touch another organisation', async () => {
-    await request(app.getHttpServer()).post(`/api/users/${MANISH}/password`).set(as(MANISH)).expect(400);
-    await request(app.getHttpServer()).post(`/api/users/${OTHER_USER}/password`).set(as(MANISH)).expect(404);
+    await request(app.getHttpServer()).post(`/api/users/${ANISHA}/password`).set(as(ANISHA)).expect(400);
+    await request(app.getHttpServer()).post(`/api/users/${OTHER_USER}/password`).set(as(ANISHA)).expect(404);
   });
 });
 

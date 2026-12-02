@@ -6,7 +6,7 @@ export interface Config {
   googleClientId?: string;    // unset until the Workspace admin creates the Google sign-in app
   googleClientSecret?: string;
   googleHostedDomain?: string; // shows only suraasa.com accounts on Google's picker (the server still checks)
-  firstAdminEmail?: string;   // FIRST_ADMIN_EMAIL: who gets the first-admin temporary password (docs/password-sign-in.md)
+  firstAdminEmails?: string[]; // FIRST_ADMIN_EMAIL (comma-separated): who gets first-admin temporary passwords (docs/password-sign-in.md)
   port: number;
   host?: string;              // e.g. 127.0.0.1 to answer only on this computer (local setup); default: all addresses
 }
@@ -27,7 +27,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     // has created the sign-in app). The CRM still starts; the sign-in page explains what is missing.
     ...googleSettings(env),
     googleHostedDomain: env.GOOGLE_HOSTED_DOMAIN || undefined,
-    firstAdminEmail: env.FIRST_ADMIN_EMAIL?.trim() || undefined,
+    firstAdminEmails: env.FIRST_ADMIN_EMAIL?.split(',').map((e) => e.trim()).filter(Boolean) || undefined,
     port: Number(env.PORT ?? 4000),
     host: env.HOST || undefined,
   };

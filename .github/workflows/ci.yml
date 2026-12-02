@@ -112,8 +112,8 @@ jobs:
       # Runs first: it signs in with the first-admin temporary password the API printed when it started.
       - name: Email and password sign-in, in the browser
         run: |
-          export E2E_FIRST_ADMIN_EMAIL=anisha.behera@suraasa.com
-          export E2E_FIRST_ADMIN_PASSWORD=$(grep "Temporary password:" api.log | awk '{print $3}')
+          export E2E_FIRST_ADMIN_EMAIL=manish@suraasa.com
+          export E2E_FIRST_ADMIN_PASSWORD=$(grep -A1 "Email: *manish@suraasa.com" api.log | grep "Temporary password:" | awk '{print $3}')
           node e2e/password-sign-in.mjs
       - run: pnpm e2e
       - if: failure()
