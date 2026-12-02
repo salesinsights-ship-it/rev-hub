@@ -28,9 +28,15 @@ async function main() {
     },
   };
 
-  // Body parsing is off so Better Auth can read its own request bodies; Nest re-enables JSON for /api.
   const hasher = await betterAuthHasher();
 
+  // First-admin setup: while nobody has chosen a password yet, the first admins get temporary passwords in this log.
+  // Started here but not awaited. On Vercel, listen() must happen promptly or the file is not treated as a server,
+  // and code placed after `await app.listen()` never runs there; this step talks to the database, which can take
+  // seconds while Neon wakes up.
+  void issueFirstAdminPasswords(db, hasher, cfg.firstAdminEmails).catch((e) => console.error('First-admin setup failed:', e));
+
+  // Body parsing is off so Better Auth can read its own request bodies; Nest re-enables JSON for /api.
   const app = await NestFactory.create<NestExpressApplication>(AppModule.create(db, sessions, hasher), { bodyParser: false });
   const server = app.getHttpAdapter().getInstance();
   server.all('/api/auth/*splat', toNodeHandler(auth));
@@ -41,10 +47,6 @@ async function main() {
   app.enableShutdownHooks();
   await (cfg.host ? app.listen(cfg.port, cfg.host) : app.listen(cfg.port));
   console.log(`API listening on :${cfg.port}`);
-  // First-admin setup: while nobody has chosen a password yet, the first admins get temporary passwords in this log.
-  // It runs after listen() on purpose: Vercel only treats this file as a server if listen() happens promptly at
-  // start-up, and this step talks to the database (which can take seconds while Neon wakes up).
-  void issueFirstAdminPasswords(db, hasher, cfg.firstAdminEmails).catch((e) => console.error('First-admin setup failed:', e));
   if (!cfg.googleClientId) console.warn('Google sign-in is not set up yet (GOOGLE_CLIENT_ID is empty). Email and password sign-in works; see docs/password-sign-in.md and docs/google-sign-in.md.');
 }
 
