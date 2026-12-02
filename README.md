@@ -81,8 +81,8 @@ pnpm --filter @crm/api build && pnpm --filter @crm/api start   # API on :4000 (r
 pnpm --filter @crm/web dev                                     # website on :3000, forwards /api to :4000
 ```
 
-Google sign-in needs a real OAuth client (`docs/google-sign-in.md`). Without one the CRM still starts and its sign-in page
-says Google is not set up; "Browser checks" below shows how the tests sign in without Google.
+Google sign-in needs a real OAuth client (`docs/google-sign-in.md`). Without one the CRM still starts and people sign in
+with their email and a password instead (`docs/password-sign-in.md`, including how the very first admin gets in).
 
 ### Sample data (local only)
 
@@ -105,8 +105,9 @@ host other than localhost, so it cannot touch the live database.
 | `CRM_HOST` | Host name Caddy serves and gets a free HTTPS certificate for | Live only | No | `.env` (read by Docker Compose) |
 | `STAGING_HOST` | Host name of the optional staging copy | No | No | `.env` |
 | `BETTER_AUTH_SECRET` | Signs session cookies; 32+ random characters, different per environment | Yes | Yes | `.env` |
-| `GOOGLE_CLIENT_ID` | Google OAuth client for sign-in; while unset, the CRM runs but nobody can sign in | To sign in | No | `.env` |
-| `GOOGLE_CLIENT_SECRET` | Google OAuth client secret | To sign in | Yes | `.env` |
+| `GOOGLE_CLIENT_ID` | Google OAuth client for sign-in; while unset, only email-and-password sign-in works | For Google sign-in | No | `.env` |
+| `FIRST_ADMIN_EMAIL` | Who gets the first-admin temporary password (`docs/password-sign-in.md`); default: first Super Admin by email | No | No | `.env` |
+| `GOOGLE_CLIENT_SECRET` | Google OAuth client secret | For Google sign-in | Yes | `.env` |
 | `GOOGLE_HOSTED_DOMAIN` | Shows only `suraasa.com` accounts on Google's picker (the server still checks) | Recommended | No | `.env` |
 | `API_INTERNAL_URL` | How the website's server reaches the API (`http://api:4000` in Docker; the API project's address on Vercel) | Yes | No | `deploy/docker-compose.*.yml`; Vercel website project |
 | `PORT` | API port | No (4000) | No | `.env` |

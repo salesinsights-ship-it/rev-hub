@@ -58,6 +58,7 @@ export function AppShell({ isAdmin, name, role, canImport, children }: { isAdmin
               <span className="avatar" aria-hidden>{initials(name)}</span>
               <span className="who"><span>{name}</span><small>{role ?? 'No role yet'}</small></span>
             </div>
+            <Link href="/change-password" className="nav-link"><Icon name="key" size={18} /><span>Change password</span></Link>
             <button type="button" className="nav-link nav-button" onClick={async () => { await authClient.signOut(); router.replace('/sign-in'); }}>
               <Icon name="logout" size={18} /><span>Sign out</span>
             </button>

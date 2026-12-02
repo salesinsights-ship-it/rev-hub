@@ -1,7 +1,7 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { Db } from './client';
 import { TenantDb } from './tenant';
-import { organizations, roles, userRoles, users, loginEvents, auditLog } from './schema';
+import { authAccounts, organizations, roles, userRoles, users, loginEvents, auditLog } from './schema';
 
 export type SignInCheck =
   | { ok: true; userId: string; orgId: string }
@@ -43,7 +43,7 @@ export async function writeAudit(t: TenantDb, entry: { actorType: 'user' | 'api_
   await t.insert(auditLog, entry);
 }
 
-export interface Me { id: string; orgId: string; email: string; name: string; image: string | null; status: string; role: string | null }
+export interface Me { id: string; orgId: string; email: string; name: string; image: string | null; status: string; role: string | null; mustChangePassword: boolean; hasPassword: boolean }
 
 /** The signed-in user with their role, within their own org only. */
 export async function getMe(t: TenantDb, userId: string): Promise<Me | null> {
@@ -51,7 +51,11 @@ export async function getMe(t: TenantDb, userId: string): Promise<Me | null> {
   if (!u) return null;
   const [ur] = await t.select(userRoles, eq(userRoles.userId, userId)).limit(1);
   const [r] = ur ? await t.select(roles, eq(roles.id, ur.roleId)).limit(1) : [];
-  return { id: u.id, orgId: u.orgId, email: u.email, name: u.name, image: u.image ?? null, status: u.status, role: r?.name ?? null };
+  const [pw] = await t.select(authAccounts, and(eq(authAccounts.userId, userId), eq(authAccounts.providerId, 'credential'))).limit(1);
+  return {
+    id: u.id, orgId: u.orgId, email: u.email, name: u.name, image: u.image ?? null, status: u.status, role: r?.name ?? null,
+    mustChangePassword: u.mustChangePassword, hasPassword: !!pw?.password,
+  };
 }
 
 /** Everyone in the caller's org (admin screen). */

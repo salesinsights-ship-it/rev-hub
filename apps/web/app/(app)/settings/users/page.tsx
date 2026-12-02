@@ -19,6 +19,8 @@ export default function UsersPage() {
   const [error, setError] = useState('');
   const { toast } = useFeedback();
   const [leaving, setLeaving] = useState<User | null>(null);
+  const [resetting, setResetting] = useState<User | null>(null);
+  const [issued, setIssued] = useState<{ user: User; password: string } | null>(null);
   const load = async () => {
     const [u, r, t] = await Promise.all([api<User[]>('GET', '/users'), api<Role[]>('GET', '/roles'), api<Team[]>('GET', '/teams')]);
     setUsers(u); setRoles(r); setTeams(t); resetLookups();
@@ -29,14 +31,14 @@ export default function UsersPage() {
   if (me && !isAdminRole(me.role)) return <Card><EmptyState icon="users" title="Only CRM admins can see this page" /></Card>;
   return (
     <>
-      <PageHeader title="Users and teams" description="People sign in with their Suraasa Google account. Add them here first; anyone not added cannot get in." />
+      <PageHeader title="Users and teams" description="Add people here first; anyone not added cannot get in. They sign in with their Suraasa Google account, or with a temporary password you give them here." />
       {error && <Alert onRetry={() => load().catch((e) => setError(e.message))}>{error}</Alert>}
 
       <Card title="Add a person">
       <form className="toolbar" onSubmit={(e) => {
         e.preventDefault();
         const f = new FormData(e.currentTarget); const form = e.currentTarget;
-        run(() => api('POST', '/users', { name: f.get('name'), email: f.get('email'), roleId: f.get('roleId'), teamIds: f.get('teamId') ? [f.get('teamId')] : [] }), `${f.get('name')} can now sign in with Google.`).then(() => form.reset());
+        run(() => api('POST', '/users', { name: f.get('name'), email: f.get('email'), roleId: f.get('roleId'), teamIds: f.get('teamId') ? [f.get('teamId')] : [] }), `${f.get('name')} is added. Use “Set password” in their row to let them sign in with email.`).then(() => form.reset());
       }}>
         <input className="input grow" name="name" placeholder="Full name" required aria-label="Full name" />
         <input className="input grow" name="email" type="email" placeholder="name@suraasa.com" required aria-label="Work email" pattern=".+@suraasa\.com" title="Use a suraasa.com address" />
@@ -72,7 +74,12 @@ export default function UsersPage() {
                 <td>
                   {u.status === 'deactivated'
                     ? <button className="link-btn" onClick={() => run(() => api('POST', `/users/${u.id}/reactivate`), `${u.name} can sign in again.`)}>Switch back on</button>
-                    : u.id !== me?.id && <button className="link-btn danger" onClick={() => setLeaving(u)}>Switch off</button>}
+                    : u.id !== me?.id && (
+                      <span className="row-actions">
+                        <button className="link-btn" onClick={() => setResetting(u)}>Set password</button>
+                        <button className="link-btn danger" onClick={() => setLeaving(u)}>Switch off</button>
+                      </span>
+                    )}
                 </td>
               </tr>
             ))}
@@ -90,6 +97,33 @@ export default function UsersPage() {
         </form>
         </div>
       </Card>
+
+      {resetting && (
+        <Dialog title={`Give ${resetting.name} a temporary password?`} description="Use this for someone new, or someone who has forgotten their password. Any password they had stops working and they are signed out. They must choose their own password when they sign in." onClose={() => setResetting(null)}>
+          <div className="form-actions">
+            <Button variant="primary" icon="key" onClick={async () => {
+              const u = resetting;
+              setResetting(null);
+              try { const r = await api<{ password: string }>('POST', `/users/${u.id}/password`); setIssued({ user: u, password: r.password }); }
+              catch (e) { toast((e as Error).message, 'danger'); }
+            }}>Make temporary password</Button>
+            <Button onClick={() => setResetting(null)}>Cancel</Button>
+          </div>
+        </Dialog>
+      )}
+
+      {issued && (
+        <Dialog title={`Temporary password for ${issued.user.name}`} description="This is shown only once. Give it to them in person or on a call, not by email or chat. They sign in with their email and this password, then choose their own." onClose={() => setIssued(null)}>
+          <div className="stack">
+            <p className="muted small">Email: <strong>{issued.user.email}</strong></p>
+            <div className="temp-password" aria-label="Temporary password">{issued.password}</div>
+            <div className="form-actions">
+              <Button variant="primary" onClick={() => { navigator.clipboard?.writeText(issued.password).then(() => toast('Copied.'), () => {}); }}>Copy</Button>
+              <Button onClick={() => setIssued(null)}>Done</Button>
+            </div>
+          </div>
+        </Dialog>
+      )}
 
       {leaving && (
         <Dialog title={`Switch off ${leaving.name}?`} description="They are signed out at once and cannot sign in again. You can switch them back on later." onClose={() => setLeaving(null)}>

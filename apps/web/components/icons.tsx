@@ -35,6 +35,7 @@ const P: Record<string, string> = {
   mail: 'M3 5h18v14H3zM3 7l9 6 9-6',
   keyboard: 'M2 6h20v12H2zM6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10',
   sidebar: 'M3 3h18v18H3zM9 3v18',
+  key: 'M15 7a2 2 0 0 1 2 2M15 3a6 6 0 1 1-5.3 8.8L3 18.5V21h3v-2h2v-2h2l1.2-1.2A6 6 0 0 1 15 3z',
   eye: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
 };
 
