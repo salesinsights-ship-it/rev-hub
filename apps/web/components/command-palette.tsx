@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, qs } from '@/lib/client';
 import { OBJECTS, type Row } from '@/lib/objects';
 import { Icon, type IconName } from './icons';
-import { Dialog, Kbd } from './ui';
+import { Dialog, Kbd, Skeleton } from './ui';
 
 export const OBJECT_ICON: Record<string, IconName> = { contact: 'contact', school_branch: 'branch', school_group: 'group', lead: 'lead', deal: 'deal' };
 
@@ -100,10 +100,9 @@ export function CommandPalette({ onClose, isAdmin }: { onClose: () => void; isAd
               else if (e.key === 'Enter') { e.preventDefault(); go(items[sel]); }
               else if (e.key === 'Escape') { e.preventDefault(); onClose(); }
             }} />
-          {loading && <span className="spinner" aria-label="Searching" />}
         </div>
         <ul id="palette-list" ref={listRef} className="palette-list" role="listbox" aria-label="Results">
-          {items.length === 0 && <li className="empty"><strong>No matches</strong><p>Try a name, email, phone number or school.</p></li>}
+          {items.length === 0 && !loading && <li className="empty"><strong>No matches</strong><p>Try a name, email, phone number or school.</p></li>}
           {items.map((h, i) => {
             const head = h.group !== lastGroup ? <li key={`g-${h.group}`} className="palette-group" role="presentation">{h.group}</li> : null;
             lastGroup = h.group;
@@ -113,6 +112,7 @@ export function CommandPalette({ onClose, isAdmin }: { onClose: () => void; isAd
               </li>
             )];
           })}
+          {loading && <li className="palette-loading" role="presentation"><span className="sr-only">Searching…</span>{[70, 55, 62].map((w) => <span key={w} className="palette-skeleton"><Skeleton width={16} height={16} /><Skeleton width={`${w}%`} height={14} /></span>)}</li>}
         </ul>
         <div className="palette-foot"><span><Kbd>↑</Kbd> <Kbd>↓</Kbd> move</span><span><Kbd>Enter</Kbd> open</span><span><Kbd>Esc</Kbd> close</span></div>
       </div>

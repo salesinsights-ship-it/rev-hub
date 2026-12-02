@@ -4,6 +4,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { CommandPalette, ShortcutHelp, useShortcuts } from '@/components/command-palette';
 import { Icon, type IconName } from '@/components/icons';
+import { ThemeToggle } from '@/components/theme';
 import { FeedbackProvider, IconButton, Kbd } from '@/components/ui';
 import { authClient } from '@/lib/auth-client';
 
@@ -18,23 +19,20 @@ const LATER: [string, IconName][] = [['Segments', 'pipeline'], ['Reports', 'boar
 
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
 
-/** The app frame: sidebar, top bar with search, command palette, keyboard shortcuts, toasts. */
+/** The app frame: sidebar (an icon rail that opens on hover; a drawer on phones), top bar with search, command palette, keyboard shortcuts, toasts. */
 export function AppShell({ isAdmin, name, role, canImport, children }: { isAdmin: boolean; name: string; role: string | null; canImport: boolean; children: ReactNode }) {
   const path = usePathname();
   const router = useRouter();
-  const [collapsed, setCollapsed] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [palette, setPalette] = useState(false);
   const [help, setHelp] = useState(false);
 
-  useEffect(() => { try { setCollapsed(localStorage.getItem('crm.sidebar') === 'collapsed'); } catch { /* storage off */ } }, []);
   useEffect(() => { setNavOpen(false); }, [path]);
-  const toggleCollapsed = () => setCollapsed((c) => { try { localStorage.setItem('crm.sidebar', c ? 'open' : 'collapsed'); } catch { /* storage off */ } return !c; });
   useShortcuts({ openPalette: () => setPalette(true), openHelp: () => setHelp(true) });
 
   const active = (href: string) => (href === '/' ? path === '/' : path.startsWith(href) || (href === '/deals/board' && path.startsWith('/records/deals')));
   const link = ([href, label, icon]: Item) => (
-    <Link key={href} href={href} className="nav-link" aria-current={active(href) ? 'page' : undefined} title={collapsed ? label : undefined}>
+    <Link key={href} href={href} className="nav-link" aria-current={active(href) ? 'page' : undefined}>
       <Icon name={icon} size={18} /><span>{label}</span>
     </Link>
   );
@@ -42,7 +40,7 @@ export function AppShell({ isAdmin, name, role, canImport, children }: { isAdmin
   return (
     <FeedbackProvider>
       <a className="skip-link" href="#main">Skip to content</a>
-      <div className={`shell${collapsed ? ' collapsed' : ''}${navOpen ? ' nav-open' : ''}`}>
+      <div className={`shell${navOpen ? ' nav-open' : ''}`}>
         <nav className="sidebar" aria-label="Main">
           <div className="brand"><span className="brand-mark" aria-hidden>S</span><span>Suraasa CRM</span></div>
           {WORK.map(link)}
@@ -54,7 +52,7 @@ export function AppShell({ isAdmin, name, role, canImport, children }: { isAdmin
           {isAdmin && link(['/settings/users', 'Users and teams', 'users'])}
           {isAdmin && link(['/settings/pipelines', 'Pipelines', 'pipeline'])}
           <div className="sidebar-foot">
-            <div className="user-chip" title={collapsed ? name : undefined}>
+            <div className="user-chip">
               <span className="avatar" aria-hidden>{initials(name)}</span>
               <span className="who"><span>{name}</span><small>{role ?? 'No role yet'}</small></span>
             </div>
@@ -69,11 +67,11 @@ export function AppShell({ isAdmin, name, role, canImport, children }: { isAdmin
         <div className="workspace">
           <div className="topbar">
             <IconButton className="mobile-only" icon="menu" label="Open menu" onClick={() => setNavOpen(true)} />
-            <IconButton className="desktop-only" icon="sidebar" label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} onClick={toggleCollapsed} />
             <button type="button" className="search-trigger" onClick={() => setPalette(true)} aria-label="Search records (Ctrl+K)">
               <Icon name="search" /><span>Search or jump to…</span><Kbd>Ctrl K</Kbd>
             </button>
             <span className="topbar-spacer" />
+            <ThemeToggle />
             <IconButton className="desktop-only" icon="keyboard" label="Keyboard shortcuts (?)" onClick={() => setHelp(true)} />
           </div>
           <main id="main" className="main" tabIndex={-1}>{children}</main>
