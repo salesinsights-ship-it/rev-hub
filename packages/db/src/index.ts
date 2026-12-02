@@ -17,3 +17,5 @@ export * from './integrations/events';
 export * from './integrations/store';
 export * from './custom-fields';
 export * from './reports';
+export * from './integrations/template';
+export * from './integrations/conditions';
