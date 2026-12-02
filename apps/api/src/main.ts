@@ -41,6 +41,16 @@ async function main() {
   // Body parsing is off so Better Auth can read its own request bodies; Nest re-enables JSON for /api.
   const app = await NestFactory.create<NestExpressApplication>(AppModule.create(db, sessions, hasher), { bodyParser: false });
   const server = app.getHttpAdapter().getInstance();
+  // Security headers on every API answer (audit finding). API answers are data, never pages to frame or cache.
+  server.disable('x-powered-by');
+  server.use((_req: express.Request, res: express.Response, next: express.NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+    if (!res.getHeader('Cache-Control')) res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
   server.all('/api/auth/*splat', toNodeHandler(auth));
   // CSV imports send the file in the request body (up to 100,000 rows); everything else is small.
   server.use('/api/imports', express.json({ limit: '30mb' }));
