@@ -136,11 +136,15 @@ export class RecordsController {
   /** CSV download of the filtered table, or of ?ids=a,b,c. */
   @Get('export')
   async export(@Tenant() t: TenantDb, @Act() a: Actor, @Param('type') type: string, @Query() q: Record<string, string>, @Res() res: Response) {
-    const out = await exportCsv(t, a, keyOf(type), listOpts(q));
+    // ?part=1 (with &after=<id> after the first) asks for one part of a part-by-part export; see exportCsv.
+    const { part, after, ...rest } = q;
+    const paged = part === '1';
+    const out = await exportCsv(t, a, keyOf(type), listOpts(rest), paged ? { after: after || null } : undefined);
     res.setHeader('content-type', 'text/csv; charset=utf-8');
     res.setHeader('content-disposition', `attachment; filename="${out.fileName}"`);
     res.setHeader('x-row-count', String(out.rows));
-    res.send('\uFEFF' + out.csv);
+    if (paged) res.setHeader('x-next-part', out.next ?? '');
+    res.send((paged && after ? '' : '\uFEFF') + out.csv);
   }
 
   /** Change or delete the selected rows (ids) or all rows matching the filters. */

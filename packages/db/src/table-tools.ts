@@ -1,5 +1,5 @@
 // Record table tools (FR-RC-2, FR-RC-3): saved views, bulk edit and delete, and CSV export.
-import { and, asc, eq, inArray, or, type SQL } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, or, type SQL } from 'drizzle-orm';
 import { conflict, forbidden, invalid, notFound, requireScope, scopeFor, teamMateIds, type Actor } from './access';
 import { csvLine } from './csv';
 import { customFields, customText, isCustomName, propsMerge, CUSTOM_PREFIX } from './custom-fields';
@@ -200,19 +200,30 @@ export async function bulkAction(t: TenantDb, actor: Actor, key: string, input: 
 // ---------------------------------------------------------------- export
 
 const EXPORT_LIMIT = 100_000;
+/** Rows per part of a part-by-part export: keeps each response far under Vercel's 4.5 MB response limit. */
+export const EXPORT_PART_ROWS = 4000;
 
-/** CSV of the filtered table (or the selected rows), with names instead of ids. Limited by the role's export scope. */
-export async function exportCsv(t: TenantDb, actor: Actor, key: string, opts: ListOptions & { ids?: string[] }) {
+export interface ExportPart { after?: string | null }
+
+/**
+ * CSV of the filtered table (or the selected rows), with names instead of ids. Limited by the role's export scope.
+ *
+ * With `part`, returns one part of at most EXPORT_PART_ROWS rows, in id order, starting after the id in
+ * `part.after` (the first part, with no `after`, carries the header row and is the one logged). `next` is the id to
+ * pass for the following part, or null on the last one. The browser joins the parts into one file. A single response
+ * of a large export would pass Vercel's 4.5 MB limit at about 18,000 contacts (audit finding).
+ */
+export async function exportCsv(t: TenantDb, actor: Actor, key: string, opts: ListOptions & { ids?: string[] }, part?: ExportPart) {
   const def = objectDef(key);
   const where = await listWhere(t, actor, def, { ...opts, deleted: false }, 'export');
   const total = await t.count(def.table, where);
   if (total > EXPORT_LIMIT) throw conflict(`That is ${total.toLocaleString('en-IN')} records; narrow the filter to ${EXPORT_LIMIT.toLocaleString('en-IN')} or fewer`);
   const fields = Object.entries(def.fields);
   const custom = await customFields(t, def.key);
-  const lines = [csvLine(['Record ID', ...fields.map(([, f]) => f.label), ...custom.map((f) => f.label), 'Created', 'Updated'])];
+  const first = !part?.after;
+  const lines = first ? [csvLine(['Record ID', ...fields.map(([, f]) => f.label), ...custom.map((f) => f.label), 'Created', 'Updated'])] : [];
   const c = cols(def.table);
-  for (let offset = 0; offset < total; offset += 2000) {
-    const rows = (await t.select(def.table, where).orderBy(asc(col(def.table, 'createdAt')), asc(c.id)).limit(2000).offset(offset)) as Row[];
+  const toLines = async (rows: Row[]) => {
     const refs = await refsFor(t, rows) as Record<string, Record<string, string>>;
     for (const r of rows) {
       lines.push(csvLine([r.id as string, ...fields.map(([k, f]) => {
@@ -223,8 +234,20 @@ export async function exportCsv(t: TenantDb, actor: Actor, key: string, opts: Li
         return String(v);
       }), ...custom.map((f) => customText(f, ((r.props ?? {}) as Row)[f.key])), (r.createdAt as Date).toISOString(), (r.updatedAt as Date).toISOString()]));
     }
+  };
+  let next: string | null = null;
+  if (part) {
+    const rows = (await t.select(def.table, part.after ? (and(where, gt(c.id, String(part.after))) as SQL) : where).orderBy(asc(c.id)).limit(EXPORT_PART_ROWS + 1)) as Row[];
+    if (rows.length > EXPORT_PART_ROWS) { rows.length = EXPORT_PART_ROWS; next = rows[rows.length - 1].id as string; }
+    await toLines(rows);
+  } else {
+    for (let offset = 0; offset < total; offset += 2000) {
+      await toLines((await t.select(def.table, where).orderBy(asc(col(def.table, 'createdAt')), asc(c.id)).limit(2000).offset(offset)) as Row[]);
+    }
   }
-  await t.insert(exportsLog, { id: newId(), objectTypeId: await objectTypeId(t, def.key), filter: { ...opts }, rowCount: total, fileKey: null, createdBy: actor.userId });
-  await writeAudit(t, { actorType: 'user', actorId: actor.userId, action: 'export', objectType: def.key, details: { rows: total } });
-  return { csv: lines.join('\r\n') + '\r\n', rows: total, fileName: `${def.key}-${new Date().toISOString().slice(0, 10)}.csv` };
+  if (first) {
+    await t.insert(exportsLog, { id: newId(), objectTypeId: await objectTypeId(t, def.key), filter: { ...opts }, rowCount: total, fileKey: null, createdBy: actor.userId });
+    await writeAudit(t, { actorType: 'user', actorId: actor.userId, action: 'export', objectType: def.key, details: { rows: total } });
+  }
+  return { csv: lines.length ? lines.join('\r\n') + '\r\n' : '', rows: total, next, fileName: `${def.key}-${new Date().toISOString().slice(0, 10)}.csv` };
 }
