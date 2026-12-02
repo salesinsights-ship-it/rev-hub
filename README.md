@@ -1,4 +1,6 @@
-# Suraasa CRM
+# Rev Hub
+
+Suraasa's CRM. The product is called Rev Hub; the repository, packages and database keep the name suraasa-crm.
 
 Internal CRM for Suraasa's sales teams: contacts, school branches and groups, leads, deals for TDC, SURE, HIRE and CPAT,
 tasks, CSV import and export, saved views and bulk edit. It costs nothing to run: open-source software with a

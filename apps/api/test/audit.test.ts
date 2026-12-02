@@ -86,11 +86,13 @@ describe('Concurrency (audit section 4)', () => {
     expect(deals.body.total).toBe(1);
   });
 
-  it.fails('AUD-C3: two people creating the same contact (same mobile, no email) at once get a duplicate warning, not two records', async () => {
+  it('AUD-C3: two people creating the same contact (same mobile, no email) at once get a duplicate warning, not two records', async () => {
     const results = await Promise.all([ANISHA, MANISH].map((u) => api().post('/api/records/contacts').set(as(u)).send({ firstName: 'Meena', mobile: '9811122233' })));
     const list = await api().get('/api/records/contacts?q=9811122233').set(as(ANISHA)).expect(200);
-    expect(results.map((r) => r.status)).toEqual([201, 201]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
     expect(list.body.total, 'two contacts with the same mobile number exist').toBe(1);
+    // "Create anyway" after the warning still works.
+    await api().post('/api/records/contacts').set(as(ANISHA)).send({ firstName: 'Meena (school office)', mobile: '9811122233', allowDuplicate: true }).expect(201);
   });
 });
 
@@ -128,7 +130,7 @@ describe('Data integrity (audit section 3)', () => {
     expect(del.status === 409 || l.record.contactId === null, `delete returned ${del.status}; lead still points at deleted contact ${l.record.contactId}`).toBe(true);
   });
 
-  it.fails('AUD-D5: the deal board must show every deal (or say it is cut) once a pipeline passes 2,000 deals', async () => {
+  it('AUD-D5: the deal board must show every deal (or say it is cut) once a pipeline passes 2,000 deals', async () => {
     const old = new Date('2025-01-01T00:00:00Z');
     const rows = Array.from({ length: 2000 }, (_, i) => ({ id: newId(), orgId: ORG, name: `Old closed deal ${i}`, pipelineId: TDC, stageId: S.won, amount: '1000', amountInr: '1000', currency: 'INR', ownerId: ANISHA, stageEnteredAt: old, createdBy: ANISHA, updatedBy: ANISHA }));
     for (let i = 0; i < rows.length; i += 500) await env.db.insert(schema.deals).values(rows.slice(i, i + 500) as never);
@@ -136,18 +138,33 @@ describe('Data integrity (audit section 3)', () => {
     const board = (await api().get(`/api/pipelines/${TDC}/board`).set(as(ANISHA)).expect(200)).body;
     const ids = board.stages.flatMap((st: { deals: { id: string }[] }) => st.deals.map((d) => d.id));
     expect(ids.includes(fresh), `board returned ${ids.length} deals and silently left out today's new deal`).toBe(true);
+    const won = board.stages.find((st: { id: string }) => st.id === S.won);
+    expect(won.count, 'the column says how many deals it holds in all').toBeGreaterThanOrEqual(2000);
+    expect(won.more, 'and how many are not shown as cards').toBe(won.count - won.deals.length);
+    expect(won.total, 'the column total covers every deal, not only the cards').toBeGreaterThanOrEqual(2_000_000);
   });
 });
 
 describe('Authorisation (audit section 5)', () => {
-  it.fails('AUD-S1: an Org Admin must not be able to make themselves Super Admin', async () => {
+  it('AUD-S1: an Org Admin must not be able to make themselves Super Admin', async () => {
     const r = await api().patch(`/api/users/${U.orgAdmin}`).set(as(U.orgAdmin)).send({ roleId: ROLE.superAdmin });
     expect(r.status, 'Org Admin promoted themselves to Super Admin').toBe(403);
   });
 
-  it.fails('AUD-S2: an Org Admin must not be able to reset a Super Admin\'s password', async () => {
+  it('AUD-S2: an Org Admin must not be able to reset a Super Admin\'s password', async () => {
     const r = await api().post('/api/users/00000000-0000-7000-8000-000000000502/password').set(as(U.orgAdmin)); // Shrayansh, Super Admin
     expect(r.status, 'Org Admin received a working temporary password for a Super Admin').toBe(403);
+  });
+
+  it('AUD-S1/S2 follow-up: Org Admins still manage everyone else; only Super Admins hand out Super Admin', async () => {
+    await api().post('/api/users').set(as(U.orgAdmin)).send({ name: 'Would-be boss', email: 'boss@suraasa.com', roleId: ROLE.superAdmin }).expect(403);
+    const id = (await api().post('/api/users').set(as(U.orgAdmin)).send({ name: 'New rep', email: 'newrep@suraasa.com', roleId: ROLE.rep }).expect(201)).body.id;
+    await api().patch(`/api/users/${id}`).set(as(U.orgAdmin)).send({ roleId: ROLE.salesManager }).expect(200);
+    await api().post(`/api/users/${id}/password`).set(as(U.orgAdmin)).expect(200);
+    await api().patch('/api/users/00000000-0000-7000-8000-000000000502').set(as(U.orgAdmin)).send({ name: 'Renamed' }).expect(403);
+    await api().post('/api/users/00000000-0000-7000-8000-000000000502/deactivate').set(as(U.orgAdmin)).send({}).expect(403);
+    await api().patch(`/api/users/${id}`).set(as(ANISHA)).send({ roleId: ROLE.superAdmin }).expect(200);
+    await api().patch(`/api/users/${id}`).set(as(ANISHA)).send({ roleId: ROLE.rep }).expect(200);
   });
 
   it('AUD-S3: a Sales Rep cannot see deals outside their team (control: should pass)', async () => {
@@ -157,10 +174,13 @@ describe('Authorisation (audit section 5)', () => {
     expect(list.body.total).toBe(0);
   });
 
-  it.fails('AUD-S4: a Sales Rep must not be able to attach tasks to deals they cannot see', async () => {
+  it('AUD-S4: a Sales Rep must not be able to attach tasks to deals they cannot see', async () => {
     const other = (await api().post('/api/records/deals').set(as(ANISHA)).send({ name: 'Hidden deal for task', pipelineId: TDC }).expect(201)).body.id;
     const r = await api().post('/api/tasks').set(as(U.rep1)).send({ subject: 'Snoop', links: [{ objectType: 'deal', recordId: other }] });
     expect(r.status, 'task linked to an invisible deal').not.toBe(201);
+    // Their own records still link fine.
+    const mine = (await api().post('/api/records/contacts').set(as(U.rep1)).send({ firstName: 'Linkable' }).expect(201)).body.id;
+    await api().post('/api/tasks').set(as(U.rep1)).send({ subject: 'Call back', links: [{ objectType: 'contact', recordId: mine }] }).expect(201);
   });
 
   it('AUD-S5: a Sales Rep cannot change pipelines, users or integrations (control: should pass)', async () => {
@@ -216,5 +236,32 @@ describe('Imports cut off by the time limit (audit section 7)', () => {
     expect((await api().get(`/api/imports/${fresh}`).set(as(ANISHA)).expect(200)).body.status, 'a recent import is left alone').toBe('running');
     const list = (await api().get('/api/imports').set(as(ANISHA)).expect(200)).body;
     expect(list.find((x: { id: string }) => x.id === id).status).toBe('failed');
+  });
+});
+
+describe('Exports on Vercel (audit section 6)', () => {
+  it('AUD-P1: a large export comes down in parts, each well under the 4.5 MB response limit, with nothing lost or doubled', async () => {
+    const rows = Array.from({ length: 9000 }, (_, i) => ({ id: newId(), orgId: ORG, firstName: `Bulk${i}`, lastName: 'Exportson', email: `bulk${i}@export.example`, ownerId: ANISHA, createdBy: ANISHA, updatedBy: ANISHA }));
+    for (let i = 0; i < rows.length; i += 1000) await env.db.insert(schema.contacts).values(rows.slice(i, i + 1000) as never);
+    const ids: string[] = [];
+    let after = '';
+    let parts = 0;
+    let headers = 0;
+    for (;;) {
+      const r = await api().get(`/api/records/contacts/export?q=Exportson&part=1${after ? `&after=${after}` : ''}`).set(as(ANISHA)).expect(200);
+      parts++;
+      expect(Buffer.byteLength(r.text), 'each part fits in a Vercel response').toBeLessThan(4.5 * 1024 * 1024);
+      expect(r.headers['x-row-count']).toBe('9000');
+      for (const line of r.text.replace(/^﻿/, '').split('\r\n').filter(Boolean)) {
+        if (line.startsWith('Record ID')) headers++;
+        else ids.push(line.split(',')[0]);
+      }
+      after = r.headers['x-next-part'];
+      if (!after) break;
+    }
+    expect(parts).toBe(3);
+    expect(headers, 'one header row in the joined file').toBe(1);
+    expect(ids.length).toBe(9000);
+    expect(new Set(ids).size, 'no row twice').toBe(9000);
   });
 });

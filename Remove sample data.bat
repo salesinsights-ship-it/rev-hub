@@ -1,6 +1,6 @@
 @echo off
 rem Removes the made-up sample records (marked "Sample data") and sample users. Your own records are not touched.
-title Suraasa CRM - remove sample data
+title Rev Hub - remove sample data
 cd /d "%~dp0"
 if not exist ".env" (
   echo The CRM has not been set up on this computer yet. Run "Start CRM.bat" first.

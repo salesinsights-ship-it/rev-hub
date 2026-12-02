@@ -42,7 +42,7 @@ export function AppShell({ isAdmin, name, role, canImport, children }: { isAdmin
       <a className="skip-link" href="#main">Skip to content</a>
       <div className={`shell${navOpen ? ' nav-open' : ''}`}>
         <nav className="sidebar" aria-label="Main">
-          <div className="brand"><span className="brand-mark" aria-hidden>S</span><span>Suraasa CRM</span></div>
+          <div className="brand"><img className="brand-mark" src="/icon.png" alt="" width={28} height={28} /><span>Rev Hub</span></div>
           {WORK.map(link)}
           <div className="nav-label">Records</div>
           {RECORDS.map(link)}

@@ -1,4 +1,4 @@
-# Suraasa CRM: one-click setup and start for Windows 10 and 11.
+# Rev Hub (Suraasa CRM): one-click setup and start for Windows 10 and 11.
 #
 # Run it by double-clicking "Start CRM.bat" (in the main folder). It is safe to run any number of times:
 #   1. installs what is missing: Git, Node.js 22 or newer, pnpm, PostgreSQL 17 (Windows asks permission once)
@@ -72,7 +72,7 @@ function Install-WithWinget([string]$Id, [string]$Name, [string]$Override = '') 
 
 try { Clear-Host } catch { }
 Say '======================================================================' 'Cyan'
-Say '  Suraasa CRM - setup and start' 'Cyan'
+Say '  Rev Hub - setup and start' 'Cyan'
 Say '  Leave this window open. It tells you if anything needs you.' 'Cyan'
 Say '======================================================================' 'Cyan'
 
@@ -255,18 +255,22 @@ if ($code -ne 0) { Pop-Location; Stop-Setup 'The CRM setup did not finish (the m
 
 # ---------------------------------------------------------------- 8. Desktop shortcut
 try {
-  $lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Suraasa CRM.lnk'
+  $desktop = [Environment]::GetFolderPath('Desktop')
+  # The product was renamed from Suraasa CRM to Rev Hub: replace the old shortcut instead of leaving two.
+  $old = Join-Path $desktop 'Suraasa CRM.lnk'
+  if (Test-Path $old) { Remove-Item $old -Force }
+  $lnk = Join-Path $desktop 'Rev Hub.lnk'
   $shell = New-Object -ComObject WScript.Shell
   $s = $shell.CreateShortcut($lnk)
   $s.TargetPath = Join-Path $AppDir 'Start CRM.bat'
   $s.WorkingDirectory = $AppDir
-  $s.Description = 'Start the Suraasa CRM'
+  $s.Description = 'Start Rev Hub'
   $s.Save()
-  Say "OK: desktop shortcut 'Suraasa CRM' (use it to start the CRM next time)" 'Green'
+  Say "OK: desktop shortcut 'Rev Hub' (use it to start the CRM next time)" 'Green'
 } catch { Say 'Could not create the desktop shortcut; use Start CRM.bat in the CRM folder instead.' 'Yellow' }
 
 try { Stop-Transcript | Out-Null } catch { }
-if ($NoStart) { Pop-Location; Say 'Setup finished. Start the CRM with the Suraasa CRM shortcut on the desktop.' 'Green'; exit 0 }
+if ($NoStart) { Pop-Location; Say 'Setup finished. Start it with the Rev Hub shortcut on the desktop.' 'Green'; exit 0 }
 
 # ---------------------------------------------------------------- 9. Start
 $code = Invoke-Native 'node' @('scripts\local\start.mjs')

@@ -13,6 +13,7 @@ import { newId } from './ids';
 import { TenantDb } from './tenant';
 import { authAccounts, authSessions, organizations, roles, userRoles, users } from './schema';
 import { writeAudit } from './users';
+import { requireSuperAdminFor } from './admin';
 
 export const CREDENTIAL = 'credential';
 export const MIN_PASSWORD = 10;
@@ -61,6 +62,7 @@ export async function setTemporaryPassword(t: TenantDb, actorId: string, userId:
   const [u] = await t.select(users, eq(users.id, userId)).limit(1);
   if (!u) throw notFound('User not found');
   if (u.status === 'deactivated') throw conflict('This user is switched off. Switch them back on first.');
+  await requireSuperAdminFor(t, actorId, { targetId: userId });
   await t.transaction(async (tx) => {
     await storeHash(tx, userId, hash);
     await tx.update(users, { mustChangePassword: true, updatedAt: new Date() }, eq(users.id, userId));

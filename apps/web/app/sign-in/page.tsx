@@ -9,7 +9,7 @@ const REASONS: Record<string, string> = {
   deactivated: 'Your CRM access has been switched off. Ask a CRM admin.',
 };
 
-export const metadata = { title: 'Sign in · Suraasa CRM' };
+export const metadata = { title: 'Sign in · Rev Hub' };
 
 export default async function SignInPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { error } = await searchParams;
@@ -17,7 +17,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
   return (
     <main className="signin">
       <div className="card signin-card">
-        <div className="brand"><span className="brand-mark" aria-hidden>S</span><span>Suraasa CRM</span></div>
+        <div className="brand"><img className="brand-mark" src="/icon.png" alt="" width={28} height={28} /><span>Rev Hub</span></div>
         <div className="stack-sm">
           <h1>Sign in</h1>
           <p className="muted">Use your Suraasa Google account, or the email and password a CRM admin gave you. Only people a CRM admin has added can get in.</p>

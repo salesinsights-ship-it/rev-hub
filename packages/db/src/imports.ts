@@ -129,7 +129,11 @@ async function runImport(t: TenantDb, actor: Actor, importId: string, def: Objec
       for (const r of live) if (r[matchOn]) existing.set(norm(r[matchOn]), r.id as string);
     }
     const seen = new Set<string>();
-    const existingEmails = def.key === 'contact' ? new Set(((await t.select(contacts, isNull(contacts.deletedAt))) as Row[]).map((r) => norm(r.email)).filter(Boolean)) : null;
+    const liveContacts = def.key === 'contact' ? ((await t.select(contacts, isNull(contacts.deletedAt))) as Row[]) : [];
+    const existingEmails = def.key === 'contact' ? new Set(liveContacts.map((r) => norm(r.email)).filter(Boolean)) : null;
+    // Contacts with no email are matched on mobile number, as on the screens (audit AUD-C3).
+    const existingMobiles = new Set(liveContacts.map((r) => r.mobile as string | null).filter(Boolean));
+    const seenMobiles = new Set<string>();
     const toCreate: { rowNo: number; data: Row }[] = [];
     const toUpdate: { rowNo: number; id: string; data: Row }[] = [];
     const now = new Date();
@@ -163,6 +167,11 @@ async function runImport(t: TenantDb, actor: Actor, importId: string, def: Objec
             if (seen.has(e)) throw invalid('This email appears earlier in the file');
             if (existingEmails!.has(e)) throw invalid('A contact with this email already exists');
             seen.add(e);
+          } else if (data.mobile) {
+            const m = String(data.mobile);
+            if (seenMobiles.has(m)) throw invalid('This mobile number appears earlier in the file');
+            if (existingMobiles.has(m)) throw invalid('A contact with this mobile number already exists');
+            seenMobiles.add(m);
           }
         }
         if (def.key === 'lead' && data.status === 'disqualified' && !data.disqualifyReason) throw invalid('Give a reason for disqualifying this lead');

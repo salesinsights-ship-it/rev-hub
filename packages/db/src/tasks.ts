@@ -3,7 +3,7 @@
 import { and, asc, eq, gte, inArray, isNull, lt, ne, type SQL } from 'drizzle-orm';
 import { forbidden, invalid, notFound, ownerInScope, ownerWhere, requireScope, scopeFor, type Actor } from './access';
 import { newId } from './ids';
-import { cols, objectDef, sortBy, type Row } from './records';
+import { loadVisible, objectDef, sortBy, type Row } from './records';
 import { activities, activityLinks, users } from './schema';
 import type { TenantDb } from './tenant';
 import { writeAudit } from './users';
@@ -97,10 +97,11 @@ export async function createTask(t: TenantDb, actor: Actor, input: TaskInput) {
   if (set.ownerId === undefined) set.ownerId = actor.userId;
   if (!(await ownerInScope(t, actor, scope, set.ownerId as string | null))) throw forbidden('You can only give tasks to yourself' + (scope === 'team' ? ' or your team' : ''));
   const links = input.links ?? [];
+  // A task can only be linked to records the person can see (audit AUD-S4); otherwise anyone could attach tasks to,
+  // and learn about, records outside their scope.
   for (const l of links) {
     const def = objectDef(l.objectType);
-    const c = cols(def.table);
-    if ((await t.count(def.table, and(eq(c.id, l.recordId), isNull(c.deletedAt)) as SQL)) === 0) throw invalid('The linked record was not found');
+    await loadVisible(t, actor, def, String(l.recordId)).catch(() => { throw invalid('The linked record was not found'); });
   }
   const id = newId();
   await t.transaction(async (tx) => {

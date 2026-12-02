@@ -1,5 +1,5 @@
 /*
- * Suraasa CRM design system.
+ * Rev Hub design system (Suraasa's CRM).
  * Colours come from www.suraasa.com (30 Nov 2026) until brand.suraasa.com publishes its colour and type pages.
  * Sections: tokens, base, layout shell, components, record screens, utilities, responsive.
  */
@@ -93,7 +93,7 @@ p { margin: 0; }
 .sidebar .nav-link > span, .sidebar .nav-label, .sidebar .brand > span:last-child, .sidebar .user-chip .who { transition: opacity var(--fast) var(--ease); }
 .sidebar:not(:hover):not(:has(:focus-visible)) :is(.nav-link > span, .nav-label, .brand > span:last-child, .user-chip .who) { opacity: 0; }
 .brand { display: flex; align-items: center; gap: 14px; padding: 6px 6px 14px; font-weight: 700; font-size: var(--fs-md); color: var(--brand-ink); white-space: nowrap; }
-.brand-mark { width: 28px; height: 28px; border-radius: 8px; background: var(--inverse); color: var(--lime); display: grid; place-items: center; font-size: 15px; font-weight: 800; flex: none; }
+.brand-mark { width: 28px; height: 28px; border-radius: 8px; object-fit: contain; flex: none; display: block; }
 .nav-label { color: var(--faint); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; padding: 14px 10px 4px; white-space: nowrap; }
 .nav-link { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: var(--r); color: var(--text-2); font-weight: 500; white-space: nowrap; transition: background var(--fast) var(--ease), color var(--fast); }
 .nav-link svg { color: var(--muted); flex: none; }
@@ -350,6 +350,7 @@ td a.row-title:hover { color: var(--blue); }
 .lane header .lane-sum { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .lane.won .lane-name { color: var(--success); } .lane.lost .lane-name { color: var(--danger); }
 .lane-empty { border: 1px dashed var(--line-strong); border-radius: var(--r); padding: var(--s4); text-align: center; color: var(--faint); font-size: var(--fs-sm); }
+.lane-more { display: block; padding: var(--s2) var(--s3); text-align: center; color: var(--muted); font-size: var(--fs-sm); }
 .deal-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; box-shadow: var(--shadow-1); transition: box-shadow var(--fast), transform var(--fast); }
 .deal-card[draggable="true"] { cursor: grab; }
 .deal-card:hover { box-shadow: var(--shadow-2); }

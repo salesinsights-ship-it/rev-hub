@@ -21,6 +21,10 @@ export default function UsersPage() {
   const [leaving, setLeaving] = useState<User | null>(null);
   const [resetting, setResetting] = useState<User | null>(null);
   const [issued, setIssued] = useState<{ user: User; password: string } | null>(null);
+  // Only a Super Admin can give the Super Admin role or change a Super Admin (the API enforces this too).
+  const iAmSuper = me?.role === 'Super Admin';
+  const assignable = roles.filter((r) => iAmSuper || r.name !== 'Super Admin');
+  const locked = (u: User) => !iAmSuper && u.role === 'Super Admin';
   const load = async () => {
     const [u, r, t] = await Promise.all([api<User[]>('GET', '/users'), api<Role[]>('GET', '/roles'), api<Team[]>('GET', '/teams')]);
     setUsers(u); setRoles(r); setTeams(t); resetLookups();
@@ -43,7 +47,7 @@ export default function UsersPage() {
         <input className="input grow" name="name" placeholder="Full name" required aria-label="Full name" />
         <input className="input grow" name="email" type="email" placeholder="name@suraasa.com" required aria-label="Work email" pattern=".+@suraasa\.com" title="Use a suraasa.com address" />
         <select key={roles.length} className="input w-auto" name="roleId" required aria-label="Role" defaultValue={roles.find((r) => r.name === 'Sales Rep')?.id}>
-          {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+          {assignable.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
         </select>
         <select className="input w-auto" name="teamId" aria-label="Team"><option value="">No team</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
         <Button variant="primary" icon="plus">Add person</Button>
@@ -60,19 +64,19 @@ export default function UsersPage() {
                 <td><strong>{u.name}</strong>{u.id === me?.id && <span className="muted"> (you)</span>}</td>
                 <td>{u.email}</td>
                 <td>
-                  <select className="input compact" aria-label={`Role for ${u.name}`} value={u.roleId ?? ''} disabled={u.status === 'deactivated'} onChange={(e) => run(() => api('PATCH', `/users/${u.id}`, { roleId: e.target.value }), `${u.name} is now ${roles.find((r) => r.id === e.target.value)?.name}.`)}>
-                    {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                  <select className="input compact" aria-label={`Role for ${u.name}`} value={u.roleId ?? ''} disabled={u.status === 'deactivated' || locked(u)} title={locked(u) ? 'Only a Super Admin can change a Super Admin' : undefined} onChange={(e) => run(() => api('PATCH', `/users/${u.id}`, { roleId: e.target.value }), `${u.name} is now ${roles.find((r) => r.id === e.target.value)?.name}.`)}>
+                    {(locked(u) ? roles : assignable).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
                   </select>
                 </td>
                 <td>
-                  <select className="input compact" aria-label={`Team for ${u.name}`} value={u.teamIds[0] ?? ''} disabled={u.status === 'deactivated'} onChange={(e) => run(() => api('PATCH', `/users/${u.id}`, { teamIds: e.target.value ? [e.target.value] : [] }))}>
+                  <select className="input compact" aria-label={`Team for ${u.name}`} value={u.teamIds[0] ?? ''} disabled={u.status === 'deactivated' || locked(u)} onChange={(e) => run(() => api('PATCH', `/users/${u.id}`, { teamIds: e.target.value ? [e.target.value] : [] }))}>
                     <option value="">No team</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                   </select>
                 </td>
                 <td><Badge tone={toneFor(u.status)}>{u.status === 'deactivated' ? 'Switched off' : u.status === 'invited' ? 'Invited' : 'Active'}</Badge></td>
                 <td className="muted">{u.lastLoginAt ? when(u.lastLoginAt, true) : 'Never'}</td>
                 <td>
-                  {u.status === 'deactivated'
+                  {locked(u) ? null : u.status === 'deactivated'
                     ? <button className="link-btn" onClick={() => run(() => api('POST', `/users/${u.id}/reactivate`), `${u.name} can sign in again.`)}>Switch back on</button>
                     : u.id !== me?.id && (
                       <span className="row-actions">

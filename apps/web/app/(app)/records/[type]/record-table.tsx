@@ -11,7 +11,7 @@ import { BulkBar, ViewsMenu } from '@/components/table-tools';
 import { ColumnsMenu, CustomFilters, customCell, saveColumns, savedColumns } from '@/components/custom-fields';
 import { isCustom, valueOf } from '@/lib/custom';
 import { isAdminRole, useFields, useLookups, useMe } from '@/components/lookups';
-import { api, qs } from '@/lib/client';
+import { api, downloadCsv, qs } from '@/lib/client';
 import { bySlug, cell, LEAD_STATUS, type Column, type ObjectUi, type Refs, type Row } from '@/lib/objects';
 
 interface Page { rows: Row[]; total: number; limit: number; offset: number; refs: Refs }
@@ -106,6 +106,21 @@ export function RecordTable({ slug }: { slug: string }) {
     return () => window.removeEventListener('crm:new', open);
   }, [canCreate]);
 
+  // Large exports come down in parts and are joined in the browser (a single response is capped by the hosting).
+  const [exporting, setExporting] = useState<string | null>(null);
+  async function exportNow() {
+    setExporting('Exporting…');
+    try {
+      const rows = await downloadCsv(`/records/${slug}/export?${qs({ ...filterNow, ids: selected.size && !allMatching ? [...selected].join(',') : undefined })}`,
+        (done, total) => setExporting(total > 4000 ? `Exporting ${done.toLocaleString('en-IN')} of ${total.toLocaleString('en-IN')}…` : 'Exporting…'));
+      toast(`Exported ${rows.toLocaleString('en-IN')} ${rows === 1 ? o.singular.toLowerCase() : o.plural.toLowerCase()}.`);
+    } catch (e) {
+      toast((e as Error).message, 'danger');
+    } finally {
+      setExporting(null);
+    }
+  }
+
   return (
     <>
       <PageHeader
@@ -113,7 +128,7 @@ export function RecordTable({ slug }: { slug: string }) {
         description={binView ? 'Deleted records stay here for 90 days. Restore puts a record back with its history.' : undefined}
         actions={<>
           {o.key === 'deal' && !binView && <ButtonLink href="/deals/board" icon="board">Board</ButtonLink>}
-          {canExport && !binView && <ButtonLink href={`/api/records/${slug}/export?${qs({ ...filterNow, ids: selected.size && !allMatching ? [...selected].join(',') : undefined })}`} icon="download" download>Export{selected.size && !allMatching ? ` ${selected.size}` : ''}</ButtonLink>}
+          {canExport && !binView && <Button icon="download" disabled={exporting !== null} onClick={exportNow}>{exporting ?? `Export${selected.size && !allMatching ? ` ${selected.size}` : ''}`}</Button>}
           {canExport && !binView && <ButtonLink href={`/import?type=${slug}`} icon="upload">Import</ButtonLink>}
           {admin && <Button variant="ghost" icon={binView ? 'chevronLeft' : 'bin'} onClick={() => go({ deleted: binView ? null : '1' })}>{binView ? 'Back to list' : 'Recycle bin'}</Button>}
           {canCreate && <Button variant="primary" icon="plus" onClick={() => setCreating(true)} title="New (N)">New {o.singular.toLowerCase()}</Button>}
@@ -238,6 +253,7 @@ export function RecordTable({ slug }: { slug: string }) {
               if (o.key === 'contact' || o.key === 'school_branch' || o.key === 'school_group') {
                 const dups = await api<{ id: string; title: string }[]>('POST', `/records/${slug}/duplicates`, values);
                 if (dups.length && !(await confirm({ title: 'This may already exist', body: <>Similar {o.plural.toLowerCase()}: <strong>{dups.map((d) => d.title).join(', ')}</strong>. Create a new one anyway?</>, confirm: 'Create anyway' }))) return;
+                if (dups.length) values = { ...values, allowDuplicate: true };
               }
               const body = o.key === 'deal' ? { ...values, branchId: dealLinks.branchId ?? undefined, contactIds: dealLinks.contactId ? [dealLinks.contactId] : [] } : values;
               const r = await api<{ id: string }>('POST', `/records/${slug}`, body);

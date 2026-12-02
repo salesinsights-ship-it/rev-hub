@@ -2,8 +2,12 @@ import type { ReactNode } from 'react';
 import { THEME_SCRIPT } from '@/components/theme';
 import './globals.css';
 
-// Icons (favicon.ico, icon.png, apple-icon.png) are picked up from this folder by Next.
-export const metadata = { title: 'Suraasa CRM', robots: { index: false, follow: false } };
+// Icons (favicon.ico, icon.png, apple-icon.png) and manifest.ts are picked up from this folder by Next.
+export const metadata = {
+  title: 'Rev Hub', applicationName: 'Rev Hub', robots: { index: false, follow: false },
+  // Name under the icon when someone adds the site to a phone's home screen.
+  appleWebApp: { title: 'Rev Hub', capable: true, statusBarStyle: 'default' as const },
+};
 export const viewport = {
   themeColor: [{ media: '(prefers-color-scheme: light)', color: '#F8FAFC' }, { media: '(prefers-color-scheme: dark)', color: '#0A0F1A' }],
 };

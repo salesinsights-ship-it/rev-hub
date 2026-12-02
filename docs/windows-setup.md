@@ -1,4 +1,4 @@
-# Run the Suraasa CRM on your Windows computer
+# Run Rev Hub on your Windows computer
 
 This puts the whole CRM on one Windows computer: the program, and a PostgreSQL database that holds your data.
 Nothing goes to Oracle, Vercel or any other cloud service, and it costs nothing.
@@ -33,11 +33,11 @@ You can delete the downloaded ZIP and the extracted folder afterwards. The CRM n
 ## 3. What you should see when it works
 
 - The black window ends with a box saying **The CRM is running: http://localhost:3000**.
-- Your browser opens the **Suraasa CRM sign-in page**.
-- A **Suraasa CRM** shortcut appears on your desktop.
+- Your browser opens the **Rev Hub sign-in page**.
+- A **Rev Hub** shortcut appears on your desktop.
 
 Keep the black window open while you use the CRM. Closing it stops the CRM. Next time, double-click the
-**Suraasa CRM** shortcut on the desktop. It also picks up any updates to the CRM before starting.
+**Rev Hub** shortcut on the desktop. It also picks up any updates to the CRM before starting.
 
 The CRM starts with 2,000 made-up schools, contacts, leads and deals (marked "Sample data") so you can try things.
 To remove them, double-click **Remove sample data** in the CRM folder. They are never added again.
@@ -51,7 +51,7 @@ Until your Google Workspace admin has created the CRM's sign-in app, the sign-in
    They add `http://localhost:3000` and `http://localhost:3000/api/auth/callback/google` to the sign-in app.
    "localhost" means "this computer": Google sends you back to the CRM running on your own computer.
 2. They give you two values: a **Client ID** and a **Client secret**.
-3. Double-click the **Suraasa CRM** shortcut. It asks for the two values once; paste them in. They are kept only in
+3. Double-click the **Rev Hub** shortcut. It asks for the two values once; paste them in. They are kept only in
    the CRM folder on this computer.
 4. Sign in with your suraasa.com Google account. You must also be added as a CRM user. The first admins (Anisha,
    Shrayansh and Manish) are already added; they sign in first and add everyone else under Settings > Users and teams.
@@ -75,7 +75,7 @@ The most likely ones:
 |---|---|
 | Nothing happens, or "Windows protected your PC" | Click **More info**, then **Run anyway**. If the window flashes and closes, right-click `Start CRM.bat` and choose **Run as administrator**. |
 | Stopped while installing Git, Node.js or PostgreSQL | Run it again and click **Yes** when Windows asks. If it says the Windows installer tool (winget) is missing, open the Microsoft Store, install **App Installer**, and run it again. |
-| The browser says "This site can't be reached" | The black window was closed, so the CRM stopped. Double-click the **Suraasa CRM** shortcut. |
+| The browser says "This site can't be reached" | The black window was closed, so the CRM stopped. Double-click the **Rev Hub** shortcut. |
 | "Port 3000 ... is taken by another program" | Restart the computer and double-click the shortcut again. |
 | It asks for the "PostgreSQL admin password" | PostgreSQL was already on this computer before the CRM. Type the password chosen when it was installed (nothing shows while you type). You get three tries. If nobody knows it, tell the CRM team. |
 
