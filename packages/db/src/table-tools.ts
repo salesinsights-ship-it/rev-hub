@@ -5,7 +5,7 @@ import { csvLine } from './csv';
 import { customFields, customText, isCustomName, propsMerge, CUSTOM_PREFIX } from './custom-fields';
 import { newId } from './ids';
 import { clean, col, cols, listWhere, normalise, objectDef, recountBranches, refsFor, type ListOptions, type Row } from './records';
-import { exportsLog, objectTypes, propertyHistory, savedViews, teamMembers } from './schema';
+import { deals, exportsLog, objectTypes, pipelineStages, propertyHistory, savedViews, teamMembers } from './schema';
 import type { TenantDb } from './tenant';
 import { writeAudit } from './users';
 import { eventsForChange, recordEvents } from './integrations/events';
@@ -139,6 +139,20 @@ export async function bulkAction(t: TenantDb, actor: Actor, key: string, input: 
     if (!allowed) throw forbidden('You cannot give these records to that owner');
   }
   if (def.key === 'lead' && data.status === 'disqualified' && !data.disqualifyReason) throw invalid('Give a reason for disqualifying these leads');
+  // The same record rules as the single-record form (audit findings AUD-D2, AUD-D3).
+  if (def.key === 'lead' && 'status' in data && data.status !== 'qualified') {
+    const n = rows.filter((r) => r.convertedDealId).length;
+    if (n) throw conflict(`${n} of these leads ${n === 1 ? 'was' : 'were'} converted to a deal and stay${n === 1 ? 's' : ''} qualified. Leave ${n === 1 ? 'it' : 'them'} out of the selection.`);
+  }
+  if (def.key === 'deal' && ['amount', 'closeDate', 'lostReason'].some((k) => k in data && data[k] === null)) {
+    const stageIds = [...new Set(rows.map((r) => r.stageId as string))];
+    const stages = stageIds.length ? await t.select(pipelineStages, inArray(pipelineStages.id, stageIds)) : [];
+    const state = new Map(stages.map((st) => [st.id, st.state]));
+    const won = rows.filter((r) => state.get(r.stageId as string) === 'won').length;
+    const lost = rows.filter((r) => state.get(r.stageId as string) === 'lost').length;
+    if (won && (('amount' in data && data.amount === null) || ('closeDate' in data && data.closeDate === null))) throw invalid(`${won} of these deals ${won === 1 ? 'is' : 'are'} Closed won, which needs an amount and a close date`);
+    if (lost && 'lostReason' in data && data.lostReason === null) throw invalid(`${lost} of these deals ${lost === 1 ? 'is' : 'are'} Closed lost, which needs a lost reason`);
+  }
   await t.transaction(async (tx) => {
     for (let i = 0; i < ids.length; i += 1000) {
       try {
@@ -156,6 +170,22 @@ export async function bulkAction(t: TenantDb, actor: Actor, key: string, input: 
       })),
     ]);
     for (let i = 0; i < history.length; i += 1000) await tx.insert(propertyHistory, history.slice(i, i + 1000));
+    // Deal amounts in INR (board totals, reports) follow a bulk change of amount or currency, as in a single edit (AUD-D1).
+    if (def.key === 'deal' && ('amount' in data || 'currency' in data)) {
+      const rates = ((await tx.org())?.settings?.fxRates ?? {}) as Record<string, number>;
+      const byValue = new Map<string, string[]>();
+      for (const r of rows) {
+        const amount = ('amount' in data ? data.amount : r.amount) as number | string | null;
+        const currency = String(('currency' in data ? data.currency : r.currency) ?? 'INR');
+        const n = amount === null || amount === undefined ? null : Number(amount);
+        const inr = n === null ? null : currency === 'INR' ? n : rates[currency] ? Math.round(n * rates[currency] * 100) / 100 : null;
+        const k = JSON.stringify(inr);
+        byValue.set(k, [...(byValue.get(k) ?? []), r.id as string]);
+      }
+      for (const [k, list] of byValue) {
+        for (let i = 0; i < list.length; i += 1000) await tx.update(deals, { amountInr: JSON.parse(k) }, inArray(deals.id, list.slice(i, i + 1000)));
+      }
+    }
     if (def.key === 'school_branch' && 'schoolGroupId' in data) await recountBranches(tx, [...rows.map((r) => r.schoolGroupId as string), data.schoolGroupId as string].filter(Boolean));
     await writeAudit(tx, { actorType: 'user', actorId: actor.userId, action: 'bulk.update', objectType: def.key, details: { count: ids.length, fields: keys } });
     for (let i = 0; i < ids.length; i += 1000) {
