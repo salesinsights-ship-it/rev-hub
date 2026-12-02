@@ -15,6 +15,7 @@ import {
 import type { SafeHttp } from './safe-http';
 import type { SecretBox } from './secrets';
 import { DB } from '../tokens';
+import { DELIVER, deliveryHandler, matchEvents } from './webhook-out';
 
 export const INTEGRATION_HTTP = Symbol('INTEGRATION_HTTP');
 export const SECRET_BOX = Symbol('SECRET_BOX');
@@ -39,7 +40,11 @@ export class IntegrationRunner {
     @Inject(DB) private readonly db: Db,
     @Inject(INTEGRATION_HTTP) readonly http: SafeHttp,
     @Inject(SECRET_BOX) readonly secrets: SecretBox | null,
-  ) {}
+  ) {
+    // Feature 1: outgoing webhooks.
+    this.onEvents(matchEvents);
+    this.handle(DELIVER, deliveryHandler());
+  }
 
   handle(kind: string, fn: JobHandler) { this.handlers.set(kind, fn); return this; }
   onEvents(fn: EventMatcher) { this.matchers.push(fn); return this; }
@@ -105,7 +110,9 @@ export class IntegrationRunner {
       r = { ok: false, error: (e as Error).message || 'Unknown error', retryable: true };
     }
     if (r.ok) { await finishJob(this.db, job.id); return true; }
-    await failJob(this.db, job, r.error, { retryable: r.retryable });
+    // A job may carry its integration's first retry wait (in seconds); otherwise 1 minute.
+    const base = Number((job.payload as { baseSeconds?: number }).baseSeconds);
+    await failJob(this.db, job, r.error, { retryable: r.retryable, baseMs: base > 0 ? base * 1000 : undefined });
     return false;
   }
 }

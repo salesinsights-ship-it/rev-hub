@@ -136,6 +136,9 @@ export interface SafeHttpOptions extends UrlRules {
 export class SafeHttp {
   constructor(private readonly opts: SafeHttpOptions = {}) {}
 
+  /** The address rules this sender applies (used to check addresses when they are saved). */
+  get rules(): UrlRules { return { allowHttp: this.opts.allowHttp, allowPrivate: this.opts.allowPrivate }; }
+
   async send(req: SafeRequest, rules: UrlRules = {}): Promise<SafeResponse> {
     const r = { allowHttp: rules.allowHttp ?? this.opts.allowHttp, allowPrivate: this.opts.allowPrivate };
     const started = Date.now();

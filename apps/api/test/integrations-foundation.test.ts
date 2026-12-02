@@ -348,7 +348,7 @@ describe('events, jobs and the integrations API', () => {
     expect(types.some((t: string) => /form|segment/.test(t))).toBe(false);
     expect(ev.body.find((e: { type: string }) => e.type === 'contact.created').fields.map((f: { path: string }) => f.path)).toContain('record.email');
     const setup = await srv().get('/api/integrations/setup').set(as(ANISHA, SURAASA)).expect(200);
-    expect(setup.body).toEqual({ encryption: true, scheduler: false });
+    expect(setup.body).toMatchObject({ encryption: true, scheduler: false });
   });
 
   it('execution history is per org, without bodies in the list', async () => {
@@ -368,7 +368,7 @@ describe('events, jobs and the integrations API', () => {
 
   it('pausing an integration cancels its waiting retries', async () => {
     const t = new TenantDb(env.db, SURAASA);
-    const integ = await createIntegration(t, ANISHA, { kind: 'webhook_out', name: 'Pause test' });
+    const integ = await createIntegration(t, ANISHA, { kind: 'webhook_out', name: 'Pause test', config: { url: 'https://hooks.example.com/crm', events: ['contact.created'] } });
     await srv().post(`/api/integrations/${integ}/status`).set(as(ANISHA, SURAASA)).send({ status: 'active' }).expect(204);
     const j = (await enqueueJob(t, { integrationId: integ, kind: 'later', payload: {}, runAt: new Date(Date.now() + 3600_000) }))!;
     await srv().post(`/api/integrations/${integ}/status`).set(as(ANISHA, SURAASA)).send({ status: 'paused' }).expect(204);

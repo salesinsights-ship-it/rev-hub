@@ -1,9 +1,10 @@
 // The CRM's event log. Each record change writes its events in the same transaction as the change, so an
 // event exists exactly when the change was saved. Integrations (and later the automation builder) read
 // these events; nothing here calls an outside system.
-import { and, asc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
+import { invalid } from '../access';
 import type { Db } from '../client';
-import { objectFieldsFor, OBJECT_KEYS, publicRow, type ChangeSource, type Row } from '../records';
+import { col, cols, objectDef, objectFieldsFor, OBJECT_KEYS, publicRow, refsFor, type ChangeSource, type Row } from '../records';
 import { outboxEvents } from '../schema';
 import type { TenantDb } from '../tenant';
 
@@ -47,6 +48,18 @@ export function eventCatalogue(): EventInfo[] {
 let known: Set<string> | null = null;
 export const isKnownEvent = (type: string) => (known ??= new Set(eventCatalogue().map((e) => e.type))).has(type);
 
+const NAME_FIELDS: { path: string; label: string; for: string[] | null }[] = [
+  { path: 'names.owner', label: 'Owner name', for: null },
+  { path: 'names.previousOwner', label: 'Previous owner name', for: null },
+  { path: 'names.stage', label: 'Stage name', for: ['deal'] },
+  { path: 'names.previousStage', label: 'Previous stage name', for: ['deal'] },
+  { path: 'names.pipeline', label: 'Pipeline name', for: ['deal'] },
+  { path: 'names.branch', label: 'School branch name', for: ['contact', 'lead'] },
+  { path: 'names.group', label: 'School group name', for: ['school_branch'] },
+  { path: 'names.contact', label: 'Contact name', for: ['lead'] },
+  { path: 'names.product', label: 'Product name', for: ['lead'] },
+];
+
 /** The fields an event carries, for mapping screens: the event's own, the record's, and this org's custom fields. */
 export async function eventFields(t: TenantDb, type: string) {
   const objectType = type.split('.')[0];
@@ -58,6 +71,7 @@ export async function eventFields(t: TenantDb, type: string) {
     { path: 'event.source', label: 'Where the change came from', type: 'text' },
     { path: 'record.id', label: 'Record ID', type: 'text' },
     ...fields,
+    ...NAME_FIELDS.filter((n) => !n.for || n.for.includes(objectType)).map(({ path, label }) => ({ path, label, type: 'text' })),
   ];
 }
 
@@ -131,4 +145,67 @@ export async function pruneEvents(db: Db, days = 30) {
 export async function getEvent(t: TenantDb, id: number) {
   const [e] = await t.select(outboxEvents, eq(outboxEvents.id, id)).limit(1);
   return e ?? null;
+}
+
+// ---------------------------------------------------------------- variables for one event
+
+/**
+ * The variables an event offers to templates and conditions:
+ * event.*, record.*, changes.<field>.from/to, and names.* (owner, stage, pipeline, branch, group, contact, product)
+ * so a webhook can send "Closed Won" instead of a stage id.
+ */
+export async function eventContext(t: TenantDb, e: { id: number | string; type: string; createdAt: Date | string; payload: Record<string, unknown> }) {
+  const record = (e.payload.record ?? {}) as Row;
+  const changes = (e.payload.changes ?? {}) as Record<string, { from: unknown; to: unknown }>;
+  const refs = await refsFor(t, [record, ...(changes.stageId ? [{ stageId: changes.stageId.from }] : []), ...(changes.ownerId ? [{ ownerId: changes.ownerId.from }] : [])]);
+  const name = (map: Record<string, string>, id: unknown) => (typeof id === 'string' ? map[id] ?? null : null);
+  const stageMap = refs.stage as Record<string, string>;
+  return {
+    event: { id: Number(e.id), type: e.type, occurredAt: new Date(e.createdAt).toISOString(), source: e.payload.source ?? null },
+    record,
+    changes,
+    names: {
+      owner: name(refs.users, record.ownerId),
+      previousOwner: changes.ownerId ? name(refs.users, changes.ownerId.from) : null,
+      stage: name(stageMap, record.stageId),
+      previousStage: changes.stageId ? name(stageMap, changes.stageId.from) : null,
+      pipeline: name(refs.pipeline, record.pipelineId),
+      branch: name(refs.school_branch, record.branchId ?? record.primaryBranchId),
+      group: name(refs.school_group, record.schoolGroupId),
+      contact: name(refs.contact, record.contactId),
+      product: name(refs.product, record.productId),
+    },
+  };
+}
+
+/**
+ * An example event for tests and previews: built from this org's most recently changed record of that type, or,
+ * when there is none, from clearly labelled test values ("Test First name").
+ */
+export async function sampleEvent(t: TenantDb, type: string) {
+  if (!isKnownEvent(type)) throw invalid('Unknown event');
+  const objectType = type.split('.')[0];
+  const def = objectDef(objectType);
+  const c = cols(def.table);
+  const [row] = (await t.select(def.table, isNull(c.deletedAt)).orderBy(desc(col(def.table, 'updatedAt'))).limit(1)) as Row[];
+  let record: Row;
+  let isTestData = false;
+  if (row) record = snapshot(row);
+  else {
+    isTestData = true;
+    record = { id: '00000000-0000-0000-0000-000000000000' };
+    for (const f of await objectFieldsFor(t, objectType)) {
+      const ft = String(f.type);
+      const opts = Array.isArray(f.values) ? (f.values as string[]) : [];
+      const v = ['number', 'int', 'money'].includes(ft) ? 1000 : ft === 'checkbox' ? true : ft === 'date' ? '2026-01-01' : ft === 'email' ? 'test@example.com'
+        : ft === 'multi_select' ? opts.slice(0, 1) : ['enum', 'dropdown'].includes(ft) && opts.length ? opts[0] : `Test ${f.label}`;
+      if (f.name.startsWith('props.')) record.props = { ...((record.props ?? {}) as Row), [f.name.slice(6)]: v };
+      else if (ft !== 'ref' && ft !== 'user') record[f.name] = v;
+    }
+  }
+  const changes: Record<string, { from: unknown; to: unknown }> | null = type.endsWith('.stage_changed') ? { stageId: { from: null, to: record.stageId ?? null } }
+    : type.endsWith('.status_changed') ? { status: { from: 'new', to: record.status ?? null } }
+    : type.endsWith('.owner_changed') ? { ownerId: { from: null, to: record.ownerId ?? null } }
+    : type.endsWith('.updated') ? { updatedAt: { from: null, to: record.updatedAt ?? null } } : null;
+  return { event: { id: 0, type, createdAt: new Date().toISOString(), payload: { record, changes, source: 'test' } }, isTestData };
 }
