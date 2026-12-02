@@ -491,7 +491,22 @@ async function emit(tx: TenantDb, def: ObjectDef, kind: 'created' | 'updated' | 
   if (after) await recordEvents(tx, eventsForChange(def.key, kind, before, after, source, actorId));
 }
 
-interface WriteOpts { source?: ChangeSource }
+interface WriteOpts {
+  source?: ChangeSource;
+  /** The record's updatedAt as the person's screen last saw it. When given and the record has changed since, the save is
+   *  refused with 409 instead of silently overwriting the newer change (optimistic concurrency, audit finding AUD-C1). */
+  expectedUpdatedAt?: string;
+}
+
+export const STALE_MESSAGE = 'Someone else saved changes to this record after you opened it, so your changes were not saved. Copy anything you need, then reopen the record to see the latest version.';
+
+function checkVersion(current: Row, expected: string | undefined) {
+  if (!expected) return;
+  const at = current.updatedAt instanceof Date ? current.updatedAt.getTime() : Date.parse(String(current.updatedAt));
+  const want = Date.parse(expected);
+  if (Number.isNaN(want)) throw invalid('The record version sent with this save is not a valid date');
+  if (at !== want) throw conflict(STALE_MESSAGE, { stale: true, updatedAt: new Date(at).toISOString(), updatedBy: current.updatedBy ?? null });
+}
 
 export async function createRecord(t: TenantDb, actor: Actor, key: string, input: Row, opts: WriteOpts = {}) {
   const def = objectDef(key);
@@ -527,6 +542,7 @@ export async function createRecord(t: TenantDb, actor: Actor, key: string, input
 export async function updateRecord(t: TenantDb, actor: Actor, key: string, id: string, input: Row, opts: WriteOpts = {}) {
   const def = objectDef(key);
   const before = await loadVisible(t, actor, def, id);
+  checkVersion(before, opts.expectedUpdatedAt);
   const scope = await scopeFor(t, actor, def.key, 'edit');
   if (!(await ownerInScope(t, actor, scope, before.ownerId as string | null))) throw forbidden('You cannot edit this record');
   const data = await clean(t, def, input);
@@ -550,6 +566,11 @@ export async function updateRecord(t: TenantDb, actor: Actor, key: string, id: s
   if (changed.length === 0 && propChanges.length === 0) return { changed: [] };
   const now = new Date();
   await t.transaction(async (tx) => {
+    // Checked again under a row lock, so two saves from the same old screen cannot both pass the check above.
+    if (opts.expectedUpdatedAt) {
+      const [locked] = (await tx.select(def.table, eq(cols(def.table).id, id)).for('update').limit(1)) as Row[];
+      if (locked) checkVersion(locked, opts.expectedUpdatedAt);
+    }
     const set: Row = { updatedBy: actor.userId, updatedAt: now };
     for (const k of changed) set[k] = plain[k];
     for (const k of ['probability', 'amountInr', 'stageEnteredAt', 'closedAt']) if (k in plain) set[k] = plain[k];

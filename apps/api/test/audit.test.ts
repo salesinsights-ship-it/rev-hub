@@ -55,7 +55,7 @@ beforeAll(async () => {
 afterAll(async () => { await app?.close(); await env?.drop(); });
 
 describe('Concurrency (audit section 4)', () => {
-  it.fails('AUD-C1: a stale edit must not silently overwrite a newer one (optimistic concurrency)', async () => {
+  it('AUD-C1: a stale edit must not silently overwrite a newer one (optimistic concurrency)', async () => {
     const id = (await api().post('/api/records/contacts').set(as(ANISHA)).send({ firstName: 'Ravi', email: 'ravi@school.example', designation: 'Principal' }).expect(201)).body.id;
     // Both people open the record at the same version.
     const seenByAnisha = (await api().get(`/api/records/contacts/${id}`).set(as(ANISHA))).body.record;
@@ -63,8 +63,18 @@ describe('Concurrency (audit section 4)', () => {
     expect(seenByAnisha.updatedAt).toBe(seenByManish.updatedAt);
     await api().patch(`/api/records/contacts/${id}`).set(as(ANISHA)).send({ designation: 'Director' }).expect(200);
     // Manish saves from his stale screen. A CRM with conflict detection answers 409 here.
-    const r = await api().patch(`/api/records/contacts/${id}`).set(as(MANISH)).send({ designation: 'Trustee' });
+    const r = await api().patch(`/api/records/contacts/${id}`).set({ ...as(MANISH), 'if-match': seenByManish.updatedAt }).send({ designation: 'Trustee' });
     expect(r.status, 'stale save was accepted: the API has no version check, last write wins').toBe(409);
+    expect(r.body.details).toMatchObject({ stale: true });
+    expect((await api().get(`/api/records/contacts/${id}`).set(as(ANISHA))).body.record.designation).toBe('Director');
+    // Saving from the current version still works, and so do callers that send no version (imports, webhooks).
+    const now = (await api().get(`/api/records/contacts/${id}`).set(as(MANISH))).body.record.updatedAt;
+    await api().patch(`/api/records/contacts/${id}`).set({ ...as(MANISH), 'if-match': now }).send({ designation: 'Trustee' }).expect(200);
+    await api().patch(`/api/records/contacts/${id}`).set(as(MANISH)).send({ designation: 'MD' }).expect(200);
+    // Two saves from the same screen version at the same moment: one wins, the other is told.
+    const v = (await api().get(`/api/records/contacts/${id}`).set(as(ANISHA))).body.record.updatedAt;
+    const both = await Promise.all(['Principal', 'CEO'].map((d) => api().patch(`/api/records/contacts/${id}`).set({ ...as(ANISHA), 'if-match': v }).send({ designation: d })));
+    expect(both.map((x) => x.status).sort()).toEqual([200, 409]);
   });
 
   it.fails('AUD-C2: converting the same lead twice at the same moment must create only one deal', async () => {
