@@ -19,9 +19,9 @@
 .cf-menu-item { display: flex; align-items: center; gap: 8px; padding: 6px; border-radius: var(--r-sm); cursor: pointer; color: var(--text-2); }
 .cf-menu-item:hover { background: var(--hover); }
 
-.cf-filter { position: relative; display: inline-flex; align-items: center; }
-.cf-filter .input { width: auto; min-width: 150px; padding-right: 28px; }
-.cf-filter-x { position: absolute; right: 4px; width: 22px; height: 22px; border: 0; border-radius: var(--r-sm); background: none; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; }
+.cf-filter { display: inline-flex; align-items: center; gap: 2px; }
+.cf-filter .input { width: auto; min-width: 150px; }
+.cf-filter-x { flex: none; width: 22px; height: 22px; border: 0; border-radius: var(--r-sm); background: none; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; }
 .cf-filter-x:hover { background: var(--hover); color: var(--text); }
 .cf-badge-custom { font-size: 10px; }
 

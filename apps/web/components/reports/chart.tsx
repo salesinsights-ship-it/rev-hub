@@ -140,8 +140,8 @@ function ColumnChart({ rows, label, fmt, measure, compact }: Props) {
     <div className="rp-svg" ref={ref} onMouseLeave={() => setTip(null)}>
       {w > 0 && (
         <svg width={w} height={h} role="img" aria-label={`${measure} by ${rows.length} groups, shown as columns. The table lists every value.`}>
-          {!compact && t.map((v) => <g key={v}><line className="rp-grid" x1={pad.left} x2={w - pad.right} y1={y(v)} y2={y(v)} /><text className="rp-axis" x={pad.left - 8} y={y(v) + 4} textAnchor="end">{fmt.short(v)}</text></g>)}
-          {compact && <line className="rp-grid" x1={pad.left} x2={w - pad.right} y1={y(0)} y2={y(0)} />}
+          {!compact && t.map((v) => <g key={v}><line className="rp-gridline" x1={pad.left} x2={w - pad.right} y1={y(v)} y2={y(v)} /><text className="rp-axis" x={pad.left - 8} y={y(v) + 4} textAnchor="end">{fmt.short(v)}</text></g>)}
+          {compact && <line className="rp-gridline" x1={pad.left} x2={w - pad.right} y1={y(0)} y2={y(0)} />}
           {rows.map((r, i) => {
             const cx = pad.left + band * i + band / 2;
             const hh = Math.max(r.value > 0 ? 2 : 0, y(0) - y(r.value));
@@ -183,8 +183,8 @@ function LineChart({ rows, label, fmt, measure, compact }: Props) {
       {w > 0 && (
         <svg width={w} height={h} role="img" aria-label={`${measure} over ${rows.length} periods, shown as a line. The table lists every value.`}
           onMouseMove={(e) => { const b = e.currentTarget.getBoundingClientRect(); const i = Math.round(((e.clientX - b.left - pad.left) / Math.max(iw, 1)) * last); setHover(Math.min(last, Math.max(0, rows.length === 1 ? 0 : i))); }}>
-          {!compact && t.map((v) => <g key={v}><line className="rp-grid" x1={pad.left} x2={w - pad.right} y1={y(v)} y2={y(v)} /><text className="rp-axis" x={pad.left - 8} y={y(v) + 4} textAnchor="end">{fmt.short(v)}</text></g>)}
-          {compact && <line className="rp-grid" x1={pad.left} x2={w - pad.right} y1={y(0)} y2={y(0)} />}
+          {!compact && t.map((v) => <g key={v}><line className="rp-gridline" x1={pad.left} x2={w - pad.right} y1={y(v)} y2={y(v)} /><text className="rp-axis" x={pad.left - 8} y={y(v) + 4} textAnchor="end">{fmt.short(v)}</text></g>)}
+          {compact && <line className="rp-gridline" x1={pad.left} x2={w - pad.right} y1={y(0)} y2={y(0)} />}
           <path className="rp-area" d={`M${x(0)},${y(0)} L${pts.join(' L')} L${x(last)},${y(0)} Z`} />
           <polyline className="rp-line" points={pts.join(' ')} />
           {rows.map((r, i) => i % every === 0 || i === last ? <text key={i} className="rp-axis" x={x(i)} y={h - pad.bottom + 16} textAnchor={i === 0 && rows.length > 1 ? 'start' : i === last && rows.length > 1 ? 'end' : 'middle'}>{compact ? clip(label(r), 10) : label(r)}</text> : null)}

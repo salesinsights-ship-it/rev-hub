@@ -236,7 +236,7 @@ export function ReportBuilder({ report, template }: { report: SavedReport | null
                         {missing(flt.field) && <option value={flt.field}>(removed field)</option>}
                         {(fields ?? []).map((x) => <option key={x.name} value={x.name}>{x.label}</option>)}
                       </select>
-                      <button type="button" className="cf-filter-x" style={{ position: 'static' }} aria-label="Remove filter" onClick={() => upd({ filters: d.filters!.filter((_, j) => j !== i) })}>×</button>
+                      <button type="button" className="cf-filter-x" aria-label="Remove filter" onClick={() => upd({ filters: d.filters!.filter((_, j) => j !== i) })}>×</button>
                     </div>
                     {f && <select className="input" aria-label="Condition" value={flt.op} onChange={(e) => set({ op: e.target.value, value: f.kind === 'bool' ? flt.value ?? true : e.target.value === 'contains' || flt.op === 'contains' ? undefined : flt.value })}>{OPS[f.kind].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>}
                     {f && <ValueInput f={f} filter={flt} onChange={(value) => set({ value })} />}
