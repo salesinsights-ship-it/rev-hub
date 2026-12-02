@@ -67,7 +67,7 @@ describe('Concurrency (audit section 4)', () => {
     expect(r.status, 'stale save was accepted: the API has no version check, last write wins').toBe(409);
   });
 
-  it.fails('AUD-C2: converting the same lead twice at the same moment must create only one deal', async () => {
+  it('AUD-C2: converting the same lead twice at the same moment must create only one deal', async () => {
     const lead = (await api().post('/api/records/leads').set(as(ANISHA)).send({ title: 'Race lead', productId: '00000000-0000-7000-8000-000000000201' }).expect(201)).body.id;
     const results = await Promise.all([1, 2, 3].map(() => api().post(`/api/leads/${lead}/convert`).set(as(ANISHA)).send({ pipelineId: TDC })));
     const deals = await api().get('/api/records/deals?q=Race%20lead').set(as(ANISHA)).expect(200);

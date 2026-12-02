@@ -742,24 +742,30 @@ export async function convertLead(t: TenantDb, actor: Actor, leadId: string, inp
   const dealScope = await requireScope(t, actor, 'deal', 'create');
   const ownerId = (lead.ownerId as string | null) ?? actor.userId;
   const dealOwner = (await ownerInScope(t, actor, dealScope, ownerId)) ? ownerId : actor.userId;
-  const dealId = await createRecord(t, actor, 'deal', {
-    name: input.name || lead.title, pipelineId, ownerId: dealOwner,
-    amount: input.amount ?? null,
-    originalSource: lead.originalSource, originalSourceDetail: lead.originalSourceDetail ?? null,
-    branchId: lead.branchId ?? undefined, contactIds: lead.contactId ? [lead.contactId] : [],
-  });
-  const now = new Date();
-  await t.transaction(async (tx) => {
+  // One transaction with the lead row locked: a second conversion (double-click, two people at once) waits here,
+  // then sees convertedDealId and is refused, and the deal and the lead change are saved together or not at all.
+  return t.transaction(async (tx) => {
+    const [current] = (await tx.select(leads, and(eq(leads.id, leadId), isNull(leads.deletedAt)) as SQL).for('update').limit(1)) as Row[];
+    if (!current) throw notFound();
+    if (current.convertedDealId) throw conflict('This lead is already converted', { dealId: current.convertedDealId });
+    if (current.status === 'disqualified') throw conflict('A disqualified lead cannot be converted');
+    const dealId = await createRecord(tx, actor, 'deal', {
+      name: input.name || lead.title, pipelineId, ownerId: dealOwner,
+      amount: input.amount ?? null,
+      originalSource: lead.originalSource, originalSourceDetail: lead.originalSourceDetail ?? null,
+      branchId: lead.branchId ?? undefined, contactIds: lead.contactId ? [lead.contactId] : [],
+    });
+    const now = new Date();
     await tx.update(leads, { status: 'qualified', convertedDealId: dealId, convertedAt: now, updatedBy: actor.userId, updatedAt: now }, eq(leads.id, leadId));
     await tx.insert(propertyHistory, [
-      { objectType: 'lead', recordId: leadId, propertyKey: 'status', oldValue: lead.status, newValue: 'qualified', changedBy: actor.userId, changeSource: 'ui', changedAt: now },
+      { objectType: 'lead', recordId: leadId, propertyKey: 'status', oldValue: current.status, newValue: 'qualified', changedBy: actor.userId, changeSource: 'ui', changedAt: now },
       { objectType: 'lead', recordId: leadId, propertyKey: 'convertedDealId', oldValue: null, newValue: dealId, changedBy: actor.userId, changeSource: 'ui', changedAt: now },
     ]);
     await writeAudit(tx, { actorType: 'user', actorId: actor.userId, action: 'lead.convert', objectType: 'lead', recordId: leadId, details: { dealId } });
     const [after] = (await tx.select(leads, eq(leads.id, leadId)).limit(1)) as Row[];
-    const events = eventsForChange('lead', 'updated', lead, after, 'ui', actor.userId);
+    const events = eventsForChange('lead', 'updated', current, after, 'ui', actor.userId);
     events.push({ ...events[0], type: 'lead.converted', changes: { convertedDealId: { from: null, to: dealId } } });
     await recordEvents(tx, events);
+    return dealId;
   });
-  return dealId;
 }
