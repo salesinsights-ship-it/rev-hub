@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation';
 import { apiGet, type Me } from '@/lib/api';
 import { ChangePasswordForm } from './form';
 
-export const metadata = { title: 'Choose your password · Suraasa CRM' };
+export const metadata = { title: 'Choose your password · Rev Hub' };
 
 /** Outside the main app layout, so it still opens while someone is on a temporary password. */
 export default async function ChangePasswordPage() {
@@ -11,7 +11,7 @@ export default async function ChangePasswordPage() {
   return (
     <main className="signin">
       <div className="card signin-card">
-        <div className="brand"><span className="brand-mark" aria-hidden>S</span><span>Suraasa CRM</span></div>
+        <div className="brand"><img className="brand-mark" src="/icon.png" alt="" width={28} height={28} /><span>Rev Hub</span></div>
         <div className="stack-sm">
           <h1>{me.mustChangePassword ? 'Choose your password' : me.hasPassword ? 'Change your password' : 'Set a password'}</h1>
           <p className="muted">

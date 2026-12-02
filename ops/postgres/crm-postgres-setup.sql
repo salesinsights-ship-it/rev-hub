@@ -1,4 +1,4 @@
--- Suraasa CRM: one-time PostgreSQL setup for a shared server (not needed on a single Windows computer,
+-- Rev Hub (Suraasa CRM): one-time PostgreSQL setup for a shared server (not needed on a single Windows computer,
 -- where "Start CRM.bat" does all of this itself).
 --
 -- Creates two logins and the database:

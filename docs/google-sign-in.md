@@ -5,7 +5,7 @@ suraasa.com Google Workspace. It is free and takes about 10 minutes.
 
 1. Open Google Cloud Console (console.cloud.google.com) signed in with a suraasa.com admin account.
 2. Create a project named `suraasa-crm`.
-3. Go to **APIs & Services → OAuth consent screen**. Choose **Internal** (only suraasa.com accounts can use it). App name: Suraasa CRM.
+3. Go to **APIs & Services → OAuth consent screen**. Choose **Internal** (only suraasa.com accounts can use it). App name: Rev Hub.
    Scopes: `openid`, `email`, `profile` only.
 4. Go to **APIs & Services → Credentials → Create credentials → OAuth client ID**. Type: **Web application**.
    Add these exactly (Google allows plain `http` only for `localhost`):

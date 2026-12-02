@@ -25,8 +25,20 @@ export async function freshDatabase() {
       await pool.end();
       const c = new Client({ connectionString: serverUrl('postgres') });
       await c.connect();
-      await c.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
-      await c.end();
+      // WITH (FORCE) may not end a session started by another role (on Windows CI this is usually an autovacuum
+      // worker that has just woken on the test database), and PostgreSQL then refuses with 42501. Those sessions
+      // finish on their own within moments, so wait and try again instead of failing a run whose tests all passed.
+      try {
+        for (let attempt = 1; ; attempt++) {
+          try { await c.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`); break; }
+          catch (e) {
+            if ((e as { code?: string }).code !== '42501' || attempt >= 10) throw e;
+            await new Promise((r) => setTimeout(r, 500 * attempt));
+          }
+        }
+      } finally {
+        await c.end();
+      }
     },
   };
 }
