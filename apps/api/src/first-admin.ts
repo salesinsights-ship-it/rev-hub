@@ -15,7 +15,7 @@ export async function issueFirstAdminPasswords(db: Db, hasher: Hasher, emails?: 
         '==================== FIRST ADMIN SIGN-IN ====================',
         `Nobody has chosen a CRM password yet, so a temporary one was made for ${r.email}.`,
         `  Email:              ${r.email}`,
-        `  Temporary password: ${r.password}`,
+        `  Temporary password: ${r.password}   (19 characters; copy only these)`,
         'Sign in with these on the CRM sign-in page, under "Sign in with email".',
         'You will be asked to choose your own password straight away.',
         '=============================================================',

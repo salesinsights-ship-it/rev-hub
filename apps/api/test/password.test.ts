@@ -101,12 +101,12 @@ describe('first-admin setup', () => {
     const audit = await env.db.select().from(schema.auditLog).where(eq(schema.auditLog.recordId, MANISH));
     expect(JSON.stringify(audit)).not.toContain(pw['manish@suraasa.com']);
   });
-  it('a second start within 15 minutes keeps the same passwords', async () => {
+  it('a second start within 55 minutes keeps the same passwords', async () => {
     const rs = await ensureFirstAdmins(env.db, { hash: hasher.hash });
     expect(rs.every((r) => r.action === 'recently_issued')).toBe(true);
     expect((await signIn('shrayansh.sood@suraasa.com', pw['shrayansh.sood@suraasa.com'])).status).toBe(200);
   });
-  it('after 15 minutes, a password nobody used is replaced; one already used is kept', async () => {
+  it('after 55 minutes, a password nobody used is replaced; one already used is kept', async () => {
     const later = new Date(Date.now() + FIRST_ADMIN_REISSUE_MS + 60_000);
     const rs = await ensureFirstAdmins(env.db, { hash: hasher.hash, now: later });
     expect(one(rs, 'shrayansh.sood@suraasa.com')?.action).toBe('in_use');
