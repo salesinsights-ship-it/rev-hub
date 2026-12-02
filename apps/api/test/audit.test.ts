@@ -6,7 +6,7 @@ import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { schema } from '@crm/db';
+import { newId, schema } from '@crm/db';
 import { freshDatabase } from '@crm/db/src/test-db';
 import { AppModule } from '../src/app.module';
 import type { SessionReader } from '../src/tokens';
@@ -113,6 +113,16 @@ describe('Data integrity (audit section 3)', () => {
     const l = (await api().get(`/api/records/leads/${lead}`).set(as(ANISHA))).body;
     // Either the delete is refused / warned (409) or the lead stops pointing at it.
     expect(del.status === 409 || l.record.contactId === null, `delete returned ${del.status}; lead still points at deleted contact ${l.record.contactId}`).toBe(true);
+  });
+
+  it('AUD-D5: the deal board must show every deal (or say it is cut) once a pipeline passes 2,000 deals', async () => {
+    const old = new Date('2025-01-01T00:00:00Z');
+    const rows = Array.from({ length: 2000 }, (_, i) => ({ id: newId(), orgId: ORG, name: `Old closed deal ${i}`, pipelineId: TDC, stageId: S.won, amount: '1000', amountInr: '1000', currency: 'INR', ownerId: ANISHA, stageEnteredAt: old, createdBy: ANISHA, updatedBy: ANISHA }));
+    for (let i = 0; i < rows.length; i += 500) await env.db.insert(schema.deals).values(rows.slice(i, i + 500) as never);
+    const fresh = (await api().post('/api/records/deals').set(as(ANISHA)).send({ name: 'Brand new deal', pipelineId: TDC, amount: 777 }).expect(201)).body.id;
+    const board = (await api().get(`/api/pipelines/${TDC}/board`).set(as(ANISHA)).expect(200)).body;
+    const ids = board.stages.flatMap((st: { deals: { id: string }[] }) => st.deals.map((d) => d.id));
+    expect(ids.includes(fresh), `board returned ${ids.length} deals and silently left out today's new deal`).toBe(true);
   });
 });
 
