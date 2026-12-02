@@ -208,6 +208,25 @@ describe('Authorisation (audit section 5)', () => {
   });
 });
 
+describe('Scope of duplicate warnings (audit section 5)', () => {
+  it('AUD-S8: a duplicate warning does not show the name of a contact the person may not see', async () => {
+    // The standard roles see every contact; a custom role limited to its own contacts must not learn other names.
+    const role = newId();
+    const user = newId();
+    await env.db.insert(schema.roles).values({ id: role, orgId: ORG, name: 'Own contacts only', isSystem: false });
+    await env.db.insert(schema.rolePermissions).values(['view', 'create'].map((action) => ({ orgId: ORG, roleId: role, objectKey: 'contact', action: action as 'view', scope: 'own' as const })));
+    await env.db.insert(schema.users).values({ id: user, orgId: ORG, email: 'ownonly@suraasa.com', name: 'Own Only', status: 'active' });
+    await env.db.insert(schema.userRoles).values({ orgId: ORG, userId: user, roleId: role });
+    await api().post('/api/records/contacts').set(as(ANISHA)).send({ firstName: 'Private', lastName: 'Person', email: 'private.person@school.example' }).expect(201);
+    const d = (await api().post('/api/records/contacts/duplicates').set(as(user)).send({ email: 'private.person@school.example' }).expect(200)).body;
+    expect(d).toHaveLength(1);
+    expect(d[0].id).toBeNull();
+    expect(d[0].title).not.toContain('Private');
+    const mine = (await api().post('/api/records/contacts/duplicates').set(as(ANISHA)).send({ email: 'private.person@school.example' }).expect(200)).body;
+    expect(mine[0].title).toBe('Private Person');
+  });
+});
+
 describe('Input handling (audit section 5)', () => {
   it('AUD-I1: script text in names is stored as text and never interpreted (control: should pass)', async () => {
     const id = (await api().post('/api/records/contacts').set(as(ANISHA)).send({ firstName: '<img src=x onerror=alert(1)>', email: 'xss@school.example' }).expect(201)).body.id;
