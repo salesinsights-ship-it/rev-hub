@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
+import { attachDatabasePool } from '@vercel/functions';
 import express from 'express';
 import { createDb } from '@crm/db';
 import { AppModule } from './app.module';
@@ -11,7 +12,9 @@ import type { SessionReader } from './tokens';
 
 async function main() {
   const cfg = loadConfig();
-  const { db } = createDb(cfg.databaseUrl);
+  const { db, pool } = createDb(cfg.databaseUrl);
+  // On Vercel this closes idle database connections before a paused copy of the API is shut down; elsewhere it does nothing.
+  attachDatabasePool(pool);
   const auth = createAuth(db, cfg);
 
   const sessions: SessionReader = {

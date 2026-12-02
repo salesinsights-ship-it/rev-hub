@@ -108,16 +108,19 @@ host other than localhost, so it cannot touch the live database.
 | `GOOGLE_CLIENT_ID` | Google OAuth client for sign-in; while unset, the CRM runs but nobody can sign in | To sign in | No | `.env` |
 | `GOOGLE_CLIENT_SECRET` | Google OAuth client secret | To sign in | Yes | `.env` |
 | `GOOGLE_HOSTED_DOMAIN` | Shows only `suraasa.com` accounts on Google's picker (the server still checks) | Recommended | No | `.env` |
-| `API_INTERNAL_URL` | How the website's server reaches the API (`http://api:4000` in Docker) | Yes | No | Set in `deploy/docker-compose.*.yml` |
+| `API_INTERNAL_URL` | How the website's server reaches the API (`http://api:4000` in Docker; the API project's address on Vercel) | Yes | No | `deploy/docker-compose.*.yml`; Vercel website project |
 | `PORT` | API port | No (4000) | No | `.env` |
 | `HOST` | Address the API answers on; the Windows setup uses `127.0.0.1` (this computer only) | No (all) | No | `.env` |
 | `TEST_DATABASE_URL` | PostgreSQL server for the automated tests (any database on it; the login needs CREATEDB) (they create and drop their own databases) | Tests only | Local only | Your shell; CI sets it |
 | `E2E_DATABASE_URL`, `E2E_BASE_URL` | Database and address for the browser checks (local databases only) | Browser checks only | Local only | Your shell; CI sets it |
 | `PROXY_API` | `1` makes a production build of the website forward `/api` itself (Windows setup and CI; a server uses Caddy) | No | No | Setup, CI |
 | `NEXT_STANDALONE` | `1` builds the self-contained website used by the server image | No | No | `deploy/Dockerfile.web` |
+| `PG_POOL_MAX` | Most database connections each running copy of the API opens | No (10; use 5 on Vercel) | No | `.env`; Vercel API project |
+| `NEXT_PUBLIC_IMPORT_MAX_MB` | Largest CSV import file in MB, shown and checked in the browser | No (25; set 4 on Vercel) | No | Vercel website project |
 
-Nothing is prefixed `NEXT_PUBLIC_`, so no setting reaches the browser. Keep real values in a password manager and in the
-server's or computer's `.env` file only. `.env` files are ignored by Git and Docker.
+Only `NEXT_PUBLIC_IMPORT_MAX_MB` reaches the browser (it is not secret). Keep real values in a password manager and in
+the server's or computer's `.env` file, or in Vercel's Environment Variables, only. On Vercel the per-project and
+per-environment values are listed in [docs/vercel.md](docs/vercel.md). `.env` files are ignored by Git and Docker.
 
 ## Database changes
 
@@ -160,9 +163,13 @@ runs all of the above, including the browser checks, on every pull request.
 
 ## Where it runs
 
-Decided 1 Dec 2026: the CRM runs on one Windows computer with PostgreSQL on the same computer
-([docs/windows-setup.md](docs/windows-setup.md)). Oracle Cloud and Vercel are not used. Each start through the
-desktop shortcut pulls `main`, applies new migrations, re-runs the tests and rebuilds when the code changed, then starts.
+- **Vercel** (chosen 1 Dec 2026, Pro plan) with a hosted PostgreSQL on **Neon**: two Vercel projects from this
+  repository, the website (`apps/web`) and the API (`apps/api`, NestJS as one Vercel Function). Each API deploy brings
+  its environment's database tables up to date first. Setup, every setting for Production and Preview, and the limits
+  (4 MB imports, Neon free plan) are in [docs/vercel.md](docs/vercel.md). `vercel build` for both is checked in CI.
+- **One Windows computer** with PostgreSQL on the same computer ([docs/windows-setup.md](docs/windows-setup.md)): a
+  private development and test copy. Each start through the desktop shortcut pulls `main`, applies new migrations,
+  re-runs the tests and rebuilds when the code changed, then starts. It does not sync with Vercel.
 
 ### Optional: a shared server later
 
@@ -190,7 +197,7 @@ Nothing is backed up automatically yet. To copy the whole database to one file o
 CRM folder; the password is in `.env`):
 
 ```powershell
-& "C:\Program Files\PostgreSQL\17\bin\pg_dump.exe" -h 127.0.0.1 -U crm -F c -f "$HOME\Documents\crm-backup.dump" crm
+& "C:\Program Files\PostgreSQL\17\bin\pg_dump.exe" -h 127.0.0.1 -U suraasa_crm -F c -f "$HOME\Documents\crm-backup.dump" suraasa_crm
 ```
 
 Take one before any update that adds a migration, and keep copies off the computer.

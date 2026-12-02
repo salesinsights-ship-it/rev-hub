@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Put, Query, Res } from '@nestjs/common';
+import { waitUntil } from '@vercel/functions';
 import type { Response } from 'express';
 import {
   addLink, addStage, convertLead, createPipeline, createRecord, createTeam, deactivateUser, dealBoard, deleteRecord,
@@ -237,7 +238,9 @@ export class ImportsController {
   @Post()
   async start(@Tenant() t: TenantDb, @Act() a: Actor, @Body() b: ImportRequest) {
     const job = await startImport(t, a, { ...b, objectType: keyOf(b.objectType) });
-    void job.run();
+    // waitUntil keeps the import running after the reply on Vercel, up to the function's time limit. Elsewhere it
+    // simply lets the promise run.
+    waitUntil(job.run());
     return { id: job.id };
   }
 

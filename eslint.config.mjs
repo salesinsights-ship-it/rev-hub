@@ -11,7 +11,7 @@ const dbOnly = {
 };
 
 export default tseslint.config(
-  { ignores: ['**/dist/**', '**/.next/**', '**/node_modules/**', '**/next-env.d.ts'] },
+  { ignores: ['**/.vercel/**', '**/dist/**', '**/.next/**', '**/node_modules/**', '**/next-env.d.ts'] },
   ...tseslint.configs.recommended,
   {
     rules: {

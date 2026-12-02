@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nestjs",
+  "buildCommand": "pnpm --filter @crm/db build && node ../../scripts/vercel/migrate-on-deploy.mjs && pnpm run build",
+  "regions": ["sin1"]
+}
