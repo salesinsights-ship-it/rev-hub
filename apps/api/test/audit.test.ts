@@ -9,6 +9,7 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { newId, schema } from '@crm/db';
+import { eq } from 'drizzle-orm';
 import { freshDatabase } from '@crm/db/src/test-db';
 import { AppModule } from '../src/app.module';
 import type { SessionReader } from '../src/tokens';
@@ -224,6 +225,23 @@ describe('Input handling (audit section 5)', () => {
     await api().post('/api/records/contacts').set(as(ANISHA)).send({ firstName: '=HYPERLINK("http://evil.example","x")', email: 'formula@school.example' }).expect(201);
     const csv = await api().get('/api/records/contacts/export?q=formula').set(as(ANISHA)).expect(200);
     expect(csv.text).toContain(`"'=HYPERLINK(`);
+  });
+});
+
+describe('Imports cut off by the time limit (audit section 7)', () => {
+  it('AUD-D6: an import still "running" long after it started is shown as stopped, not running for ever', async () => {
+    const [ot] = await env.db.select().from(schema.objectTypes).where(eq(schema.objectTypes.key, 'contact')).limit(1);
+    const id = newId();
+    await env.db.insert(schema.imports).values({ id, orgId: ORG, objectTypeId: ot.id, fileKey: 'upload:big.csv', fileName: 'big.csv', mapping: {}, mode: 'create', status: 'running', rowsTotal: 50000, rowsCreated: 12000, createdBy: ANISHA, createdAt: new Date(Date.now() - 60 * 60 * 1000) });
+    const fresh = newId();
+    await env.db.insert(schema.imports).values({ id: fresh, orgId: ORG, objectTypeId: ot.id, fileKey: 'upload:new.csv', fileName: 'new.csv', mapping: {}, mode: 'create', status: 'running', rowsTotal: 10, createdBy: ANISHA });
+    const r = (await api().get(`/api/imports/${id}`).set(as(ANISHA)).expect(200)).body;
+    expect(r.status).toBe('failed');
+    expect(r.rowsCreated).toBe(12000);
+    expect(r.errors[0].errors[0]).toContain('stopped before it finished');
+    expect((await api().get(`/api/imports/${fresh}`).set(as(ANISHA)).expect(200)).body.status, 'a recent import is left alone').toBe('running');
+    const list = (await api().get('/api/imports').set(as(ANISHA)).expect(200)).body;
+    expect(list.find((x: { id: string }) => x.id === id).status).toBe('failed');
   });
 });
 

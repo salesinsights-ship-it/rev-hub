@@ -1,7 +1,7 @@
 // CSV import (Stage 7, PRD "Import and export"): match columns to fields, check every row with the same
 // rules as the screens, create in batches, optionally update matches, and keep a per-row error report.
 // Names are accepted for linked records (school branch, group, contact, product, pipeline, stage, owner).
-import { and, asc, desc, eq, inArray, isNull, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull, lt, type SQL } from 'drizzle-orm';
 import { forbidden, invalid, notFound, ownerInScope, requireScope, type Actor } from './access';
 import { csvLine, parseCsv } from './csv';
 import { CUSTOM_PREFIX, customFields, type CustomField } from './custom-fields';
@@ -209,10 +209,12 @@ async function runImport(t: TenantDb, actor: Actor, importId: string, def: Objec
           } catch (e) { errors.push({ rowNo: b.rowNo, errors: [duplicateError(e, def.key).message.split('\n')[0]] }); }
         }
       }
-      if (i % 5000 === 0) await t.update(imports, { rowsCreated: created }, eq(imports.id, importId));
+      // Progress after every batch, so an import cut off by the hosting time limit still shows what it created.
+      await t.update(imports, { rowsCreated: created }, eq(imports.id, importId));
     }
-    for (const u of toUpdate) {
+    for (const [n, u] of toUpdate.entries()) {
       try { await updateRecord(t, actor, def.key, u.id, u.data, { source: 'import' }); updated++; } catch (e) { errors.push({ rowNo: u.rowNo, errors: [(e as Error).message] }); }
+      if (n % 500 === 499) await t.update(imports, { rowsUpdated: updated }, eq(imports.id, importId));
     }
     if (def.key === 'school_branch') await recountBranches(t, [...new Set([...toCreate, ...toUpdate].map((r) => r.data.schoolGroupId as string).filter(Boolean))]);
     errors.sort((a, b) => a.rowNo - b.rowNo);
@@ -251,7 +253,28 @@ async function stageCache(t: TenantDb, pipelineId: string) {
   return m.get(pipelineId)!;
 }
 
+/** An import still "pending" or "running" this long after it started was cut off (Vercel stops a function after
+ *  300 seconds on the current plan, 800 at most). */
+export const IMPORT_STALE_MS = 15 * 60 * 1000;
+export const IMPORT_STOPPED_MESSAGE = 'The import stopped before it finished (it ran past the time limit). The rows counted as created or updated were saved; the rest were not. Check the records, then import the remaining rows again.';
+
+/**
+ * Marks imports that were cut off as failed, with a note in their problem list (audit finding: an interrupted import
+ * stayed "running" for ever). Runs whenever imports are looked at, so no background job is needed.
+ */
+export async function recoverStaleImports(t: TenantDb, now = new Date()) {
+  const stale = await t.select(imports, and(inArray(imports.status, ['pending', 'running']), lt(imports.createdAt, new Date(now.getTime() - IMPORT_STALE_MS))) as SQL);
+  for (const imp of stale) {
+    await t.transaction(async (tx) => {
+      const done = await tx.update(imports, { status: 'failed' }, and(eq(imports.id, imp.id), inArray(imports.status, ['pending', 'running'])) as SQL).returning({ id: imports.id });
+      if (done.length) await tx.insert(importErrors, { importId: imp.id, rowNo: 0, errors: [IMPORT_STOPPED_MESSAGE] });
+    });
+  }
+  return stale.length;
+}
+
 export async function getImport(t: TenantDb, actor: Actor, id: string) {
+  await recoverStaleImports(t);
   const [imp] = await t.select(imports, eq(imports.id, id)).limit(1);
   if (!imp) throw notFound('Import not found');
   if (imp.createdBy !== actor.userId) await requireScope(t, actor, 'user', 'manage').catch(() => { throw notFound('Import not found'); });
@@ -261,6 +284,7 @@ export async function getImport(t: TenantDb, actor: Actor, id: string) {
 }
 
 export async function listImports(t: TenantDb, actor: Actor) {
+  await recoverStaleImports(t);
   const rows = await t.select(imports, eq(imports.createdBy, actor.userId)).orderBy(desc(imports.createdAt)).limit(20);
   const ots = await t.select(objectTypes, inArray(objectTypes.id, [...new Set(rows.map((r) => r.objectTypeId)), '-']));
   return rows.map((r) => ({ id: r.id, fileName: r.fileName, objectType: ots.find((o) => o.id === r.objectTypeId)?.key, status: r.status, rowsTotal: r.rowsTotal, rowsCreated: r.rowsCreated, rowsUpdated: r.rowsUpdated, rowsFailed: r.rowsFailed, createdAt: r.createdAt }));
