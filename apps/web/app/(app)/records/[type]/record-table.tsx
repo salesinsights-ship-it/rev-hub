@@ -4,7 +4,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { OBJECT_ICON } from '@/components/command-palette';
 import { Icon } from '@/components/icons';
-import { Alert, Badge, Button, ButtonLink, Dialog, EmptyState, PageHeader, SkeletonRows, toneFor, useFeedback } from '@/components/ui';
+import { Alert, Badge, Button, ButtonLink, Dialog, EmptyState, PageHeader, Skeleton, SkeletonRows, toneFor, useFeedback } from '@/components/ui';
 import { RecordForm } from '@/components/record-form';
 import { RefPicker } from '@/components/ref-picker';
 import { BulkBar, ViewsMenu } from '@/components/table-tools';
@@ -12,9 +12,15 @@ import { ColumnsMenu, CustomFilters, customCell, saveColumns, savedColumns } fro
 import { isCustom, valueOf } from '@/lib/custom';
 import { isAdminRole, useFields, useLookups, useMe } from '@/components/lookups';
 import { api, qs } from '@/lib/client';
-import { bySlug, cell, LEAD_STATUS, type Refs, type Row } from '@/lib/objects';
+import { bySlug, cell, LEAD_STATUS, type Column, type ObjectUi, type Refs, type Row } from '@/lib/objects';
 
 interface Page { rows: Row[]; total: number; limit: number; offset: number; refs: Refs }
+type View = 'table' | 'cards' | 'board';
+const VIEW_LABEL: Record<View, string> = { table: 'Table', cards: 'Cards', board: 'Board' };
+const VIEW_ICON = { table: 'table', cards: 'grid', board: 'board' } as const;
+/** Leads have a fixed set of statuses, so they can be laid out as a board. */
+const viewsFor = (key: string): View[] => (key === 'lead' ? ['table', 'cards', 'board'] : ['table', 'cards']);
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
 const SORTABLE: Record<string, string> = { name: '', updatedAt: 'updatedAt', createdAt: 'createdAt', amount: 'amount', closeDate: 'closeDate', city: 'city', state: 'state', email: 'email', designation: 'designation', status: 'status', branchCount: '' };
 
 export function RecordTable({ slug }: { slug: string }) {
@@ -33,8 +39,16 @@ export function RecordTable({ slug }: { slug: string }) {
   const [allMatching, setAllMatching] = useState(false);
   const { toast, confirm } = useFeedback();
 
+  // Table, cards or board: from the address (so a link keeps it), else the last one used for this list in this browser.
+  const views = viewsFor(o.key);
+  const [savedView, setSavedView] = useState<View>('table');
+  useEffect(() => { try { const v = localStorage.getItem(`crm.view.${slug}`) as View | null; if (v && views.includes(v)) setSavedView(v); } catch { /* storage off */ } }, [slug]); // views depends only on slug
+  const urlView = sp.get('view') as View | null;
+  const binView0 = sp.get('deleted') === '1';
+  const view: View = binView0 ? 'table' : urlView && views.includes(urlView) ? urlView : savedView;
+
   const params: Record<string, string> = {
-    q: sp.get('q') ?? '', limit: sp.get('limit') ?? '50', offset: sp.get('offset') ?? '0', sort: sp.get('sort') ?? '', dir: sp.get('dir') ?? '',
+    q: sp.get('q') ?? '', limit: sp.get('limit') ?? (view === 'board' ? '200' : '50'), offset: sp.get('offset') ?? '0', sort: sp.get('sort') ?? '', dir: sp.get('dir') ?? '',
     deleted: sp.get('deleted') ?? '', ...Object.fromEntries(o.filters.map((f) => [f, sp.get(f) ?? ''])),
     ...Object.fromEntries([...sp.entries()].filter(([k]) => isCustom(k))),
   };
@@ -80,6 +94,8 @@ export function RecordTable({ slug }: { slug: string }) {
   const allOnPage = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
   const canCreate = !binView && !!me && me.role !== 'Read Only' && me.role !== 'Manager';
   const filtersOn = Object.keys(filterNow).length > 0;
+  const chooseView = (v: View) => { try { localStorage.setItem(`crm.view.${slug}`, v); } catch { /* storage off */ } setSavedView(v); go({ view: v === 'table' ? null : v, limit: null }); };
+  const cardProps = { o, slug, canBulk, selected, allMatching, onToggle: toggle };
   const colCount = o.columns.length + customCols.length + (canBulk ? 1 : 0) + (binView ? 1 : 0);
 
   // "New" from the command palette (?new=1) or the N key.
@@ -129,7 +145,10 @@ export function RecordTable({ slug }: { slug: string }) {
             return <input key={`${f}:${params[f]}`} className="input" aria-label={def?.label ?? f} placeholder={def?.label ?? f} defaultValue={params[f]} onBlur={(e) => go({ [f]: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') go({ [f]: e.currentTarget.value }); }} />;
           })}
           {fields && <CustomFilters fields={fields} values={params} onChange={(k, v) => go({ [k]: v })} />}
-          {fields && <ColumnsMenu fields={fields} shown={extraCols} onChange={setCols} />}
+          {fields && view === 'table' && <ColumnsMenu fields={fields} shown={extraCols} onChange={setCols} />}
+          {!binView && <div className="segmented view-switch" role="group" aria-label="Show as">
+            {views.map((v) => <button key={v} type="button" aria-pressed={view === v} onClick={() => chooseView(v)} title={`Show as ${VIEW_LABEL[v].toLowerCase()}`}><Icon name={VIEW_ICON[v]} size={14} /><span>{VIEW_LABEL[v]}</span></button>)}
+          </div>}
           {filtersOn && <button className="link-btn chip-clear" onClick={() => { setQ(''); go(Object.fromEntries(['q', ...filterKeys].map((k) => [k, null]))); }}>Clear filters</button>}
         </div>
 
@@ -141,6 +160,25 @@ export function RecordTable({ slug }: { slug: string }) {
               : canCreate ? <div className="toolbar center"><Button variant="primary" size="sm" icon="plus" onClick={() => setCreating(true)}>New {o.singular.toLowerCase()}</Button>{canExport && <ButtonLink size="sm" href={`/import?type=${slug}`} icon="upload">Import a CSV</ButtonLink>}</div> : undefined}>
             {filtersOn ? 'Try a different search or remove a filter.' : binView ? undefined : `Add your first ${o.singular.toLowerCase()}, or bring existing ones in from a spreadsheet.`}
           </EmptyState>
+        ) : view === 'cards' ? (
+          <div className="record-cards" aria-busy={!page || undefined}>
+            {!page && <SkeletonCards />}
+            {page?.rows.map((r) => <RecordCard key={r.id} row={r} refs={page.refs} {...cardProps} />)}
+          </div>
+        ) : view === 'board' ? (
+          <div className="board record-board" aria-busy={!page || undefined}>
+            {Object.entries(LEAD_STATUS).map(([status, label]) => {
+              const rows = page?.rows.filter((r) => r.status === status) ?? [];
+              return (
+                <section key={status} className="lane" aria-label={label}>
+                  <header><span className="lane-name"><Badge tone={toneFor(status)}>{label}</Badge><span className="lane-count">{page ? rows.length : '…'}</span></span></header>
+                  {!page && <><Skeleton height={92} /><Skeleton height={92} /></>}
+                  {page && rows.length === 0 && <div className="lane-empty">None on this page</div>}
+                  {page && rows.map((r) => <RecordCard key={r.id} row={r} refs={page.refs} {...cardProps} compact />)}
+                </section>
+              );
+            })}
+          </div>
         ) : (
           <div className="table-wrap">
             <table>
@@ -211,4 +249,41 @@ export function RecordTable({ slug }: { slug: string }) {
       )}
     </>
   );
+}
+
+/** One record as a card: title, its main facts, status, owner and last change. */
+function RecordCard({ o, slug, row, refs, canBulk, selected, allMatching, onToggle, compact }:
+  { o: ObjectUi; slug: string; row: Row; refs: Refs; canBulk: boolean; selected: Set<string>; allMatching: boolean; onToggle: (id: string) => void; compact?: boolean }) {
+  const title = o.title(row) || 'Untitled';
+  const status = o.columns.find((c) => c.kind === 'status');
+  const owner = refs.users?.[String(row.ownerId ?? '')] ?? '';
+  const stamp = o.columns.find((c) => c.kind === 'datetime');
+  const facts = o.columns.slice(1).filter((c: Column) => !['status', 'user', 'datetime'].includes(c.kind ?? '')).slice(0, compact ? 2 : 3);
+  const on = allMatching || selected.has(row.id);
+  return (
+    <article className={`record-card${on ? ' selected' : ''}`}>
+      <div className="record-card-head">
+        {canBulk && <input type="checkbox" aria-label={`Select ${title}`} checked={on} disabled={allMatching} onChange={() => onToggle(row.id)} />}
+        <Link className="record-card-title" href={`/records/${slug}/${row.id}`}>{title}</Link>
+        {status && !compact && <Badge tone={toneFor(String(row.status))}>{cell(o, status, row, refs)}</Badge>}
+      </div>
+      <dl className="record-card-facts">
+        {facts.map((c) => { const v = cell(o, c, row, refs); return <div key={c.key}><dt>{c.label}</dt><dd className={v ? undefined : 'muted'}>{v || '—'}</dd></div>; })}
+      </dl>
+      <div className="record-card-foot">
+        {owner ? <span className="owner"><span className="avatar avatar-sm" aria-hidden>{initials(owner)}</span>{owner}</span> : <span className="muted">No owner</span>}
+        {stamp && <span className="muted">{cell(o, stamp, row, refs)}</span>}
+      </div>
+    </article>
+  );
+}
+
+function SkeletonCards({ n = 9 }: { n?: number }) {
+  return <>{Array.from({ length: n }, (_, i) => (
+    <div key={i} className="record-card" aria-hidden>
+      <Skeleton width={`${55 + ((i * 13) % 35)}%`} height={16} />
+      <div className="stack-sm"><Skeleton width="80%" height={12} /><Skeleton width="65%" height={12} /><Skeleton width="72%" height={12} /></div>
+      <div className="record-card-foot"><Skeleton width={110} height={20} /><Skeleton width={70} height={12} /></div>
+    </div>
+  ))}</>;
 }
