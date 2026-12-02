@@ -142,10 +142,11 @@ export const TRANSFORM_LABEL: Record<Transform, string> = {
 export interface FieldMap { target: string; source?: string; value?: string; transform?: Transform; fallback?: string }
 export type OnMatch = 'fill' | 'update' | 'skip' | 'create';
 export interface InboundConfig {
-  verification: 'hmac' | 'header_key'; headerName: string; object: 'contact'; recordPath: string; eventIdPath: string;
+  verification: 'hmac' | 'header_key'; headerName: string; method: 'POST' | 'PUT' | 'PATCH'; contentType: 'json' | 'form' | 'any'; object: 'contact'; recordPath: string; eventIdPath: string;
   mappings: FieldMap[]; onMatch: OnMatch; ownerId: string | null;
 }
-export const DEFAULT_INBOUND: InboundConfig = { verification: 'hmac', headerName: 'X-Webhook-Key', object: 'contact', recordPath: '', eventIdPath: '', mappings: [], onMatch: 'fill', ownerId: null };
+export const DEFAULT_INBOUND: InboundConfig = { verification: 'hmac', headerName: 'X-Webhook-Key', method: 'POST', contentType: 'json', object: 'contact', recordPath: '', eventIdPath: '', mappings: [], onMatch: 'fill', ownerId: null };
+export const IN_CONTENT_LABEL = { json: 'JSON (application/json)', form: 'Form fields (application/x-www-form-urlencoded)', any: 'Either JSON or form fields' } as const;
 export interface TargetField { name: string; label: string; type: string; values: string[] | null }
 export interface DetectedField { path: string; type: 'text' | 'number' | 'boolean' | 'object' | 'list' | 'empty'; sample: unknown }
 export interface LastRequest { executionId: string; receivedAt: string; isTest: boolean; body: unknown; fields: DetectedField[] }

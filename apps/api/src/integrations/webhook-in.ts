@@ -19,6 +19,9 @@ export const MAX_BODY_BYTES = 1024 * 1024;
 export const TOLERANCE_SECONDS = 300;
 
 export type Verification = 'hmac' | 'header_key';
+export const IN_METHODS = ['POST', 'PUT', 'PATCH'] as const;
+export type InMethod = (typeof IN_METHODS)[number];
+export type InContentType = 'json' | 'form' | 'any';
 export const TRANSFORMS = ['none', 'trim', 'lower', 'upper', 'title', 'first_word', 'after_first_word', 'digits', 'date'] as const;
 export type Transform = (typeof TRANSFORMS)[number];
 export type OnMatch = 'fill' | 'update' | 'skip' | 'create';
@@ -29,6 +32,8 @@ export interface FieldMap { target: string; source?: string; value?: string; tra
 export interface WebhookInConfig {
   verification: Verification;
   headerName: string;          // header_key: the header that carries the key
+  method: InMethod;            // the HTTP method senders use; others are refused (405)
+  contentType: InContentType;  // 'json', 'form' or 'any'; anything else is refused (415)
   object: 'contact';
   recordPath: string;          // where the record sits in the request, '' for the top level (e.g. "data")
   eventIdPath: string;         // optional field holding the sender's unique event id
@@ -56,6 +61,11 @@ export function validateWebhookIn(input: Partial<WebhookInConfig>, forActivation
   if (!['hmac', 'header_key'].includes(verification)) throw invalid('Choose how requests are checked: signature or secret key');
   const headerName = String(c.headerName ?? 'X-Webhook-Key').trim() || 'X-Webhook-Key';
   if (!/^[A-Za-z0-9-]{1,64}$/.test(headerName)) throw invalid('The key header name can use letters, numbers and dashes');
+  const method = String(c.method ?? 'POST').toUpperCase() as InMethod;
+  if (!IN_METHODS.includes(method)) throw invalid('Choose POST, PUT or PATCH as the expected method');
+  // Integrations made before this setting accepted both kinds of body, so a missing value keeps that.
+  const contentType = (c.contentType ?? 'any') as InContentType;
+  if (!['json', 'form', 'any'].includes(contentType)) throw invalid('Choose JSON, form fields or either as the expected content type');
   const recordPath = String(c.recordPath ?? '').trim();
   const eventIdPath = String(c.eventIdPath ?? '').trim();
   if (!PATH.test(recordPath) || !PATH.test(eventIdPath)) throw invalid('Field paths can use letters, numbers, dots, dashes and underscores');
@@ -86,7 +96,7 @@ export function validateWebhookIn(input: Partial<WebhookInConfig>, forActivation
     if (mappings.length === 0) throw invalid('Map at least one field before activating');
     if (!['email', 'firstName', 'lastName'].some((k) => seen.has(k))) throw invalid('Map the email or a name: a contact needs one of them');
   }
-  return { verification, headerName, object: 'contact', recordPath, eventIdPath, mappings, onMatch, ownerId };
+  return { verification, headerName, method, contentType, object: 'contact', recordPath, eventIdPath, mappings, onMatch, ownerId };
 }
 
 // ---------------------------------------------------------------- checking a request
@@ -116,9 +126,12 @@ export function verifyRequest(cfg: WebhookInConfig, secret: string | undefined, 
   return safeEqual(parts.v1, expected) ? { ok: true } : { ok: false, status: 401, error: 'The signature does not match. Check the signing secret and that the body is signed exactly as sent.' };
 }
 
-/** JSON or form fields. Anything else is refused (415). */
-export function parseBody(raw: Buffer, contentType: string | undefined): { ok: true; value: unknown } | { ok: false; status: number; error: string } {
+/** JSON or form fields (only the expected one when set). Anything else is refused (415). */
+export function parseBody(raw: Buffer, contentType: string | undefined, expected: InContentType = 'any'): { ok: true; value: unknown } | { ok: false; status: number; error: string } {
   const ct = (contentType ?? '').split(';')[0].trim().toLowerCase();
+  const isForm = ct === 'application/x-www-form-urlencoded';
+  if (expected === 'json' && isForm) return { ok: false, status: 415, error: 'This webhook expects JSON (content-type: application/json), not form fields' };
+  if (expected === 'form' && !isForm) return { ok: false, status: 415, error: `This webhook expects form fields (content-type: application/x-www-form-urlencoded), not ${ct || 'no content type'}` };
   const text = raw.toString('utf8');
   if (ct === 'application/x-www-form-urlencoded') {
     const out: Record<string, string | string[]> = {};

@@ -276,6 +276,44 @@ describe('receiving', () => {
     expect(got.body.status).toBe('draft');
   });
 
+  it('refuses methods and content types other than the expected ones', async () => {
+    const { id, secret, key } = await create(cfg({ method: 'PUT', contentType: 'json' }));
+    await activate(id);
+    const body = JSON.stringify(form('m1', 'method@example.com'));
+    const post = await srv().post(`/api/hooks/in/${key}`).set('content-type', 'application/json').set('x-crm-signature', sign(secret, body)).send(body).expect(405);
+    expect(post.headers.allow).toBe('PUT');
+    await srv().get(`/api/hooks/in/${key}`).expect(405);
+    const formBody = 'email=method@example.com';
+    const f = await srv().put(`/api/hooks/in/${key}`).set('content-type', 'application/x-www-form-urlencoded').set('x-crm-signature', sign(secret, formBody)).send(formBody).expect(415);
+    expect(f.body.error).toMatch(/expects JSON/);
+    await srv().put(`/api/hooks/in/${key}`).set('content-type', 'application/json').set('x-crm-signature', sign(secret, body)).send(body).expect(202);
+    await settle();
+    expect(await contactsByEmail('method@example.com')).toHaveLength(1);
+    const e = await detail((await executions(id))[0].id);
+    expect(e.method).toBe('PUT');
+    // Form only.
+    await srv().patch(`/api/integrations/${id}`).set(as()).send({ config: cfg({ method: 'PUT', contentType: 'form' }) }).expect(204);
+    await srv().put(`/api/hooks/in/${key}`).set('content-type', 'application/json').set('x-crm-signature', sign(secret, body)).send(body).expect(415);
+    await srv().post('/api/integrations').set(as()).send({ kind: 'webhook_in', name: 'x', config: cfg({ method: 'DELETE' as never }) }).expect(400);
+    await srv().post('/api/integrations').set(as()).send({ kind: 'webhook_in', name: 'x', config: cfg({ contentType: 'xml' as never }) }).expect(400);
+  });
+
+  it('settings saved before the method and content type existed keep accepting POST with JSON or form fields', () => {
+    const c = validateWebhookIn({ verification: 'hmac' }, false, []);
+    expect(c).toMatchObject({ method: 'POST', contentType: 'any' });
+  });
+
+  it('a new address stops the old one at once and keeps the secret', async () => {
+    const { id, secret, key } = await create();
+    await activate(id);
+    const r = await srv().post(`/api/integrations/${id}/address`).set(as()).expect(200);
+    expect(r.body.publicKey).not.toBe(key);
+    await send(key, secret, form('a1', 'addr@example.com')).expect(404);
+    await send(r.body.publicKey, secret, form('a1', 'addr@example.com')).expect(202);
+    const got = await srv().get(`/api/integrations/${id}`).set(as()).expect(200);
+    expect(got.body.publicKey).toBe(r.body.publicKey);
+  });
+
   it('only admins manage incoming webhooks', async () => {
     const [rep] = await env.db.select().from(schema.users).where(eq(schema.users.email, 'rahul.verma@suraasa.com'));
     if (rep) await srv().post('/api/integrations').set(as(rep.id)).send({ kind: 'webhook_in', name: 'x', config: cfg() }).expect(403);
