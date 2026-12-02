@@ -183,7 +183,10 @@ export class RecordsController {
   }
 
   @Delete(':id') @HttpCode(204)
-  async remove(@Tenant() t: TenantDb, @Act() a: Actor, @Param('type') type: string, @Param('id') id: string) { await deleteRecord(t, a, keyOf(type), id); }
+  async remove(@Tenant() t: TenantDb, @Act() a: Actor, @Param('type') type: string, @Param('id') id: string, @Query('confirmLinked') confirmLinked?: string) {
+    // ?confirmLinked=1: the person saw which records point at this one and chose to delete it anyway.
+    await deleteRecord(t, a, keyOf(type), id, { confirmLinked: confirmLinked === '1' });
+  }
 
   @Post(':id/restore') @HttpCode(204)
   async restore(@Tenant() t: TenantDb, @Act() a: Actor, @Param('type') type: string, @Param('id') id: string) { await restoreRecord(t, a, keyOf(type), id); }
