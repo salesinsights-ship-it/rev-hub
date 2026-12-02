@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Badge, Button, Dialog, EmptyState, Skeleton, useFeedback } from '@/components/ui';
 import { api } from '@/lib/client';
@@ -38,7 +39,7 @@ export function TestResultView({ r }: { r: TestResult }) {
   );
 }
 
-function HttpPanels({ request, response, status, durationMs }: { request: { method?: string | null; url?: string | null; headers?: Record<string, string>; body?: unknown } | null; response: { headers?: Record<string, string>; body?: string; truncated?: boolean } | null; status: number | null; durationMs: number | null }) {
+function HttpPanels({ request, response, status, durationMs, responseTitle = 'Response' }: { request: { method?: string | null; url?: string | null; headers?: Record<string, string>; body?: unknown } | null; response: { headers?: Record<string, string>; body?: string; truncated?: boolean } | null; status: number | null; durationMs: number | null; responseTitle?: string }) {
   const { toast } = useFeedback();
   return (
     <div className="ci-http">
@@ -53,7 +54,7 @@ function HttpPanels({ request, response, status, durationMs }: { request: { meth
         )}
       </details>
       <details open className="ci-details">
-        <summary>Response{status ? `: ${status}` : ''}{durationMs !== null ? ` in ${durationMs} ms` : ''}</summary>
+        <summary>{responseTitle}{status ? `: ${status}` : ''}{durationMs !== null ? ` in ${durationMs} ms` : ''}</summary>
         {!response && <p className="muted small">No answer was received.</p>}
         {response?.headers && <pre className="ci-pre">{Object.entries(response.headers).map(([k, v]) => `${k}: ${v}`).join('\n')}</pre>}
         {response && <pre className="ci-pre">{pretty(response.body ?? '') || '(empty body)'}</pre>}
@@ -81,22 +82,32 @@ export function ExecutionDialog({ id, onClose, onChanged }: { id: string; onClos
         <div className="stack">
           <ul className="ci-summary">
             <li><span>Status</span><strong><Badge tone={EXEC_TONE[x.status]}>{EXEC_LABEL[x.status]}</Badge>{x.isTest && <> <Badge>Test</Badge></>}</strong></li>
-            <li><span>Event</span><strong>{x.eventType ?? '-'}{x.eventId ? ` (event ${x.eventId})` : ''}</strong></li>
+            <li><span>Event</span><strong>{x.direction === 'in' ? `Request received${(x.request as { eventId?: string } | null)?.eventId ? ` (event ${(x.request as { eventId?: string }).eventId})` : ''}` : `${x.eventType ?? '-'}${x.eventId ? ` (event ${x.eventId})` : ''}`}</strong></li>
             <li><span>When</span><strong>{fmtWhen(x.createdAt)}</strong></li>
             <li><span>Attempt</span><strong>{x.attempt}</strong></li>
             {x.error && <li><span>Error</span><strong className="ci-error">{x.error}</strong></li>}
+            {x.direction === 'in' && inResult(x)}
           </ul>
-          <HttpPanels request={{ method: x.method, url: x.url, ...(x.request ?? {}) }} response={x.response ?? null} status={x.responseStatus} durationMs={x.durationMs} />
+          {x.direction === 'in'
+            ? <HttpPanels request={{ method: x.method, url: x.url, ...(x.request ?? {}) }} response={x.responseStatus ? { body: JSON.stringify({ answered: x.responseStatus, ...(x.response ?? {}) }) } : null} status={x.responseStatus} durationMs={x.durationMs} responseTitle="What the CRM did" />
+            : <HttpPanels request={{ method: x.method, url: x.url, ...(x.request ?? {}) }} response={x.response ?? null} status={x.responseStatus} durationMs={x.durationMs} />}
           <div className="form-actions">
             {x.jobId && (x.status === 'failed' || x.status === 'abandoned' || x.status === 'retrying') && (
               <Button variant="primary" onClick={() => act(() => api('POST', `/integrations/jobs/${x.jobId}/retry`), 'Queued. It will be sent in a moment.')}>Retry now</Button>
             )}
-            {x.jobId && !x.isTest && <Button onClick={() => act(() => api('POST', `/integrations/executions/${x.id}/replay`), 'Replay queued.')}>Replay event</Button>}
+            {x.jobId && !x.isTest && <Button onClick={() => act(() => api('POST', `/integrations/executions/${x.id}/replay`), 'Replay queued.')}>{x.direction === 'in' ? 'Process again' : 'Replay event'}</Button>}
           </div>
         </div>
       )}
     </Dialog>
   );
+}
+
+/** For a received request: what happened in the CRM, with a link to the contact. */
+function inResult(x: Execution) {
+  const r = (x.response ?? {}) as { summary?: string; recordId?: string; action?: string };
+  if (!r.summary) return null;
+  return <li><span>Result</span><strong>{r.summary}{r.recordId && r.action !== 'skipped' ? <> · <Link href={`/records/contacts/${r.recordId}`}>Open contact</Link></> : null}</strong></li>;
 }
 
 type Filter = { status: string; from: string; to: string; q: string };
@@ -161,7 +172,7 @@ export function ExecutionHistory({ integrationId, names, refreshKey = 0, onChang
                 <tr key={x.id}>
                   <td>{fmtWhen(x.createdAt)}</td>
                   {names && <td>{names[x.integrationId] ?? 'Deleted integration'}</td>}
-                  <td><code className="ci-code">{x.eventType ?? '-'}</code></td>
+                  <td>{x.direction === 'in' ? 'Request received' : <code className="ci-code">{x.eventType ?? '-'}</code>}</td>
                   <td><Badge tone={EXEC_TONE[x.status]}>{EXEC_LABEL[x.status]}</Badge>{x.isTest && <> <Badge>Test</Badge></>}</td>
                   <td>{x.responseStatus ?? (x.error ? <span className="ci-error" title={x.error}>No answer</span> : '-')}{x.durationMs !== null ? <span className="muted small"> · {x.durationMs} ms</span> : null}</td>
                   <td>{x.attempt}</td>

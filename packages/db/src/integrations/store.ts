@@ -214,6 +214,14 @@ export async function logExecution(t: TenantDb, e: ExecutionInput): Promise<stri
   return id;
 }
 
+/** Counts a finished (non-test) execution on its integration. For executions finished with updateExecution. */
+export async function bumpIntegrationCounters(t: TenantDb, integrationId: string, ok: boolean) {
+  await t.update(customIntegrations, {
+    lastExecutedAt: new Date(),
+    ...(ok ? { successCount: sql`${customIntegrations.successCount} + 1` } : { failureCount: sql`${customIntegrations.failureCount} + 1` }),
+  }, eq(customIntegrations.id, integrationId));
+}
+
 /** Changes an execution written as pending/processing once the work is done. */
 export async function updateExecution(t: TenantDb, id: string, e: Partial<ExecutionInput>) {
   const set: Record<string, unknown> = { ...e };

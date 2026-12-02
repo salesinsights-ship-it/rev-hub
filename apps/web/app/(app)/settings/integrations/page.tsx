@@ -36,8 +36,8 @@ export default function IntegrationsPage() {
   return (
     <>
       <PageHeader title="Custom integrations"
-        description="Connect the CRM to your other systems. Each integration can be tested with a real request before it goes live, and every send is kept in the history for 30 days."
-        actions={<ButtonLink variant="primary" icon="plus" href="/settings/integrations/new">Send a webhook</ButtonLink>} />
+        description="Connect the CRM to your other systems. Each integration can be tested with a real request before it goes live, and every send and every request received is kept in the history for 30 days."
+        actions={<><ButtonLink icon="plus" href="/settings/integrations/new/receive">Receive a webhook</ButtonLink><ButtonLink variant="primary" icon="plus" href="/settings/integrations/new">Send a webhook</ButtonLink></>} />
       {setup && !setup.encryption && <Alert tone="warning">The server has no encryption key yet, so tokens, passwords and signing secrets cannot be saved. An admin adds INTEGRATIONS_ENCRYPTION_KEY to the API project in Vercel (see docs/integrations.md).</Alert>}
       {setup && !setup.scheduler && <Alert tone="info">Sends happen straight after each change. Automatic retries of failed sends also need CRON_SECRET in Vercel; until then, use Retry now in the history.</Alert>}
       {error && <Alert onRetry={load}>{error}</Alert>}
@@ -51,8 +51,8 @@ export default function IntegrationsPage() {
         </div>
         {!list && !error && <div className="pad stack-sm">{Array.from({ length: 3 }, (_, i) => <Skeleton key={i} height={40} />)}</div>}
         {list && list.length === 0 && (
-          <EmptyState icon="link" title="No integrations yet" action={<ButtonLink size="sm" icon="plus" href="/settings/integrations/new">Send a webhook</ButtonLink>}>
-            For example: tell your website or another tool the moment a lead is created or a deal moves stage.
+          <EmptyState icon="link" title="No integrations yet" action={<span className="row"><ButtonLink size="sm" icon="plus" href="/settings/integrations/new">Send a webhook</ButtonLink><ButtonLink size="sm" icon="plus" href="/settings/integrations/new/receive">Receive a webhook</ButtonLink></span>}>
+            For example: tell your website the moment a lead is created, or let your website's enquiry form add contacts here.
           </EmptyState>
         )}
         {list && list.length > 0 && shown.length === 0 && <p className="pad muted">No integrations match.</p>}

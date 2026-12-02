@@ -1,8 +1,9 @@
 import { Body, CallHandler, Controller, Delete, ExecutionContext, Get, Headers, HttpCode, Inject, Injectable, NestInterceptor, Param, Patch, Post, Query, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { finalize, type Observable } from 'rxjs';
+import { eq } from 'drizzle-orm';
 import {
-  createIntegration, deleteIntegration, enqueueJob, eventCatalogue, eventContext, eventFields, getExecution, getJob, invalid, listExecutions,
-  listIntegrations, loadIntegration, logExecution, publicIntegration, render, retryJobNow, sampleEvent, setIntegrationStatus, updateIntegration,
+  clean, objectDef, schema, updateExecution, createIntegration, deleteIntegration, enqueueJob, eventCatalogue, eventContext, eventFields, getExecution, getJob, invalid, listExecutions,
+  detectFields, listIntegrations, loadIntegration, logExecution, publicIntegration, render, retryJobNow, sampleEvent, setIntegrationStatus, updateIntegration,
   writeAudit, type ExecutionStatus, type IntegrationKind, type IntegrationRow, type IntegrationStatus, type TenantDb,
 } from '@crm/db';
 import { Can, Ctx, Public, Tenant } from '../session.guard';
@@ -10,6 +11,9 @@ import type { RequestContext } from '../tokens';
 import { IntegrationRunner, SECRET_BOX } from './runner';
 import { explainFailure } from './safe-http';
 import { hints, newSecret, safeEqual, type SecretBox, type Secrets } from './secrets';
+import {
+  RECEIVE, actorFor, contactTargets, findMatch, mapRecord, sampleOf, validateWebhookIn, type ReceivePayload, type WebhookInConfig,
+} from './webhook-in';
 import { DELIVER, buildRequest, deliver, openSecrets, presentConfig, secretKeysFor, validateWebhookOut, type WebhookOutConfig } from './webhook-out';
 
 const date = (s?: string) => (s && !Number.isNaN(Date.parse(s)) ? new Date(s) : undefined);
@@ -33,7 +37,7 @@ export class IntegrationsController {
   /** Whether the server is ready: secrets can only be saved once the encryption key is set. */
   @Can('integration', 'manage') @Get('setup')
   setup() {
-    return { encryption: !!this.box, scheduler: !!process.env.CRON_SECRET, kinds: ['webhook_out'] };
+    return { encryption: !!this.box, scheduler: !!process.env.CRON_SECRET, kinds: ['webhook_out', 'webhook_in'] };
   }
 
   /** Events the CRM can really detect, each with the fields it carries (including this org's custom fields). */
@@ -58,6 +62,10 @@ export class IntegrationsController {
     return { isTestData: s.isTestData, payload: render(b?.payload, await eventContext(t, s.event)) };
   }
 
+  /** Contact fields an incoming webhook can fill (built-in and this org's custom fields). */
+  @Can('integration', 'manage') @Get('inbound/fields')
+  inboundFields(@Tenant() t: TenantDb) { return contactTargets(t); }
+
   // ---------------------------------------------------------------- history
 
   @Can('integration', 'manage') @Get('executions')
@@ -76,10 +84,20 @@ export class IntegrationsController {
   async replay(@Tenant() t: TenantDb, @Ctx() c: RequestContext, @Param('id') id: string) {
     const exe = await getExecution(t, id);
     const job = exe.jobId ? await getJob(t, exe.jobId) : null;
-    if (!job || job.kind !== DELIVER) throw invalid('This execution cannot be replayed (test sends and old history cannot)');
+    if (!job || (job.kind !== DELIVER && job.kind !== RECEIVE)) throw invalid('This execution cannot be replayed (tests, refused requests and old history cannot)');
     const integ = await loadIntegration(t, exe.integrationId);
     if (integ.status !== 'active') throw invalid('Activate the integration before replaying');
-    const jobId = await enqueueJob(t, { integrationId: integ.id, kind: DELIVER, payload: job.payload, maxAttempts: job.maxAttempts, idempotencyKey: `replay:${id}:${Date.now()}` });
+    let payload = job.payload;
+    if (job.kind === RECEIVE) {
+      // A received request is processed again with the current mapping, as a new entry in the history.
+      const executionId = await logExecution(t, {
+        integrationId: integ.id, direction: 'in', eventType: exe.eventType, method: exe.method, url: exe.url, request: { ...(exe.request ?? {}), replayOf: id },
+        responseStatus: null, status: 'pending',
+      });
+      payload = { ...(job.payload as unknown as ReceivePayload), executionId } as unknown as Record<string, unknown>;
+    }
+    const jobId = await enqueueJob(t, { integrationId: integ.id, kind: job.kind, payload, maxAttempts: job.maxAttempts, idempotencyKey: `replay:${id}:${Date.now()}` });
+    if (job.kind === RECEIVE && jobId) await updateExecution(t, (payload as unknown as ReceivePayload).executionId, { jobId });
     await writeAudit(t, { actorType: 'user', actorId: c.userId, action: 'integration.replay', objectType: 'integration', recordId: integ.id, details: { executionId: id } });
     this.runner.kick();
     return { jobId };
@@ -116,6 +134,16 @@ export class IntegrationsController {
   /** Creates a draft. For outgoing webhooks a signing secret is made and shown once in the reply. */
   @Can('integration', 'manage') @Post()
   async create(@Tenant() t: TenantDb, @Ctx() c: RequestContext, @Body() b: SaveBody) {
+    if (b?.kind === 'webhook_in') {
+      // The secret that senders sign with (or send as a key) has to be stored, so it needs the encryption key.
+      if (!this.box) throw invalid('Incoming webhooks need the server encryption key (INTEGRATIONS_ENCRYPTION_KEY, see docs/integrations.md)');
+      const config = validateWebhookIn((b.config ?? {}) as Partial<WebhookInConfig>, false, await contactTargets(t));
+      const signingSecret = `whsec_${newSecret(24)}`;
+      const id = await createIntegration(t, c.userId, {
+        kind: 'webhook_in', name: b.name, description: b.description ?? null, config: config as unknown as Record<string, unknown>, publicKey: newSecret(24), ...this.seal({ signingSecret }),
+      });
+      return { id, signingSecret };
+    }
     if (b?.kind !== 'webhook_out') throw invalid('This kind of integration is not available yet');
     const config = validateWebhookOut((b.config ?? {}) as Partial<WebhookOutConfig>, false, this.runner.http.rules);
     // Deliveries are signed when the server can store the signing secret (it needs the encryption key).
@@ -134,6 +162,13 @@ export class IntegrationsController {
   @Can('integration', 'manage') @Patch(':id') @HttpCode(204)
   async update(@Tenant() t: TenantDb, @Ctx() c: RequestContext, @Param('id') id: string, @Body() b: SaveBody) {
     const integ = await loadIntegration(t, id);
+    if (integ.kind === 'webhook_in') {
+      // Only the configuration changes here; the secret changes through "New signing secret".
+      const config = b?.config !== undefined ? validateWebhookIn(b.config as Partial<WebhookInConfig>, integ.status === 'active', await contactTargets(t)) : undefined;
+      if (config) await this.checkOwner(t, config.ownerId);
+      await updateIntegration(t, c.userId, id, { name: b?.name, description: b?.description, ...(config ? { config: config as unknown as Record<string, unknown> } : {}) });
+      return;
+    }
     const config = b?.config !== undefined ? validateWebhookOut(b.config as Partial<WebhookOutConfig>, integ.status === 'active', this.runner.http.rules) : (integ.config as unknown as WebhookOutConfig);
     const touchSecrets = b?.secrets !== undefined || b?.config !== undefined;
     const secrets = touchSecrets ? this.mergeSecrets(this.open(integ), b?.secrets ?? {}, secretKeysFor(config)) : null;
@@ -159,7 +194,11 @@ export class IntegrationsController {
     const integ = await loadIntegration(t, id);
     const signingSecret = `whsec_${newSecret(24)}`;
     const secrets = { ...this.open(integ), signingSecret };
-    const copy = await createIntegration(t, c.userId, { kind: integ.kind, name: `Copy of ${integ.name}`.slice(0, 200), description: integ.description, config: integ.config, ...this.seal(secrets) });
+    const copy = await createIntegration(t, c.userId, {
+      kind: integ.kind, name: `Copy of ${integ.name}`.slice(0, 200), description: integ.description, config: integ.config, ...this.seal(secrets),
+      // A copy of an incoming webhook gets its own address.
+      publicKey: integ.kind === 'webhook_in' ? newSecret(24) : null,
+    });
     return { id: copy, signingSecret };
   }
 
@@ -169,6 +208,11 @@ export class IntegrationsController {
     if (b?.status === 'active') {
       const integ = await loadIntegration(t, id);
       if (integ.kind === 'webhook_out') validateWebhookOut(integ.config as Partial<WebhookOutConfig>, true, this.runner.http.rules);
+      if (integ.kind === 'webhook_in') {
+        const cfg = validateWebhookIn(integ.config as Partial<WebhookInConfig>, true, await contactTargets(t));
+        await this.checkOwner(t, cfg.ownerId);
+        if (!this.open(integ).signingSecret) throw invalid('This webhook has no secret; create a new signing secret first');
+      }
       this.open(integ);
     }
     await setIntegrationStatus(t, c.userId, id, b?.status);
@@ -179,8 +223,9 @@ export class IntegrationsController {
    * other system answered. Success is shown only if its answer matches the success codes.
    */
   @Can('integration', 'manage') @Post(':id/test') @HttpCode(200)
-  async test(@Tenant() t: TenantDb, @Param('id') id: string, @Body() b: { event?: string }) {
+  async test(@Tenant() t: TenantDb, @Param('id') id: string, @Body() b: { event?: string; executionId?: string }) {
     const integ = await loadIntegration(t, id);
+    if (integ.kind === 'webhook_in') return this.tryMapping(t, integ, b?.executionId);
     const cfg = validateWebhookOut(integ.config as Partial<WebhookOutConfig>, true, this.runner.http.rules);
     const eventType = b?.event && cfg.events.includes(b.event) ? b.event : cfg.events[0];
     const s = await sampleEvent(t, eventType);
@@ -200,8 +245,49 @@ export class IntegrationsController {
     return { ...outcome, executionId, eventType, isTestData: s.isTestData };
   }
 
+  /** The most recent request this incoming webhook received (with a readable body), for the mapping screen. */
+  @Can('integration', 'manage') @Get(':id/last-request')
+  async lastRequest(@Tenant() t: TenantDb, @Param('id') id: string) {
+    const integ = await loadIntegration(t, id);
+    if (integ.kind !== 'webhook_in') throw invalid('Only incoming webhooks receive requests');
+    for (const e of await listExecutions(t, { integrationId: id, limit: 25 })) {
+      const s = await sampleOf(t, e.id);
+      if (s) return { ...s, fields: detectFields(s.body) };
+    }
+    return null;
+  }
+
   @Can('integration', 'manage') @Delete(':id') @HttpCode(204)
   async remove(@Tenant() t: TenantDb, @Ctx() c: RequestContext, @Param('id') id: string) { await deleteIntegration(t, c.userId, id); }
+
+  /**
+   * Incoming webhooks: a dry run of the saved mapping on a received request. Shows the contact fields it would set, the
+   * first value the CRM would refuse, and whether an existing contact matches. Nothing is written.
+   */
+  private async tryMapping(t: TenantDb, integ: IntegrationRow, executionId?: string) {
+    const cfg = validateWebhookIn(integ.config as Partial<WebhookInConfig>, false, await contactTargets(t));
+    let sample = executionId ? await sampleOf(t, executionId) : null;
+    if (!sample) for (const e of await listExecutions(t, { integrationId: integ.id, limit: 25 })) { sample = await sampleOf(t, e.id); if (sample) break; }
+    if (!sample) throw invalid('No request has been received yet. Send one to the address first.');
+    const { input, record } = mapRecord(cfg, sample.body);
+    let problem: string | null = null;
+    try {
+      await clean(t, objectDef('contact'), input);
+      if (!input.email && !input.firstName && !input.lastName) problem = 'No email or name: a contact needs one of them';
+    } catch (e) { problem = (e as Error).message; }
+    let match: { id: string; title: string; by: string } | null = null;
+    let matchProblem: string | null = null;
+    if (cfg.onMatch !== 'create') { try { match = await findMatch(t, await actorFor(t, integ), input); } catch (e) { matchProblem = (e as Error).message; } }
+    const action = problem || matchProblem ? 'fail' : !match ? 'create' : cfg.onMatch === 'skip' ? 'skip' : cfg.onMatch === 'update' ? 'update' : 'fill';
+    return { executionId: sample.executionId, receivedAt: sample.receivedAt, recordFound: record !== undefined, input, problem: problem ?? matchProblem, match, action };
+  }
+
+  /** The owner chosen for new contacts must be an active user of this org. */
+  private async checkOwner(t: TenantDb, ownerId: string | null) {
+    if (!ownerId) return;
+    const [u] = await t.select(schema.users, eq(schema.users.id, ownerId)).limit(1);
+    if (!u || u.status === 'deactivated') throw invalid('Choose an active user as the owner of new contacts');
+  }
 
   // ---------------------------------------------------------------- secrets
 

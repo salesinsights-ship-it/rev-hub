@@ -35,3 +35,33 @@ day, so it is set to `0 3 * * *` (03:00 UTC). First attempts still go out straig
 retries wait for the next pass or the next change in the CRM. On Vercel Pro, change the schedule to `* * * * *`.
 
 Off Vercel (the Windows copy or our own server) a timer in the API runs a pass every 30 seconds instead.
+
+## Receiving webhooks (part 3)
+
+Settings > Custom integrations > **Receive a webhook** gives another system (a website form, an event tool, an LMS)
+a private address that creates or updates **contacts**:
+
+1. **Setup.** Name it and choose how requests are checked. The address is `https://<crm>/api/hooks/in/<random id>`
+   and a secret is shown once.
+   - **Signature (default).** Header `X-CRM-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>" with
+     the secret>`. Requests more than 5 minutes old are refused. This is the same scheme the CRM uses when it sends.
+   - **Secret key in a header** for tools that cannot sign (Zapier, Make, Apps Script): the secret in the chosen
+     header, or `Authorization: Bearer <secret>`.
+   - There is no "address only" option: a request with no valid signature or key is always refused (401).
+2. **Listen.** While the integration is a draft, requests are only recorded (answered 200, nothing saved), so a real
+   request can be looked at.
+3. **Map.** Contact fields (built-in and custom) are filled from request fields or fixed values, with simple changes
+   (trim, lower/upper/title case, first word / rest for splitting a full name, digits only, date to YYYY-MM-DD).
+   "Try with the last request" shows exactly what would happen without saving anything.
+4. **Rules.** A contact with the same email (or, without one, the same phone) is matched. By default only its empty
+   fields are filled; update, skip and always-create are the other choices. If several contacts match, nothing is
+   changed and the request fails so they can be merged and the request replayed. New contacts belong to the chosen
+   user, or to the admin who last saved the integration. Changes are made as that admin and recorded with source API.
+5. **Activate.** Each request is checked (size up to 1 MB, JSON or form fields, signature or key), saved, answered
+   **202** at once and processed in the background. The same event is processed once: the event id comes from the
+   chosen field, else the `Idempotency-Key`, `X-Event-Id`, `X-Request-Id` or `X-Webhook-Id` header, else a hash of
+   the body. A paused integration answers 503; more than 120 requests a minute answers 429.
+
+Every request (refused ones too, without their body) appears in the history with what the CRM did and a link to the
+contact. Data problems (for example an invalid email) fail at once; fix the mapping and press **Process again**.
+Database trouble is retried up to 5 times. History is kept 30 days.
