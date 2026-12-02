@@ -125,7 +125,7 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
         <Card title="About" label="Properties">
           {editing ? (
             <RecordForm fields={fields} initial={r} refs={data.refs} mode="edit" isAdmin={admin} onCancel={() => setEditing(false)}
-              onSubmit={async (changes) => { if (Object.keys(changes).length) { await api('PATCH', `/records/${slug}/${id}`, changes); toast('Changes saved.'); } setEditing(false); await load(); }} />
+              onSubmit={async (changes) => { if (Object.keys(changes).length) { await api('PATCH', `/records/${slug}/${id}`, changes, r.updatedAt ? { 'if-match': String(r.updatedAt) } : undefined); toast('Changes saved.'); } setEditing(false); await load(); }} />
           ) : (
             <dl className="props">
               {shownFields.map((f) => { const v = show(f, valueOf(r, f.name), data.refs, r); return <div key={f.name}><dt>{f.label}</dt><dd className={v === '—' ? 'empty-value' : undefined}>{v}</dd></div>; })}

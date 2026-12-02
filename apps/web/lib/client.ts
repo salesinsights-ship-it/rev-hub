@@ -5,11 +5,12 @@ export class ApiError extends Error {
   constructor(readonly status: number, message: string, readonly details?: Record<string, unknown>) { super(message); }
 }
 
-export async function api<T = unknown>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body?: unknown): Promise<T> {
+export async function api<T = unknown>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<T> {
+  const headers = { ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...extraHeaders };
   const r = await fetch(`/api${path}`, {
     method,
     credentials: 'same-origin',
-    headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+    headers: Object.keys(headers).length ? headers : undefined,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (r.status === 401) { window.location.href = '/sign-in'; throw new ApiError(401, 'Please sign in'); }

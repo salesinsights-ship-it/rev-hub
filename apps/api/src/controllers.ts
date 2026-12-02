@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Put, Query, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Headers, HttpCode, Inject, Param, Patch, Post, Put, Query, Res } from '@nestjs/common';
 import { waitUntil } from '@vercel/functions';
 import type { Response } from 'express';
 import {
@@ -170,8 +170,11 @@ export class RecordsController {
   @Get(':id')
   get(@Tenant() t: TenantDb, @Act() a: Actor, @Param('type') type: string, @Param('id') id: string) { return getRecord(t, a, keyOf(type), id); }
 
+  /** Send If-Match: <the record's updatedAt> to be refused (409) instead of overwriting a newer change. */
   @Patch(':id')
-  update(@Tenant() t: TenantDb, @Act() a: Actor, @Param('type') type: string, @Param('id') id: string, @Body() b: Row) { return updateRecord(t, a, keyOf(type), id, b); }
+  update(@Tenant() t: TenantDb, @Act() a: Actor, @Param('type') type: string, @Param('id') id: string, @Body() b: Row, @Headers('if-match') ifMatch?: string) {
+    return updateRecord(t, a, keyOf(type), id, b, { expectedUpdatedAt: ifMatch?.replace(/^W\//, '').replace(/^"|"$/g, '') || undefined });
+  }
 
   @Delete(':id') @HttpCode(204)
   async remove(@Tenant() t: TenantDb, @Act() a: Actor, @Param('type') type: string, @Param('id') id: string) { await deleteRecord(t, a, keyOf(type), id); }
