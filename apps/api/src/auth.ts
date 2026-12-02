@@ -1,4 +1,4 @@
-import { MAX_PASSWORD, MIN_PASSWORD, checkSignIn, emailOfUser, newId, orgOfUser, recordLogin, schema, type Db } from '@crm/db';
+import { MAX_PASSWORD, MIN_PASSWORD, checkSignIn, emailOfUser, newId, orgOfUser, rateLimitStore, recordLogin, schema, type Db } from '@crm/db';
 import type { Config } from './config';
 
 // Better Auth is loaded with import() rather than require(). Its CommonJS build require()s packages that are
@@ -95,7 +95,8 @@ export async function createAuth(db: Db, cfg: Config, opts: { rateLimit?: boolea
     },
     // Better Auth also applies its own stricter built-in limit to sign-in (3 tries per 10 seconds per address).
     // opts.rateLimit = false only in tests, which sign in many times in a row.
-    rateLimit: { enabled: opts.rateLimit ?? true, window: 60, max: 100 },
+    // Counts are kept in the database so every copy of the API shares them (audit finding: they were in memory).
+    rateLimit: { enabled: opts.rateLimit ?? true, window: 60, max: 100, customStorage: rateLimitStore(db) },
     databaseHooks: authHooks(db) as never,
   });
 }
