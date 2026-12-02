@@ -25,6 +25,11 @@ export class TenantDb {
     return this.db.select().from<T>(table as never).where(this.scope(table, where));
   }
 
+  /** SELECT chosen expressions FROM table WHERE org_id = this org [AND where]; for reports (group by, sums). */
+  selectFields<T extends OrgTable, F extends Record<string, SQL | PgColumn>>(table: T, fields: F, where?: SQL) {
+    return this.db.select(fields as never).from(table as PgTable).where(this.scope(table, where));
+  }
+
   /** This org's own row (organizations is the tenant root, so it is matched by id). */
   async org() {
     const [o] = await this.db.select().from(organizations).where(eq(organizations.id, this.orgId)).limit(1);

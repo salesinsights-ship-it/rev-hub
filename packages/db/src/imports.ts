@@ -4,9 +4,10 @@
 import { and, asc, desc, eq, inArray, isNull, type SQL } from 'drizzle-orm';
 import { forbidden, invalid, notFound, ownerInScope, requireScope, type Actor } from './access';
 import { csvLine, parseCsv } from './csv';
+import { CUSTOM_PREFIX, customFields, type CustomField } from './custom-fields';
 import { newId } from './ids';
 import {
-  clean, cols, duplicateError, objectDef, recountBranches, updateRecord, type ObjectDef, type Resolver, type Row,
+  checkRequiredCustom, clean, cols, duplicateError, objectDef, recountBranches, updateRecord, type ObjectDef, type Resolver, type Row,
 } from './records';
 import {
   contacts, dealStageHistory, importErrors, imports, objectTypes, pipelineStages, pipelines, products, schoolBranches,
@@ -24,7 +25,7 @@ export interface ImportRequest { objectType: string; fileName: string; csv: stri
 const norm = (s: unknown) => String(s ?? '').trim().toLowerCase();
 
 /** Header row, first rows, and a suggested column match, for the import screen. */
-export function previewCsv(key: string, csv: string) {
+export function previewCsv(key: string, csv: string, custom: CustomField[] = []) {
   const def = objectDef(key);
   const rows = parseCsv(csv.slice(0, 256_000));
   const headers = rows[0] ?? [];
@@ -39,11 +40,12 @@ export function previewCsv(key: string, csv: string) {
     [/pipeline/, 'pipelineId'], [/stage/, def.key === 'deal' ? 'stageId' : 'lifecycleStage'], [/amount|value/, 'amount'], [/closedate|close/, 'closeDate'],
     [/product/, 'productId'], [/source/, 'originalSource'], [/^(name|dealname|groupname)$/, def.key === 'deal' ? 'name' : def.key === 'school_group' ? 'name' : ''],
   ];
-  const valid = new Set(['id', ...fields.map(([k]) => k)]);
+  const valid = new Set(['id', ...fields.map(([k]) => k), ...custom.map((f) => f.name)]);
   const used = new Set<string>();
   for (const h of headers) {
     const n = norm(h).replace(/[^a-z0-9]/g, '');
-    let hit = fields.find(([k, f]) => n === k.toLowerCase() || n === f.label.toLowerCase().replace(/[^a-z0-9]/g, ''))?.[0];
+    let hit = fields.find(([k, f]) => n === k.toLowerCase() || n === f.label.toLowerCase().replace(/[^a-z0-9]/g, ''))?.[0]
+      ?? custom.find((f) => n === f.key.replace(/_/g, '') || n === f.label.toLowerCase().replace(/[^a-z0-9]/g, ''))?.name;
     if (!hit && def.key === 'school_branch' && /branch/.test(n)) hit = 'branchName';
     if (!hit && def.key === 'school_branch' && /school|institution/.test(n)) hit = 'schoolName';
     if (!hit) hit = hints.find(([re, f]) => re.test(n) && valid.has(f))?.[1];
@@ -51,7 +53,7 @@ export function previewCsv(key: string, csv: string) {
   }
   return {
     headers, sample: rows.slice(1, 6),
-    fields: [{ name: 'id', label: 'Record ID (to update)' }, ...fields.map(([name, f]) => ({ name, label: f.label }))],
+    fields: [{ name: 'id', label: 'Record ID (to update)' }, ...fields.map(([name, f]) => ({ name, label: f.label })), ...custom.map((f) => ({ name: f.name, label: `${f.label} (custom field)` }))],
     matchOn: MATCH_ON[def.key], suggest,
   };
 }
@@ -98,7 +100,7 @@ export async function startImport(t: TenantDb, actor: Actor, req: ImportRequest)
   const mapping = Object.fromEntries(Object.entries(req.mapping ?? {}).filter(([, f]) => f));
   for (const [h, f] of Object.entries(mapping)) {
     if (!headers.includes(h)) throw invalid(`Column "${h}" is not in the file`);
-    if (f !== 'id' && !def.fields[f]) throw invalid(`Unknown field "${f}"`);
+    if (f !== 'id' && !def.fields[f] && !(f.startsWith(CUSTOM_PREFIX) && (await customFields(t, def.key)).some((x) => x.name === f))) throw invalid(`Unknown field "${f}"`);
   }
   if (Object.keys(mapping).length === 0) throw invalid('Match at least one column to a field');
   if (mode !== 'create' && !Object.values(mapping).includes(req.matchOn!)) throw invalid('Match a column to the field used to find existing records');
@@ -164,6 +166,7 @@ async function runImport(t: TenantDb, actor: Actor, importId: string, def: Objec
           }
         }
         if (def.key === 'lead' && data.status === 'disqualified' && !data.disqualifyReason) throw invalid('Give a reason for disqualifying this lead');
+        await checkRequiredCustom(t, def.key, data);
         if (data.ownerId === undefined) data.ownerId = actor.userId;
         if (!(await ownerInScope(t, actor, createScope, data.ownerId as string | null))) throw forbidden('You can only import records you own');
         if (def.key === 'deal') await prepareImportedDeal(t, data);

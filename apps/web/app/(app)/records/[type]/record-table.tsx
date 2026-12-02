@@ -8,6 +8,8 @@ import { Alert, Badge, Button, ButtonLink, Dialog, EmptyState, PageHeader, Skele
 import { RecordForm } from '@/components/record-form';
 import { RefPicker } from '@/components/ref-picker';
 import { BulkBar, ViewsMenu } from '@/components/table-tools';
+import { ColumnsMenu, CustomFilters, customCell, saveColumns, savedColumns } from '@/components/custom-fields';
+import { isCustom, valueOf } from '@/lib/custom';
 import { isAdminRole, useFields, useLookups, useMe } from '@/components/lookups';
 import { api, qs } from '@/lib/client';
 import { bySlug, cell, LEAD_STATUS, type Column, type ObjectUi, type Refs, type Row } from '@/lib/objects';
@@ -48,7 +50,14 @@ export function RecordTable({ slug }: { slug: string }) {
   const params: Record<string, string> = {
     q: sp.get('q') ?? '', limit: sp.get('limit') ?? (view === 'board' ? '200' : '50'), offset: sp.get('offset') ?? '0', sort: sp.get('sort') ?? '', dir: sp.get('dir') ?? '',
     deleted: sp.get('deleted') ?? '', ...Object.fromEntries(o.filters.map((f) => [f, sp.get(f) ?? ''])),
+    ...Object.fromEntries([...sp.entries()].filter(([k]) => isCustom(k))),
   };
+  const customKeys = Object.keys(params).filter(isCustom);
+  const filterKeys = [...o.filters, ...customKeys];
+  const [extraCols, setExtraCols] = useState<string[]>([]);
+  useEffect(() => { setExtraCols(savedColumns(slug)); }, [slug]);
+  const setCols = (c: string[]) => { setExtraCols(c); saveColumns(slug, c); };
+  const customCols = (fields ?? []).filter((f) => f.custom && extraCols.includes(f.name));
   const key = qs(params);
   const go = useCallback((changes: Record<string, string | null>) => {
     const next = new URLSearchParams(sp.toString());
@@ -79,7 +88,7 @@ export function RecordTable({ slug }: { slug: string }) {
   const canBulk = !!me && !['Read Only', 'Manager'].includes(role) && !binView;
   const canExport = admin || role === 'Sales Manager';
   const filterNow = Object.fromEntries(Object.entries(params).filter(([k, v]) => v && !['limit', 'offset', 'sort', 'dir', 'deleted'].includes(k)));
-  const target = allMatching ? { q: params.q || undefined, filters: Object.fromEntries(o.filters.map((f) => [f, params[f] || undefined])) } : { ids: [...selected] };
+  const target = allMatching ? { q: params.q || undefined, filters: Object.fromEntries(filterKeys.map((f) => [f, params[f] || undefined])) } : { ids: [...selected] };
   const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const pageIds = page?.rows.map((r) => r.id) ?? [];
   const allOnPage = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
@@ -87,7 +96,7 @@ export function RecordTable({ slug }: { slug: string }) {
   const filtersOn = Object.keys(filterNow).length > 0;
   const chooseView = (v: View) => { try { localStorage.setItem(`crm.view.${slug}`, v); } catch { /* storage off */ } setSavedView(v); go({ view: v === 'table' ? null : v, limit: null }); };
   const cardProps = { o, slug, canBulk, selected, allMatching, onToggle: toggle };
-  const colCount = o.columns.length + (canBulk ? 1 : 0) + (binView ? 1 : 0);
+  const colCount = o.columns.length + customCols.length + (canBulk ? 1 : 0) + (binView ? 1 : 0);
 
   // "New" from the command palette (?new=1) or the N key.
   useEffect(() => { if (sp.get('new') === '1' && canCreate) { setCreating(true); go({ new: null }); } }, [sp, canCreate, go]);
@@ -120,8 +129,8 @@ export function RecordTable({ slug }: { slug: string }) {
       <section className="card card-flush" aria-label={`${o.plural} table`}>
         <div className="filter-bar">
           <input className="input input-search" type="search" data-page-search aria-label={`Search ${o.plural.toLowerCase()}`} placeholder={`Search ${o.plural.toLowerCase()}  ( / )`} value={q} onChange={(e) => setQ(e.target.value)} />
-          {!binView && <ViewsMenu slug={slug} canShare={role !== 'Read Only'} current={{ filter: filterNow, sort: params.sort ? { key: params.sort, dir: params.dir === 'desc' ? 'desc' : 'asc' } : null }}
-            onApply={(v) => { const reset = Object.fromEntries(['q', 'sort', 'dir', ...o.filters].map((k) => [k, null])); setQ(v?.filter.q ?? ''); go({ ...reset, ...(v ? { ...v.filter, sort: v.sort?.key ?? null, dir: v.sort?.dir ?? null } : {}) }); toast(v ? `Showing “${v.name}”.` : 'Showing all records.', 'info'); }} />}
+          {!binView && <ViewsMenu slug={slug} canShare={role !== 'Read Only'} current={{ filter: filterNow, sort: params.sort ? { key: params.sort, dir: params.dir === 'desc' ? 'desc' : 'asc' } : null, columns: extraCols }}
+            onApply={(v) => { const reset = Object.fromEntries(['q', 'sort', 'dir', ...filterKeys].map((k) => [k, null])); if (v?.columns?.length) setCols(v.columns.filter(isCustom)); setQ(v?.filter.q ?? ''); go({ ...reset, ...(v ? { ...v.filter, sort: v.sort?.key ?? null, dir: v.sort?.dir ?? null } : {}) }); toast(v ? `Showing “${v.name}”.` : 'Showing all records.', 'info'); }} />}
           <select className="input" aria-label="Owner" value={params.ownerId} onChange={(e) => go({ ownerId: e.target.value })}>
             <option value="">Any owner</option>
             {me && <option value={me.id}>Me</option>}
@@ -135,17 +144,19 @@ export function RecordTable({ slug }: { slug: string }) {
             if (def?.values) return <select key={f} className="input" aria-label={def.label} value={params[f]} onChange={(e) => go({ [f]: e.target.value })}><option value="">Any {def.label.toLowerCase()}</option>{def.values.map((x) => <option key={x} value={x}>{LEAD_STATUS[x] ?? x}</option>)}</select>;
             return <input key={`${f}:${params[f]}`} className="input" aria-label={def?.label ?? f} placeholder={def?.label ?? f} defaultValue={params[f]} onBlur={(e) => go({ [f]: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') go({ [f]: e.currentTarget.value }); }} />;
           })}
+          {fields && <CustomFilters fields={fields} values={params} onChange={(k, v) => go({ [k]: v })} />}
+          {fields && view === 'table' && <ColumnsMenu fields={fields} shown={extraCols} onChange={setCols} />}
           {!binView && <div className="segmented view-switch" role="group" aria-label="Show as">
             {views.map((v) => <button key={v} type="button" aria-pressed={view === v} onClick={() => chooseView(v)} title={`Show as ${VIEW_LABEL[v].toLowerCase()}`}><Icon name={VIEW_ICON[v]} size={14} /><span>{VIEW_LABEL[v]}</span></button>)}
           </div>}
-          {filtersOn && <button className="link-btn chip-clear" onClick={() => { setQ(''); go(Object.fromEntries(['q', ...o.filters].map((k) => [k, null]))); }}>Clear filters</button>}
+          {filtersOn && <button className="link-btn chip-clear" onClick={() => { setQ(''); go(Object.fromEntries(['q', ...filterKeys].map((k) => [k, null]))); }}>Clear filters</button>}
         </div>
 
         {error ? (
           <div className="pad"><Alert onRetry={() => setAttempt((n) => n + 1)}>Could not load {o.plural.toLowerCase()}: {error}</Alert></div>
         ) : page && page.rows.length === 0 ? (
           <EmptyState icon={OBJECT_ICON[o.key]} title={filtersOn ? 'Nothing matches' : binView ? 'The recycle bin is empty' : `No ${o.plural.toLowerCase()} yet`}
-            action={filtersOn ? <Button size="sm" onClick={() => { setQ(''); go(Object.fromEntries(['q', ...o.filters].map((k) => [k, null]))); }}>Clear filters</Button>
+            action={filtersOn ? <Button size="sm" onClick={() => { setQ(''); go(Object.fromEntries(['q', ...filterKeys].map((k) => [k, null]))); }}>Clear filters</Button>
               : canCreate ? <div className="toolbar center"><Button variant="primary" size="sm" icon="plus" onClick={() => setCreating(true)}>New {o.singular.toLowerCase()}</Button>{canExport && <ButtonLink size="sm" href={`/import?type=${slug}`} icon="upload">Import a CSV</ButtonLink>}</div> : undefined}>
             {filtersOn ? 'Try a different search or remove a filter.' : binView ? undefined : `Add your first ${o.singular.toLowerCase()}, or bring existing ones in from a spreadsheet.`}
           </EmptyState>
@@ -176,6 +187,9 @@ export function RecordTable({ slug }: { slug: string }) {
                   const s = SORTABLE[c.key] ?? c.key;
                   const active = s && params.sort === s;
                   return <th key={c.key} className={c.kind === 'money' ? 'num' : undefined} aria-sort={active ? (params.dir === 'desc' ? 'descending' : 'ascending') : undefined}>{s ? <button className="th-btn" onClick={() => sortBy(c.key)}>{c.label}{active ? <Icon name="chevronDown" size={12} className={params.dir === 'desc' ? undefined : 'flip'} /> : null}</button> : c.label}</th>;
+                })}{customCols.map((f) => {
+                  const active = params.sort === f.name;
+                  return <th key={f.name} className={f.type === 'number' ? 'num' : undefined} aria-sort={active ? (params.dir === 'desc' ? 'descending' : 'ascending') : undefined}><button className="th-btn" onClick={() => sortBy(f.name)}>{f.label}{active ? <Icon name="chevronDown" size={12} className={params.dir === 'desc' ? undefined : 'flip'} /> : null}</button></th>;
                 })}{binView && <th />}</tr>
               </thead>
               <tbody>
@@ -186,6 +200,7 @@ export function RecordTable({ slug }: { slug: string }) {
                     {o.columns.map((c, i) => (
                       <td key={c.key} className={c.kind === 'money' ? 'num' : undefined}>{i === 0 && !binView ? <Link className="row-title" href={`/records/${slug}/${r.id}`}>{cell(o, c, r, page.refs) || 'Untitled'}</Link> : c.kind === 'status' ? <Badge tone={toneFor(String(r.status))}>{cell(o, c, r, page.refs)}</Badge> : cell(o, c, r, page.refs) || <span className="muted">—</span>}</td>
                     ))}
+                    {customCols.map((f) => { const v = customCell(f, valueOf(r, f.name)); return <td key={f.name} className={f.type === 'number' ? 'num' : undefined}>{v || <span className="muted">—</span>}</td>; })}
                     {binView && <td><Button size="sm" onClick={async () => { try { await api('POST', `/records/${slug}/${r.id}/restore`); setPage((p) => p && { ...p, rows: p.rows.filter((x) => x.id !== r.id), total: p.total - 1 }); toast(`${o.title(r) || o.singular} restored.`); } catch (e) { toast((e as Error).message, 'danger'); } }}>Restore</Button></td>}
                   </tr>
                 ))}

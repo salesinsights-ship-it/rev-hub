@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/client';
 
-export interface Field { name: string; label: string; type: string; required: boolean; values: string[] | null; ref: string | null }
+export interface Field { name: string; label: string; type: string; required: boolean; values: string[] | null; ref: string | null; custom?: boolean; helpText?: string | null }
 export interface Stage { id: string; name: string; position: number; probability: number; state: 'open' | 'won' | 'lost' }
 export interface Pipeline { id: string; name: string; productId: string; product: string | null; stages: Stage[] }
 export interface Lookups { users: { id: string; name: string }[]; products: { id: string; name: string }[]; pipelines: Pipeline[] }
@@ -25,10 +25,12 @@ export function useFields(slug: string): Field[] | null {
   const [v, setV] = useState<Field[] | null>(null);
   useEffect(() => {
     if (!fieldCache.has(slug)) fieldCache.set(slug, api<Field[]>('GET', `/records/${slug}/fields`));
-    fieldCache.get(slug)!.then(setV);
+    fieldCache.get(slug)!.then(setV).catch(() => fieldCache.delete(slug));
   }, [slug]);
   return v;
 }
+/** Forget loaded field lists (after an admin changes custom fields). */
+export function resetFields() { fieldCache.clear(); }
 
 export interface MeInfo { id: string; name: string; role: string | null }
 let meCache: Promise<MeInfo> | null = null;

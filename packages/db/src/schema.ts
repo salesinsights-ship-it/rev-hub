@@ -404,6 +404,40 @@ export const exportsLog = pgTable('exports', {
   createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
 });
 
+// ---- Custom fields (property_definitions, from the baseline) and saved reports ----
+
+export const propertyDefinitions = pgTable('property_definitions', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  objectTypeId: id('object_type_id').notNull(),
+  key: varchar('key', { length: 64 }).notNull(),
+  label: varchar('label', { length: 160 }).notNull(),
+  fieldType: varchar('field_type', { length: 16 }).notNull(),
+  storage: varchar('storage', { length: 16 }).notNull().default('props'),
+  options: json('options').$type<string[]>(),
+  helpText: varchar('help_text', { length: 500 }),
+  isRequired: boolean('is_required').notNull().default(false),
+  position: integer('position').notNull().default(0),
+  archivedAt: ts('archived_at'),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+  updatedAt: ts('updated_at').notNull().$defaultFn(() => new Date()),
+});
+
+export const reports = pgTable('reports', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  name: varchar('name', { length: 160 }).notNull(),
+  description: varchar('description', { length: 500 }),
+  objectKey: varchar('object_key', { length: 64 }).notNull(),
+  definition: json('definition').$type<Record<string, unknown>>().notNull(),
+  ownerId: id('owner_id').notNull(),
+  visibility: oneOf('visibility', ['private', 'everyone']).notNull().default('private'),
+  position: integer('position').notNull().default(0),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+  updatedAt: ts('updated_at').notNull().$defaultFn(() => new Date()),
+  deletedAt: ts('deleted_at'),
+});
+
 // ---- Custom integrations (migration 0003): event log, integrations, job queue, execution history ----
 
 /** The CRM's event log: one row per change integrations can react to, written in the same transaction as the change. */

@@ -4,11 +4,13 @@ import type { Response } from 'express';
 import {
   addLink, addStage, convertLead, createPipeline, createRecord, createTeam, deactivateUser, dealBoard, deleteRecord,
   findDuplicates, getMe, getRecord, inviteUser, linkTypes, listAudit, listPipelines, listProducts, listRecords,
-  listRoles, listTeams, listUsersAdmin, objectFields, ping, reactivateUser, recordHistory, removeLink, removeStage,
+  listRoles, listTeams, listUsersAdmin, ping, reactivateUser, recordHistory, removeLink, removeStage,
   renamePipeline, reorderStages, restoreRecord, updateRecord, updateStage, updateTeam, updateUser,
   bulkAction, createTask, createView, deleteTask, deleteView, exportCsv, getImport, importErrorsCsv, listImports,
   listTasks, listViews, previewCsv, startImport, updateTask, updateView,
-  invalid, passwordHashOf, passwordProblem, setOwnPassword, setTemporaryPassword, temporaryPassword,
+  invalid, passwordHashOf, objectFieldsFor, customFields, listCustomFields, createCustomField, updateCustomField, setCustomFieldArchived,
+  listReports, getReport, createReport, updateReport, deleteReport, runReport, runSavedReport, reportFields,
+  type CustomFieldInput, type ReportInput, passwordProblem, setOwnPassword, setTemporaryPassword, temporaryPassword,
   type Actor, type BulkInput, type Db, type ImportRequest, type Row, type TaskInput, type TaskListOptions, type TenantDb, type ViewInput,
 } from '@crm/db';
 import type { Hasher } from './passwords';
@@ -153,8 +155,9 @@ export class RecordsController {
   @Post('views')
   async createView(@Tenant() t: TenantDb, @Act() a: Actor, @Param('type') type: string, @Body() b: ViewInput) { return { id: await createView(t, a, keyOf(type), b) }; }
 
+  /** Built-in fields, then the org's custom fields ("props.<key>"). */
   @Get('fields')
-  fields(@Param('type') type: string) { return objectFields(keyOf(type)); }
+  fields(@Tenant() t: TenantDb, @Param('type') type: string) { return objectFieldsFor(t, keyOf(type)); }
 
   @Post('duplicates') @HttpCode(200)
   duplicates(@Tenant() t: TenantDb, @Act() a: Actor, @Param('type') type: string, @Body() b: Row) { return findDuplicates(t, a, keyOf(type), b); }
@@ -261,7 +264,10 @@ export class ImportsController {
 
   /** Headers, sample rows and suggested column matches for the first part of a file. */
   @Post('preview') @HttpCode(200)
-  preview(@Body() b: { objectType: string; csv: string }) { return previewCsv(keyOf(b.objectType), String(b.csv ?? '')); }
+  async preview(@Tenant() t: TenantDb, @Body() b: { objectType: string; csv: string }) {
+    const key = keyOf(b.objectType);
+    return previewCsv(key, String(b.csv ?? ''), KEYS[b.objectType] ? await customFields(t, key) : []);
+  }
 
   /** Starts an import and returns at once; the screen polls GET /imports/:id for progress. */
   @Post()
@@ -278,4 +284,55 @@ export class ImportsController {
 
   @Get(':id/errors.csv') @Header('content-type', 'text/csv; charset=utf-8')
   errors(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string) { return importErrorsCsv(t, a, id); }
+}
+
+/** Custom fields. Anyone can read them (forms need them); only admins (custom_field manage) change them. */
+@Controller('custom-fields')
+export class CustomFieldsController {
+  @Get()
+  list(@Tenant() t: TenantDb, @Act() a: Actor, @Query('objectType') objectType: string, @Query('archived') archived?: string) {
+    return listCustomFields(t, a, keyOf(objectType), archived === '1');
+  }
+
+  @Post()
+  async create(@Tenant() t: TenantDb, @Act() a: Actor, @Body() b: CustomFieldInput) { return createCustomField(t, a, { ...b, objectType: keyOf(String(b?.objectType ?? '')) }); }
+
+  @Patch(':id') @HttpCode(204)
+  async update(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string, @Body() b: CustomFieldInput) { await updateCustomField(t, a, id, b ?? {}); }
+
+  @Post(':id/archive') @HttpCode(204)
+  async archive(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string) { await setCustomFieldArchived(t, a, id, true); }
+
+  @Post(':id/restore') @HttpCode(204)
+  async restore(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string) { await setCustomFieldArchived(t, a, id, false); }
+}
+
+/** Saved analytical reports. Running one only counts records the viewer's role may see. */
+@Controller('reports')
+export class ReportsController {
+  @Get()
+  list(@Tenant() t: TenantDb, @Act() a: Actor) { return listReports(t, a); }
+
+  /** What a report on this record type can measure, group by and filter on. */
+  @Get('fields')
+  fields(@Tenant() t: TenantDb, @Query('objectType') objectType: string) { return reportFields(t, keyOf(objectType)); }
+
+  /** Runs settings that are not saved yet (the builder's live preview). */
+  @Post('run') @HttpCode(200)
+  run(@Tenant() t: TenantDb, @Act() a: Actor, @Body() b: { objectType: string; definition: unknown }) { return runReport(t, a, keyOf(String(b?.objectType ?? '')), b?.definition); }
+
+  @Post()
+  async create(@Tenant() t: TenantDb, @Act() a: Actor, @Body() b: ReportInput) { return { id: await createReport(t, a, { ...b, objectType: keyOf(String(b?.objectType ?? '')) }) }; }
+
+  @Get(':id')
+  get(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string) { return getReport(t, a, id); }
+
+  @Get(':id/run')
+  runSaved(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string) { return runSavedReport(t, a, id); }
+
+  @Patch(':id') @HttpCode(204)
+  async update(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string, @Body() b: ReportInput) { await updateReport(t, a, id, b ?? {}); }
+
+  @Delete(':id') @HttpCode(204)
+  async remove(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string) { await deleteReport(t, a, id); }
 }

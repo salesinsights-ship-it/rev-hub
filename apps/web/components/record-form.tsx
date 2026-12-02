@@ -2,6 +2,8 @@
 import { useState, type FormEvent } from 'react';
 import { ApiError } from '@/lib/client';
 import { LEAD_STATUS, type Refs, type Row } from '@/lib/objects';
+import { flatten } from '@/lib/custom';
+import { CustomInput } from './custom-fields';
 import { useLookups, type Field } from './lookups';
 import { RefPicker } from './ref-picker';
 import { Alert, Button } from './ui';
@@ -10,11 +12,12 @@ const HIDDEN_ON_CREATE = new Set(['latestSource', 'lostReason', 'disqualifyReaso
 const ADMIN_ONLY_ON_EDIT = new Set(['originalSource', 'originalSourceDetail']);
 
 /** One form for creating and editing any record type, built from the API's field list. */
-export function RecordForm({ fields, initial, refs, mode, isAdmin, onSubmit, onCancel, extra }: {
+export function RecordForm({ fields, initial: given, refs, mode, isAdmin, onSubmit, onCancel, extra }: {
   fields: Field[]; initial: Row | Record<string, unknown>; refs?: Refs; mode: 'create' | 'edit'; isAdmin: boolean;
   onSubmit: (changes: Record<string, unknown>) => Promise<void>; onCancel?: () => void; extra?: React.ReactNode;
 }) {
   const lk = useLookups();
+  const [initial] = useState(() => flatten(given));
   const [v, setV] = useState<Record<string, unknown>>({ ...initial });
   const [labels, setLabels] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
@@ -32,8 +35,9 @@ export function RecordForm({ fields, initial, refs, mode, isAdmin, onSubmit, onC
     const changes: Record<string, unknown> = {};
     for (const f of shown) {
       const before = initial[f.name] ?? null;
-      const after = v[f.name] === '' ? null : v[f.name] ?? null;
-      if (mode === 'create' ? after !== null : String(after ?? '') !== String(before ?? '')) changes[f.name] = after;
+      const raw = v[f.name] === '' ? null : v[f.name] ?? null;
+      const after = Array.isArray(raw) && raw.length === 0 ? null : raw;
+      if (mode === 'create' ? after !== null && !(f.custom && f.type === 'checkbox' && after === false) : JSON.stringify(after ?? null) !== JSON.stringify(before ?? null) && String(after ?? '') !== String(before ?? '')) changes[f.name] = after;
     }
     setBusy(true);
     try { await onSubmit(changes); } catch (err) { setError(err instanceof ApiError ? err.message : 'Something went wrong'); } finally { setBusy(false); }
@@ -43,6 +47,7 @@ export function RecordForm({ fields, initial, refs, mode, isAdmin, onSubmit, onC
   const control = (f: Field) => {
     const id = `f-${f.name}`;
     const val = v[f.name] ?? '';
+    if (f.custom) return <CustomInput id={id} field={f} value={v[f.name]} onChange={(x) => set(f.name, x)} />;
     if (f.type === 'enum') {
       return (
         <select id={id} className="input" value={String(val)} onChange={(e) => set(f.name, e.target.value || null)} required={f.required}>
@@ -77,11 +82,23 @@ export function RecordForm({ fields, initial, refs, mode, isAdmin, onSubmit, onC
 
   return (
     <form onSubmit={submit} className="form">
-      {shown.map((f) => (
-        <label key={f.name} htmlFor={`f-${f.name}`} className="field">
-          <span>{f.label}{f.required && <span className="req" aria-hidden>*</span>}</span>
-          {control(f)}
-        </label>
+      {shown.map((f, i) => (
+        <div key={f.name} className="field-wrap">
+          {f.custom && !shown[i - 1]?.custom && <div className="cf-divider">Custom fields</div>}
+          {f.custom && (f.type === 'checkbox' || f.type === 'multi_select') ? (
+            <fieldset className="field cf-fieldset">
+              <legend>{f.label}{f.required && <span className="req" aria-hidden>*</span>}</legend>
+              {control(f)}
+              {f.helpText && <small className="muted">{f.helpText}</small>}
+            </fieldset>
+          ) : (
+            <label htmlFor={`f-${f.name}`} className="field">
+              <span>{f.label}{f.required && <span className="req" aria-hidden>*</span>}</span>
+              {control(f)}
+              {f.helpText && <small className="muted">{f.helpText}</small>}
+            </label>
+          )}
+        </div>
       ))}
       {extra}
       {error && <Alert>{error}</Alert>}

@@ -24,8 +24,10 @@ export class IntegrationsController {
 
   /** Events the CRM can really detect, each with the fields it carries. */
   @Can('integration', 'manage') @Get('events')
-  events() {
-    return eventCatalogue().map((e) => ({ ...e, fields: eventFields(e.type) }));
+  async events(@Tenant() t: TenantDb) {
+    const out = [];
+    for (const e of eventCatalogue()) out.push({ ...e, fields: await eventFields(t, e.type) });
+    return out;
   }
 
   @Can('integration', 'manage') @Get('executions')

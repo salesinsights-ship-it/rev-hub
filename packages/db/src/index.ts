@@ -15,3 +15,5 @@ export { parseCsv, csvLine } from './csv';
 export * from './passwords';
 export * from './integrations/events';
 export * from './integrations/store';
+export * from './custom-fields';
+export * from './reports';

@@ -3,7 +3,7 @@
 // these events; nothing here calls an outside system.
 import { and, asc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import type { Db } from '../client';
-import { objectFields, OBJECT_KEYS, publicRow, type ChangeSource, type Row } from '../records';
+import { objectFieldsFor, OBJECT_KEYS, publicRow, type ChangeSource, type Row } from '../records';
 import { outboxEvents } from '../schema';
 import type { TenantDb } from '../tenant';
 
@@ -47,10 +47,10 @@ export function eventCatalogue(): EventInfo[] {
 let known: Set<string> | null = null;
 export const isKnownEvent = (type: string) => (known ??= new Set(eventCatalogue().map((e) => e.type))).has(type);
 
-/** The fields an event carries, for mapping screens: the record's fields plus the event's own. */
-export function eventFields(type: string) {
+/** The fields an event carries, for mapping screens: the event's own, the record's, and this org's custom fields. */
+export async function eventFields(t: TenantDb, type: string) {
   const objectType = type.split('.')[0];
-  const fields = objectFields(objectType).map((f) => ({ path: `record.${f.name}`, label: f.label, type: String(f.type) }));
+  const fields = (await objectFieldsFor(t, objectType)).map((f) => ({ path: `record.${f.name}`, label: f.label, type: String(f.type) }));
   return [
     { path: 'event.id', label: 'Event ID', type: 'number' },
     { path: 'event.type', label: 'Event type', type: 'text' },
@@ -70,10 +70,16 @@ export function eventsForChange(objectType: string, kind: 'created' | 'updated' 
   if (kind !== 'updated') return [{ ...base, type: `${objectType}.${kind}` }];
   const changes: Record<string, { from: unknown; to: unknown }> = {};
   for (const k of Object.keys(after)) {
-    if (['updatedAt', 'updatedBy', 'createdAt', 'createdBy'].includes(k)) continue;
+    if (['orgId', 'updatedAt', 'updatedBy', 'createdAt', 'createdBy', 'props'].includes(k)) continue;
     const from = plain(before?.[k]);
     const to = plain(after[k]);
     if (JSON.stringify(from ?? null) !== JSON.stringify(to ?? null)) changes[k] = { from, to };
+  }
+  // Custom fields are reported one by one as "props.<key>", the same names the rest of the CRM uses.
+  const bp = (before?.props ?? {}) as Row;
+  const ap = (after.props ?? {}) as Row;
+  for (const k of new Set([...Object.keys(bp), ...Object.keys(ap)])) {
+    if (JSON.stringify(bp[k] ?? null) !== JSON.stringify(ap[k] ?? null)) changes[`props.${k}`] = { from: bp[k] ?? null, to: ap[k] ?? null };
   }
   if (Object.keys(changes).length === 0) return [];
   const out: CrmEvent[] = [{ ...base, type: `${objectType}.updated`, changes }];

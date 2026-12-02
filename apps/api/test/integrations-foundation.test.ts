@@ -239,6 +239,17 @@ describe('events, jobs and the integrations API', () => {
     expect((await events('lead.status_changed')).find((e) => e.recordId === l.body.id)?.payload.changes).toMatchObject({ status: { from: 'new', to: 'attempting' } });
   });
 
+  it('custom field changes are reported one by one and offered as event fields', async () => {
+    const f = (await srv().post('/api/custom-fields').set(as(ANISHA, SURAASA)).send({ objectType: 'contacts', label: 'Webinar attended', type: 'text' }).expect(201)).body.name as string;
+    const c = await srv().post('/api/records/contacts').set(as(ANISHA, SURAASA)).send({ firstName: 'Props', [f]: 'Teacher webinar' }).expect(201);
+    await srv().patch(`/api/records/contacts/${c.body.id}`).set(as(ANISHA, SURAASA)).send({ [f]: 'Principal webinar' }).expect(200);
+    const upd = (await events('contact.updated')).find((e) => e.recordId === c.body.id)!;
+    expect(upd.payload.changes).toEqual({ [f]: { from: 'Teacher webinar', to: 'Principal webinar' } });
+    const ev = await srv().get('/api/integrations/events').set(as(ANISHA, SURAASA)).expect(200);
+    const paths = ev.body.find((e: { type: string }) => e.type === 'contact.updated').fields.map((x: { path: string }) => x.path);
+    expect(paths).toContain(`record.${f}`);
+  });
+
   it('bulk edits produce one event per record, marked as bulk', async () => {
     const ids: string[] = [];
     for (const n of ['B1', 'B2']) ids.push((await srv().post('/api/records/contacts').set(as(ANISHA, SURAASA)).send({ firstName: n }).expect(201)).body.id);
