@@ -139,14 +139,25 @@ describe('Data integrity (audit section 3)', () => {
 });
 
 describe('Authorisation (audit section 5)', () => {
-  it.fails('AUD-S1: an Org Admin must not be able to make themselves Super Admin', async () => {
+  it('AUD-S1: an Org Admin must not be able to make themselves Super Admin', async () => {
     const r = await api().patch(`/api/users/${U.orgAdmin}`).set(as(U.orgAdmin)).send({ roleId: ROLE.superAdmin });
     expect(r.status, 'Org Admin promoted themselves to Super Admin').toBe(403);
   });
 
-  it.fails('AUD-S2: an Org Admin must not be able to reset a Super Admin\'s password', async () => {
+  it('AUD-S2: an Org Admin must not be able to reset a Super Admin\'s password', async () => {
     const r = await api().post('/api/users/00000000-0000-7000-8000-000000000502/password').set(as(U.orgAdmin)); // Shrayansh, Super Admin
     expect(r.status, 'Org Admin received a working temporary password for a Super Admin').toBe(403);
+  });
+
+  it('AUD-S1/S2 follow-up: Org Admins still manage everyone else; only Super Admins hand out Super Admin', async () => {
+    await api().post('/api/users').set(as(U.orgAdmin)).send({ name: 'Would-be boss', email: 'boss@suraasa.com', roleId: ROLE.superAdmin }).expect(403);
+    const id = (await api().post('/api/users').set(as(U.orgAdmin)).send({ name: 'New rep', email: 'newrep@suraasa.com', roleId: ROLE.rep }).expect(201)).body.id;
+    await api().patch(`/api/users/${id}`).set(as(U.orgAdmin)).send({ roleId: ROLE.salesManager }).expect(200);
+    await api().post(`/api/users/${id}/password`).set(as(U.orgAdmin)).expect(200);
+    await api().patch('/api/users/00000000-0000-7000-8000-000000000502').set(as(U.orgAdmin)).send({ name: 'Renamed' }).expect(403);
+    await api().post('/api/users/00000000-0000-7000-8000-000000000502/deactivate').set(as(U.orgAdmin)).send({}).expect(403);
+    await api().patch(`/api/users/${id}`).set(as(ANISHA)).send({ roleId: ROLE.superAdmin }).expect(200);
+    await api().patch(`/api/users/${id}`).set(as(ANISHA)).send({ roleId: ROLE.rep }).expect(200);
   });
 
   it('AUD-S3: a Sales Rep cannot see deals outside their team (control: should pass)', async () => {

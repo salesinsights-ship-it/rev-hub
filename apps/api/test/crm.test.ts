@@ -93,9 +93,11 @@ describe('Stage 6: user administration', () => {
     await api().post(`/api/users/${ANISHA}/deactivate`).set(as(ANISHA)).send({}).expect(400);
     await api().post(`/api/users/${MANISH}/deactivate`).set(as(ANISHA)).send({}).expect(200);
     await api().post(`/api/users/00000000-0000-7000-8000-000000000502/deactivate`).set(as(ANISHA)).send({}).expect(200);
-    // Anisha is now the only Super Admin left.
-    await api().post(`/api/users/${ANISHA}/deactivate`).set(as(newUser)).send({}).expect(409);
-    await api().patch(`/api/users/${ANISHA}`).set(as(newUser)).send({ roleId: ROLE.rep }).expect(409);
+    // Anisha is now the only Super Admin left. An Org Admin cannot touch a Super Admin at all (audit AUD-S1),
+    // and Anisha cannot demote herself while she is the last one.
+    await api().post(`/api/users/${ANISHA}/deactivate`).set(as(newUser)).send({}).expect(403);
+    await api().patch(`/api/users/${ANISHA}`).set(as(newUser)).send({ roleId: ROLE.rep }).expect(403);
+    await api().patch(`/api/users/${ANISHA}`).set(as(ANISHA)).send({ roleId: ROLE.rep }).expect(409);
     await api().post(`/api/users/${MANISH}/reactivate`).set(as(ANISHA)).expect(200, { status: 'invited' });
     await api().get('/api/users').set(as('00000000-0000-7000-8000-000000000502')).expect(401);
   });
