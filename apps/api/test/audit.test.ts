@@ -118,13 +118,19 @@ describe('Data integrity (audit section 3)', () => {
     expect(bulk.status, 'bulk edit bypasses the converted-lead rule').toBe(409);
   });
 
-  it.fails('AUD-D4: deleting a contact must not leave its open leads pointing at a recycled record without warning', async () => {
+  it('AUD-D4: deleting a contact must not leave its open leads pointing at a recycled record without warning', async () => {
     const c = (await api().post('/api/records/contacts').set(as(ANISHA)).send({ firstName: 'Orphan', email: 'orphan@school.example' }).expect(201)).body.id;
     const lead = (await api().post('/api/records/leads').set(as(ANISHA)).send({ title: 'Orphan lead', contactId: c }).expect(201)).body.id;
     const del = await api().delete(`/api/records/contacts/${c}`).set(as(ANISHA));
     const l = (await api().get(`/api/records/leads/${lead}`).set(as(ANISHA))).body;
     // Either the delete is refused / warned (409) or the lead stops pointing at it.
     expect(del.status === 409 || l.record.contactId === null, `delete returned ${del.status}; lead still points at deleted contact ${l.record.contactId}`).toBe(true);
+    expect(del.body.message).toContain('linked to 1 lead');
+    expect(del.body.details.linked).toEqual({ lead: 1 });
+    // After the warning the person can still delete it, and a restore brings the link back as it was.
+    await api().delete(`/api/records/contacts/${c}?confirmLinked=1`).set(as(ANISHA)).expect(204);
+    await api().post(`/api/records/contacts/${c}/restore`).set(as(ANISHA)).expect(204);
+    expect((await api().get(`/api/records/leads/${lead}`).set(as(ANISHA))).body.record.contactId).toBe(c);
   });
 
   it.fails('AUD-D5: the deal board must show every deal (or say it is cut) once a pipeline passes 2,000 deals', async () => {

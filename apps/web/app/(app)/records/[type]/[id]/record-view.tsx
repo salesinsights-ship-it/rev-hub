@@ -114,7 +114,16 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
           {data.can.edit && !editing && <Button icon="edit" onClick={() => setEditing(true)}>Edit</Button>}
           {data.can.delete && <Button variant="ghost" icon="trash" onClick={async () => {
             if (!(await confirm({ title: `Delete this ${o.singular.toLowerCase()}?`, body: 'It goes to the recycle bin. An admin can restore it, with its history, for 90 days.', confirm: 'Move to recycle bin', danger: true }))) return;
-            try { await api('DELETE', `/records/${slug}/${id}`); toast(`${o.singular} moved to the recycle bin.`); router.push(`/records/${slug}`); }
+            try {
+              try { await api('DELETE', `/records/${slug}/${id}`); }
+              catch (e) {
+                // Other records point at this one: say which, and delete only if the person still wants to.
+                if (!(e instanceof ApiError && e.status === 409 && e.details?.linked)) throw e;
+                if (!(await confirm({ title: 'Other records point at this one', body: `${e.message} Delete it anyway?`, confirm: 'Delete anyway', danger: true }))) return;
+                await api('DELETE', `/records/${slug}/${id}?confirmLinked=1`);
+              }
+              toast(`${o.singular} moved to the recycle bin.`); router.push(`/records/${slug}`);
+            }
             catch (e) { toast((e as Error).message, 'danger'); }
           }}>Delete</Button>}
         </div>

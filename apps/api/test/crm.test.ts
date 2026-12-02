@@ -222,7 +222,10 @@ describe('Stage 7: records and role scopes', () => {
   });
   it('recycle bin: delete and restore keep the group branch count right', async () => {
     await api().delete(`/api/records/school-branches/${branch}`).set(as(U.lead)).expect(403); // owned by Anisha, outside the team
-    await api().delete(`/api/records/school-branches/${branch}`).set(as(ANISHA)).expect(204);
+    // The branch still has a contact, so the first try warns (audit AUD-D4); the confirmed delete goes ahead.
+    const warn = await api().delete(`/api/records/school-branches/${branch}`).set(as(ANISHA)).expect(409);
+    expect(warn.body.details.linked.contact).toBeGreaterThan(0);
+    await api().delete(`/api/records/school-branches/${branch}?confirmLinked=1`).set(as(ANISHA)).expect(204);
     await api().get(`/api/records/school-branches/${branch}`).set(as(ANISHA)).expect(404);
     expect((await api().get(`/api/records/school-groups/${group}`).set(as(ANISHA)).expect(200)).body.record.branchCount).toBe(0);
     expect((await api().get('/api/records/school-branches?deleted=1').set(as(ANISHA)).expect(200)).body.total).toBe(1);

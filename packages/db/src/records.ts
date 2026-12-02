@@ -592,11 +592,60 @@ export async function updateRecord(t: TenantDb, actor: Actor, key: string, id: s
 }
 
 /** Moves a record to the recycle bin (kept 90 days, FR-RC-7). */
-export async function deleteRecord(t: TenantDb, actor: Actor, key: string, id: string) {
+const PLURAL: Record<ObjectKey, [string, string]> = {
+  school_group: ['school group', 'school groups'], school_branch: ['school branch', 'school branches'],
+  contact: ['contact', 'contacts'], lead: ['lead', 'leads'], deal: ['deal', 'deals'],
+};
+
+/** Live records that point at this one (by a field or a link), counted by type. */
+export async function linkedRecords(t: TenantDb, key: ObjectKey, id: string): Promise<Partial<Record<ObjectKey, number>>> {
+  const out: Partial<Record<ObjectKey, number>> = {};
+  const add = (k: ObjectKey, n: number) => { if (n) out[k] = (out[k] ?? 0) + n; };
+  if (key === 'contact') add('lead', await t.count(leads, and(eq(leads.contactId, id), isNull(leads.deletedAt)) as SQL));
+  if (key === 'school_branch') {
+    add('contact', await t.count(contacts, and(eq(contacts.primaryBranchId, id), isNull(contacts.deletedAt)) as SQL));
+    add('lead', await t.count(leads, and(eq(leads.branchId, id), isNull(leads.deletedAt)) as SQL));
+  }
+  if (key === 'school_group') add('school_branch', await t.count(schoolBranches, and(eq(schoolBranches.schoolGroupId, id), isNull(schoolBranches.deletedAt)) as SQL));
+  // Links (for example deals linked to a branch or contact).
+  const links = await t.select(associations, and(isNull(associations.deletedAt), or(and(eq(associations.toType, key), eq(associations.toId, id)), and(eq(associations.fromType, key), eq(associations.fromId, id)))) as SQL);
+  const other = new Map<ObjectKey, Set<string>>();
+  for (const l of links) {
+    const [k, oid] = l.toType === key && l.toId === id ? [l.fromType, l.fromId] : [l.toType, l.toId];
+    if (!OBJECT_KEYS.includes(k as ObjectKey)) continue;
+    if (!other.has(k as ObjectKey)) other.set(k as ObjectKey, new Set());
+    other.get(k as ObjectKey)!.add(oid);
+  }
+  for (const [k, ids] of other) {
+    const d = objectDef(k);
+    const c = cols(d.table);
+    add(k, await t.count(d.table, and(inArray(c.id, [...ids]), isNull(c.deletedAt)) as SQL));
+  }
+  return out;
+}
+
+export function linkedSummary(linked: Partial<Record<ObjectKey, number>>): string {
+  const parts = Object.entries(linked).map(([k, n]) => `${n} ${PLURAL[k as ObjectKey][n === 1 ? 0 : 1]}`);
+  return parts.length <= 1 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
+
+/**
+ * Moves a record to the recycle bin. If other live records point at it (a contact's leads, a branch's contacts...),
+ * the delete is refused with 409 and the counts, unless `confirmLinked` says the person has seen them (audit AUD-D4:
+ * deleting gave no warning and left those records pointing at a record in the bin). The links are kept, so a restore
+ * puts everything back as it was.
+ */
+export async function deleteRecord(t: TenantDb, actor: Actor, key: string, id: string, opts: { confirmLinked?: boolean } = {}) {
   const def = objectDef(key);
   const before = await loadVisible(t, actor, def, id);
   const scope = await scopeFor(t, actor, def.key, 'delete');
   if (!(await ownerInScope(t, actor, scope, before.ownerId as string | null))) throw forbidden('You cannot delete this record');
+  if (!opts.confirmLinked) {
+    const linked = await linkedRecords(t, def.key, id);
+    if (Object.keys(linked).length) {
+      throw conflict(`This ${PLURAL[def.key][0]} is linked to ${linkedSummary(linked)}. They will still point at it while it is in the recycle bin.`, { linked });
+    }
+  }
   await t.transaction(async (tx) => {
     await tx.update(def.table, { deletedAt: new Date(), updatedBy: actor.userId }, eq(cols(def.table).id, id));
     if (def.key === 'school_branch' && before.schoolGroupId) await recountBranches(tx, [before.schoolGroupId as string]);
