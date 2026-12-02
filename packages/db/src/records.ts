@@ -466,7 +466,7 @@ async function relatedFor(t: TenantDb, actor: Actor, key: ObjectKey, row: Row): 
 /** Possible duplicates before creating a contact (email or phone) or a branch (website or name + PIN). */
 export async function findDuplicates(t: TenantDb, actor: Actor, key: string, input: Row) {
   const def = objectDef(key);
-  await requireScope(t, actor, def.key, 'view');
+  const scope = await requireScope(t, actor, def.key, 'view');
   const c = cols(def.table);
   const conds: SQL[] = [];
   if (def.key === 'contact') {
@@ -481,7 +481,14 @@ export async function findDuplicates(t: TenantDb, actor: Actor, key: string, inp
   }
   if (conds.length === 0) return [];
   const rows = (await t.select(def.table, and(isNull(c.deletedAt), or(...conds))).limit(10)) as Row[];
-  return rows.map((r) => ({ id: r.id, title: def.title(r) }));
+  // A match the person may not see is still reported, so they do not create a duplicate, but without its name or
+  // id (audit finding: duplicate checks showed names of records outside the person's scope).
+  const out: { id: string | null; title: string; owner?: string | null }[] = [];
+  for (const r of rows) {
+    if (await ownerInScope(t, actor, scope, r.ownerId as string | null)) out.push({ id: r.id as string, title: def.title(r) });
+    else out.push({ id: null, title: `a ${def.key === 'contact' ? 'contact' : 'record'} owned by someone outside your team` });
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- writing
