@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { authClient } from '@/lib/auth-client';
+import { safeNext } from '@/lib/client';
 
 /** Better Auth's answers, in plain words. Reasons from our own sign-in check arrive as the message itself. */
 function explain(error: { status?: number; code?: string; message?: string }): string {
@@ -29,8 +30,8 @@ export function PasswordSignIn() {
         setProblem('');
         const r = await authClient.signIn.email({ email: String(f.get('email') ?? '').trim(), password: String(f.get('password') ?? '') });
         if (r?.error) { setProblem(explain(r.error)); setBusy(false); return; }
-        // The app sends anyone on a temporary password to "Choose your password" first.
-        window.location.href = '/';
+        // Back to the page they were on (the app still sends anyone on a temporary password to "Choose your password" first).
+        window.location.href = safeNext(new URLSearchParams(window.location.search).get('next'));
       }}
     >
       {problem && <div className="alert alert-danger" role="alert"><span>{problem}</span></div>}
