@@ -1,8 +1,10 @@
-import { betterAuth } from 'better-auth';
-import { drizzleAdapter } from 'better-auth/adapters/drizzle';
-import { APIError } from 'better-auth/api';
 import { checkSignIn, emailOfUser, newId, orgOfUser, recordLogin, schema, type Db } from '@crm/db';
 import type { Config } from './config';
+
+// Better Auth is loaded with import() rather than require(). Its CommonJS build require()s packages that are
+// ES modules only (jose); Node 22+ allows that, but Vercel's function runtime does not, and the API crashed
+// at startup there with ERR_REQUIRE_ESM. import() loads Better Auth's ES module build, which works everywhere.
+// (tsconfig uses "module": "Node16" so TypeScript keeps import() as written instead of turning it into require().)
 
 /**
  * Sign-in rules (Stage 4 section 6, PRD):
@@ -39,6 +41,7 @@ export function authHooks(db: Db) {
           const meta = { userId: session.userId, email, ip: session.ipAddress ?? undefined, userAgent: session.userAgent ?? undefined };
           if (!check.ok) {
             await recordLogin(db, orgId, { ...meta, success: false });
+            const { APIError } = await import('better-auth/api');
             throw new APIError('FORBIDDEN', { message: check.reason });
           }
           await recordLogin(db, orgId, { ...meta, success: true });
@@ -49,7 +52,11 @@ export function authHooks(db: Db) {
   };
 }
 
-export function createAuth(db: Db, cfg: Config) {
+export async function createAuth(db: Db, cfg: Config) {
+  const [{ betterAuth }, { drizzleAdapter }] = await Promise.all([
+    import('better-auth'),
+    import('better-auth/adapters/drizzle'),
+  ]);
   return betterAuth({
     appName: 'Suraasa CRM',
     baseURL: cfg.appUrl,
@@ -84,4 +91,4 @@ export function createAuth(db: Db, cfg: Config) {
   });
 }
 
-export type Auth = ReturnType<typeof createAuth>;
+export type Auth = Awaited<ReturnType<typeof createAuth>>;
