@@ -1,5 +1,5 @@
 /*
- * Suraasa CRM design system.
+ * Rev Hub design system (Suraasa's CRM).
  * Colours come from www.suraasa.com (30 Nov 2026) until brand.suraasa.com publishes its colour and type pages.
  * Sections: tokens, base, layout shell, components, record screens, utilities, responsive.
  */
@@ -93,7 +93,7 @@ p { margin: 0; }
 .sidebar .nav-link > span, .sidebar .nav-label, .sidebar .brand > span:last-child, .sidebar .user-chip .who { transition: opacity var(--fast) var(--ease); }
 .sidebar:not(:hover):not(:has(:focus-visible)) :is(.nav-link > span, .nav-label, .brand > span:last-child, .user-chip .who) { opacity: 0; }
 .brand { display: flex; align-items: center; gap: 14px; padding: 6px 6px 14px; font-weight: 700; font-size: var(--fs-md); color: var(--brand-ink); white-space: nowrap; }
-.brand-mark { width: 28px; height: 28px; border-radius: 8px; background: var(--inverse); color: var(--lime); display: grid; place-items: center; font-size: 15px; font-weight: 800; flex: none; }
+.brand-mark { width: 28px; height: 28px; border-radius: 8px; object-fit: contain; flex: none; display: block; }
 .nav-label { color: var(--faint); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; padding: 14px 10px 4px; white-space: nowrap; }
 .nav-link { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: var(--r); color: var(--text-2); font-weight: 500; white-space: nowrap; transition: background var(--fast) var(--ease), color var(--fast); }
 .nav-link svg { color: var(--muted); flex: none; }

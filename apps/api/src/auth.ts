@@ -60,7 +60,7 @@ export async function createAuth(db: Db, cfg: Config, opts: { rateLimit?: boolea
     import('better-auth/adapters/drizzle'),
   ]);
   return betterAuth({
-    appName: 'Suraasa CRM',
+    appName: 'Rev Hub',
     baseURL: cfg.appUrl,
     basePath: '/api/auth',
     secret: cfg.authSecret,
