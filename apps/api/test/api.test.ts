@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { newId, schema } from '@crm/db';
 import { freshDatabase } from '@crm/db/src/test-db';
@@ -86,11 +87,10 @@ describe('sign-in hooks', () => {
   it('refuses a session for someone outside the allowed domain', async () => {
     await expect(hooks().session.create.before({ userId: OTHER_USER })).resolves.toBeDefined();
     // other.example is that org's own allowed domain, so it passes for its own org; now remove it:
-    await env.db.update(schema.organizations).set({ allowedEmailDomains: [] }).where((await import('drizzle-orm')).eq(schema.organizations.id, OTHER));
+    await env.db.update(schema.organizations).set({ allowedEmailDomains: [] }).where(eq(schema.organizations.id, OTHER));
     await expect(hooks().session.create.before({ userId: OTHER_USER })).rejects.toThrow(/domain_not_allowed/);
   });
   it('refuses a session for a deactivated user', async () => {
-    const { eq } = await import('drizzle-orm');
     await env.db.update(schema.users).set({ status: 'deactivated' }).where(eq(schema.users.id, REP));
     await expect(hooks().session.create.before({ userId: REP })).rejects.toThrow(/deactivated/);
   });
