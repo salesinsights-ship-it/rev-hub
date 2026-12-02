@@ -8,10 +8,12 @@ import {
   renamePipeline, reorderStages, restoreRecord, updateRecord, updateStage, updateTeam, updateUser,
   bulkAction, createTask, createView, deleteTask, deleteView, exportCsv, getImport, importErrorsCsv, listImports,
   listTasks, listViews, previewCsv, startImport, updateTask, updateView,
+  invalid, passwordHashOf, passwordProblem, setOwnPassword, setTemporaryPassword, temporaryPassword,
   type Actor, type BulkInput, type Db, type ImportRequest, type Row, type TaskInput, type TaskListOptions, type TenantDb, type ViewInput,
 } from '@crm/db';
-import { Act, Can, Ctx, Public, Tenant } from './session.guard';
-import { DB, type RequestContext } from './tokens';
+import type { Hasher } from './passwords';
+import { Act, Can, Ctx, PendingPasswordOk, Public, Tenant } from './session.guard';
+import { DB, HASHER, type RequestContext } from './tokens';
 
 @Controller('health')
 export class HealthController {
@@ -26,15 +28,34 @@ export class HealthController {
 
 @Controller('me')
 export class MeController {
-  @Get()
+  constructor(@Inject(HASHER) private readonly hasher: Hasher) {}
+
+  @PendingPasswordOk() @Get()
   me(@Ctx() ctx: RequestContext, @Tenant() t: TenantDb) {
     return getMe(t, ctx.userId);
+  }
+
+  /** Choose or change your own password. The current one is needed if you have one. Other sessions are signed out. */
+  @PendingPasswordOk() @Post('password') @HttpCode(204)
+  async password(@Ctx() ctx: RequestContext, @Tenant() t: TenantDb, @Body() b: { currentPassword?: string; newPassword?: string }) {
+    const me = await getMe(t, ctx.userId);
+    if (!me) throw invalid('User not found');
+    const current = await passwordHashOf(t, ctx.userId);
+    if (current) {
+      if (typeof b?.currentPassword !== 'string' || !(await this.hasher.verify(current, b.currentPassword))) throw invalid('Your current password is not right');
+      if (b.newPassword === b.currentPassword) throw invalid('Choose a password that is different from the current one');
+    }
+    const problem = passwordProblem(b?.newPassword, me.email);
+    if (problem) throw invalid(problem);
+    await setOwnPassword(t, ctx.userId, await this.hasher.hash(b.newPassword as string), ctx.sessionToken);
   }
 }
 
 /** Stage 6 user administration (Super Admin and Org Admin). */
 @Controller()
 export class UsersController {
+  constructor(@Inject(HASHER) private readonly hasher: Hasher) {}
+
   @Can('user', 'manage') @Get('users')
   list(@Tenant() t: TenantDb) { return listUsersAdmin(t); }
 
@@ -57,6 +78,14 @@ export class UsersController {
   @Can('user', 'manage') @Post('users/:id/deactivate') @HttpCode(200)
   deactivate(@Tenant() t: TenantDb, @Ctx() c: RequestContext, @Param('id') id: string, @Body() b: { reassignTo?: string | null }) {
     return deactivateUser(t, c.userId, id, b?.reassignTo ?? null);
+  }
+
+  /** Gives the person a new temporary password, shown to the admin once. They must change it at next sign-in. */
+  @Can('user', 'manage') @Post('users/:id/password') @HttpCode(200)
+  async temporaryPassword(@Tenant() t: TenantDb, @Ctx() c: RequestContext, @Param('id') id: string) {
+    const password = temporaryPassword();
+    await setTemporaryPassword(t, c.userId, id, await this.hasher.hash(password));
+    return { password };
   }
 
   @Can('user', 'manage') @Post('users/:id/reactivate') @HttpCode(200)

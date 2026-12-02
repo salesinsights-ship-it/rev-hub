@@ -7,6 +7,8 @@ import { createDb } from '@crm/db';
 import { AppModule } from './app.module';
 import { createAuth } from './auth';
 import { loadConfig } from './config';
+import { issueFirstAdminPasswords } from './first-admin';
+import { betterAuthHasher } from './passwords';
 import type { SessionReader } from './tokens';
 
 async function main() {
@@ -22,12 +24,16 @@ async function main() {
     async read(headers) {
       const s = await auth.api.getSession({ headers: fromNodeHeaders(headers) });
       if (!s) return null;
-      return { userId: s.user.id, orgId: (s.session as unknown as { orgId: string }).orgId };
+      return { userId: s.user.id, orgId: (s.session as unknown as { orgId: string }).orgId, sessionToken: s.session.token };
     },
   };
 
   // Body parsing is off so Better Auth can read its own request bodies; Nest re-enables JSON for /api.
-  const app = await NestFactory.create<NestExpressApplication>(AppModule.create(db, sessions), { bodyParser: false });
+  const hasher = await betterAuthHasher();
+  // First-admin setup: while nobody has chosen a password yet, the first admins get temporary passwords in this log.
+  await issueFirstAdminPasswords(db, hasher, cfg.firstAdminEmails).catch((e) => console.error('First-admin setup failed:', e));
+
+  const app = await NestFactory.create<NestExpressApplication>(AppModule.create(db, sessions, hasher), { bodyParser: false });
   const server = app.getHttpAdapter().getInstance();
   server.all('/api/auth/*splat', toNodeHandler(auth));
   // CSV imports send the file in the request body (up to 100,000 rows); everything else is small.
@@ -37,7 +43,7 @@ async function main() {
   app.enableShutdownHooks();
   await (cfg.host ? app.listen(cfg.port, cfg.host) : app.listen(cfg.port));
   console.log(`API listening on :${cfg.port}`);
-  if (!cfg.googleClientId) console.warn('Google sign-in is not set up yet (GOOGLE_CLIENT_ID is empty), so nobody can sign in. See docs/google-sign-in.md.');
+  if (!cfg.googleClientId) console.warn('Google sign-in is not set up yet (GOOGLE_CLIENT_ID is empty). Email and password sign-in works; see docs/password-sign-in.md and docs/google-sign-in.md.');
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

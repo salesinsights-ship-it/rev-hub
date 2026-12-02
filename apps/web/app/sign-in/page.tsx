@@ -1,3 +1,4 @@
+import { PasswordSignIn } from './password-sign-in';
 import { SignInButton } from './sign-in-button';
 
 const REASONS: Record<string, string> = {
@@ -19,10 +20,12 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
         <div className="brand"><span className="brand-mark" aria-hidden>S</span><span>Suraasa CRM</span></div>
         <div className="stack-sm">
           <h1>Sign in</h1>
-          <p className="muted">Use your Suraasa Google account. Only people a CRM admin has added can get in.</p>
+          <p className="muted">Use your Suraasa Google account, or the email and password a CRM admin gave you. Only people a CRM admin has added can get in.</p>
         </div>
         {message && <div className="alert alert-danger" role="alert"><span>{message}</span></div>}
         <SignInButton />
+        <div className="or-divider" role="separator"><span>or</span></div>
+        <PasswordSignIn />
         <p className="muted small">Internal tool for the Suraasa team. Your activity in the CRM is logged.</p>
       </div>
     </main>

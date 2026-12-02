@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { authClient } from '@/lib/auth-client';
 
 /** Shown when this copy of the CRM has no Google sign-in app configured yet (a new computer, for example). */
-const NOT_SET_UP = 'Google sign-in is not set up on this CRM yet. The Google Workspace admin needs to create the sign-in app (docs/google-sign-in.md), then the two values it gives go into the setup.';
+const NOT_SET_UP = 'Google sign-in is not set up on this CRM yet. Sign in with your email and password below instead.';
 
 export function SignInButton() {
   const [busy, setBusy] = useState(false);

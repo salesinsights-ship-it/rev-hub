@@ -1,4 +1,4 @@
-import { checkSignIn, emailOfUser, newId, orgOfUser, recordLogin, schema, type Db } from '@crm/db';
+import { MAX_PASSWORD, MIN_PASSWORD, checkSignIn, emailOfUser, newId, orgOfUser, recordLogin, schema, type Db } from '@crm/db';
 import type { Config } from './config';
 
 // Better Auth is loaded with import() rather than require(). Its CommonJS build require()s packages that are
@@ -7,8 +7,10 @@ import type { Config } from './config';
 // (tsconfig uses "module": "Node16" so TypeScript keeps import() as written instead of turning it into require().)
 
 /**
- * Sign-in rules (Stage 4 section 6, PRD):
- *  - Google sign-in only; no passwords are stored.
+ * Sign-in rules (Stage 4 section 6, PRD; email and password added 2026-12-02):
+ *  - Google sign-in, or email and password. Passwords are stored only as scrypt hashes (Better Auth's default).
+ *    There is no public sign-up and no password reset by email: an admin gives a temporary password from the
+ *    users page, and the person must choose their own before using the CRM (see ../../docs/password-sign-in.md).
  *  - The email's domain must be one of the org's allowed domains (suraasa.com).
  *  - The person must already be added by an admin. Sign-in never creates users.
  *  - Deactivated people cannot sign in.
@@ -52,7 +54,7 @@ export function authHooks(db: Db) {
   };
 }
 
-export async function createAuth(db: Db, cfg: Config) {
+export async function createAuth(db: Db, cfg: Config, opts: { rateLimit?: boolean } = {}) {
   const [{ betterAuth }, { drizzleAdapter }] = await Promise.all([
     import('better-auth'),
     import('better-auth/adapters/drizzle'),
@@ -67,7 +69,12 @@ export async function createAuth(db: Db, cfg: Config) {
       provider: 'pg',
       schema: { user: schema.users, session: schema.authSessions, account: schema.authAccounts, verification: schema.authVerifications },
     }),
-    emailAndPassword: { enabled: false },
+    emailAndPassword: {
+      enabled: true,
+      disableSignUp: true,         // people are added by an admin, never by signing themselves up
+      minPasswordLength: MIN_PASSWORD,
+      maxPasswordLength: MAX_PASSWORD,
+    },
     socialProviders: cfg.googleClientId && cfg.googleClientSecret
       ? { google: { clientId: cfg.googleClientId, clientSecret: cfg.googleClientSecret, hd: cfg.googleHostedDomain, prompt: 'select_account' } }
       : {},
@@ -86,7 +93,9 @@ export async function createAuth(db: Db, cfg: Config) {
       database: { generateId: () => newId() },
       useSecureCookies: cfg.appUrl.startsWith('https://'),
     },
-    rateLimit: { enabled: true, window: 60, max: 100 },
+    // Better Auth also applies its own stricter built-in limit to sign-in (3 tries per 10 seconds per address).
+    // opts.rateLimit = false only in tests, which sign in many times in a row.
+    rateLimit: { enabled: opts.rateLimit ?? true, window: 60, max: 100 },
     databaseHooks: authHooks(db) as never,
   });
 }

@@ -37,6 +37,7 @@ export const users = pgTable('users', {
   image: varchar('image_url', { length: 1000 }),
   status: oneOf('status', ['invited', 'active', 'deactivated']).notNull().default('invited'),
   lastLoginAt: ts('last_login_at'),
+  mustChangePassword: boolean('must_change_password').notNull().default(false),
   createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
   updatedAt: ts('updated_at').notNull().$defaultFn(() => new Date()),
 });
@@ -87,6 +88,7 @@ export const authAccounts = pgTable('auth_accounts', {
   accessTokenExpiresAt: ts('access_token_expires_at'),
   refreshTokenExpiresAt: ts('refresh_token_expires_at'),
   scope: varchar('scope', { length: 2000 }),
+  password: text('password'), // scrypt hash (Better Auth default) on provider_id = 'credential' rows only
   createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
   updatedAt: ts('updated_at').notNull().$defaultFn(() => new Date()),
 });

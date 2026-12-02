@@ -10,6 +10,9 @@ export const Public = () => SetMetadata(PUBLIC, true);
 /** Route needs one of these roles. */
 export const Roles = (...roles: string[]) => SetMetadata(ROLES, roles);
 export const CAN = 'crm:can';
+export const PENDING_PASSWORD_OK = 'crm:pending-password-ok';
+/** Route still works while the person has a temporary password they must replace (who am I, change password). */
+export const PendingPasswordOk = () => SetMetadata(PENDING_PASSWORD_OK, true);
 /** Route needs this permission (any scope) from the role_permissions table. */
 export const Can = (objectKey: string, action: Action) => SetMetadata(CAN, { objectKey, action });
 
@@ -33,6 +36,9 @@ export class SessionGuard implements CanActivate {
     const tenant = new TenantDb(this.db, ctx.orgId);
     const me = await getMe(tenant, ctx.userId);
     if (!me || me.status === 'deactivated') throw new UnauthorizedException('Please sign in');
+    if (me.mustChangePassword && !this.reflector.getAllAndOverride<boolean>(PENDING_PASSWORD_OK, handlers)) {
+      throw new ForbiddenException('Choose your own password first');
+    }
     req.ctx = ctx;
     req.tenant = tenant;
     req.role = me.role;

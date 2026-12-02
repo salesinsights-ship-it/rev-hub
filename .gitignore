@@ -12,3 +12,4 @@ coverage/
 # Local (Windows) setup: build stamps and logs
 .local/
 .vercel
+e2e-shots/

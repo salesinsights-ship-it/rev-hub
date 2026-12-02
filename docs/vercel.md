@@ -54,7 +54,8 @@ It takes about 45 minutes. You need a suraasa.com Google account, the GitHub acc
 
 ### C. Google sign-in (your Workspace admin)
 
-Nobody can sign in until this is done. Send the admin [google-sign-in.md](google-sign-in.md). They add the addresses
+Until this is done, people sign in with email and password instead: see [password-sign-in.md](password-sign-in.md)
+for how the first admin gets in. Send the admin [google-sign-in.md](google-sign-in.md). They add the addresses
 from its table for Vercel, then give you the **Client ID** and **Client secret** in person or through the company
 password manager. You paste them into the API project's environment variables (both Production and Preview), then
 in **Deployments** click **⋯ → Redeploy** on the latest one.
@@ -95,6 +96,7 @@ browser ──> suraasa-crm (website, Vercel, Next.js) ──/api/*──> suraa
 | `GOOGLE_CLIENT_ID` | from the Workspace admin (leave unset until then) | same value |
 | `GOOGLE_CLIENT_SECRET` | from the Workspace admin (leave unset until then) | same value |
 | `GOOGLE_HOSTED_DOMAIN` | `suraasa.com` | `suraasa.com` |
+| `FIRST_ADMIN_EMAIL` | optional, see [password-sign-in.md](password-sign-in.md) | leave empty |
 
 Do not set `PORT` or `HOST` on Vercel. `APP_URL` must be exactly the address people open, with no slash at the end.
 

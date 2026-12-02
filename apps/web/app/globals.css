@@ -404,3 +404,7 @@ td a.row-title:hover { color: var(--blue); }
   .stage-bars li { grid-template-columns: 96px 1fr; } .stage-bars .val { grid-column: 2; text-align: left; }
   .toasts { right: var(--s4); left: var(--s4); bottom: var(--s4); width: auto; }
 }
+.or-divider { display: flex; align-items: center; gap: var(--s3); color: var(--muted); font-size: var(--fs-sm); }
+.or-divider::before, .or-divider::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+.temp-password { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 1.25rem; letter-spacing: 0.04em; padding: var(--s3) var(--s4); border: 1px dashed var(--line); border-radius: 8px; background: var(--page); user-select: all; text-align: center; }
+.row-actions { display: inline-flex; gap: var(--s3); white-space: nowrap; }
