@@ -9,7 +9,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "migrate": "node dist/migrate-cli.js",
     "test": "vitest run",
-    "sample-data": "node dist/sample-data.js"
+    "sample-data": "node dist/sample-data.js",
+    "restore": "node dist/restore-cli.js"
   },
   "dependencies": {
     "drizzle-orm": "0.44.7",

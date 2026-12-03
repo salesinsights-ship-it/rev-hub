@@ -97,6 +97,7 @@ browser ──> suraasa-crm (website, Vercel, Next.js) ──/api/*──> suraa
 | `GOOGLE_CLIENT_SECRET` | from the Workspace admin (leave unset until then) | same value |
 | `GOOGLE_HOSTED_DOMAIN` | `suraasa.com` | `suraasa.com` |
 | `FIRST_ADMIN_EMAIL` | optional, see [password-sign-in.md](password-sign-in.md) | leave empty |
+| `BACKUP_KEY` | 32+ random characters, see [google-sheet-backup.md](google-sheet-backup.md) | leave empty |
 
 Do not set `PORT` or `HOST` on Vercel. `APP_URL` must be exactly the address people open, with no slash at the end.
 
@@ -126,7 +127,7 @@ The website build stops with a clear message if `API_INTERNAL_URL` is missing.
 | Long imports | no limit | must finish within the function time limit (300 seconds by default on Pro); 50,000 contacts took about 9 seconds in tests |
 | First request after a quiet spell | instant | a second or two slower: Neon's free plan pauses the database after 5 idle minutes, and the API starts up again |
 | Sign-in attempt limit | per computer | counted separately by each running copy of the API, so it is looser |
-| Backups | your own `pg_dump` copies | Neon free keeps 6 hours of history only. Take regular `pg_dump` copies (below) until a paid Neon plan is chosen |
+| Backups | your own `pg_dump` copies | Neon free keeps 6 hours of history only. A nightly copy goes to Google Drive and a Google Sheet ([google-sheet-backup.md](google-sheet-backup.md)) |
 | Cost | free | Vercel Pro (paid, per team member); Neon free |
 
 **Neon free plan limits** (per project): 1 GB of data, 100 compute-hours a month, 10 branches. If the compute hours
