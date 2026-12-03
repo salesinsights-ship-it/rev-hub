@@ -8,6 +8,7 @@ import {
   renamePipeline, reorderStages, restoreRecord, updateRecord, updateStage, updateTeam, updateUser,
   bulkAction, createTask, createView, deleteTask, deleteView, exportCsv, getImport, importErrorsCsv, listImports,
   listTasks, listViews, previewCsv, startImport, updateTask, updateView,
+  listActivities, createActivity, updateActivity, deleteActivity, type ActivityInput,
   invalid, passwordHashOf, objectFieldsFor, customFields, listCustomFields, createCustomField, updateCustomField, setCustomFieldArchived,
   listReports, getReport, createReport, updateReport, deleteReport, runReport, runSavedReport, reportFields,
   type CustomFieldInput, type ReportInput, passwordProblem, setOwnPassword, setTemporaryPassword, temporaryPassword,
@@ -267,6 +268,31 @@ export class TasksController {
 
   @Delete(':id') @HttpCode(204)
   async remove(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string) { await deleteTask(t, a, id); }
+}
+
+/** Notes, calls and meetings logged on a record: GET /activities?recordType=contacts&recordId=… */
+@Controller('activities')
+export class ActivitiesController {
+  @Get()
+  list(@Tenant() t: TenantDb, @Act() a: Actor, @Query() q: { recordType?: string; recordId?: string; type?: string; limit?: string }) {
+    return listActivities(t, a, { objectType: keyOf(String(q.recordType ?? '')), recordId: q.recordId, type: q.type, limit: Number(q.limit) || undefined });
+  }
+
+  @Post()
+  async create(@Tenant() t: TenantDb, @Act() a: Actor, @Body() b: ActivityInput & { recordType?: string }) {
+    const { recordType, ...input } = b ?? {};
+    return { id: await createActivity(t, a, { ...input, objectType: keyOf(String(recordType ?? '')) }) };
+  }
+
+  @Patch(':id') @HttpCode(204)
+  async update(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string, @Body() b: ActivityInput) {
+    // The record an activity belongs to is fixed once logged.
+    const { objectType: _o, recordId: _r, ...input } = (b ?? {}) as ActivityInput & { recordType?: string };
+    await updateActivity(t, a, id, input);
+  }
+
+  @Delete(':id') @HttpCode(204)
+  async remove(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string) { await deleteActivity(t, a, id); }
 }
 
 @Controller('imports')
