@@ -1,34 +1,56 @@
-# Google sign-in setup (for the Google Workspace admin)
+# Google sign-in setup
 
-Nobody can sign in to the CRM until this is done. It is done once, by someone with admin rights on the
-suraasa.com Google Workspace. It is free and takes about 10 minutes.
+Email and password sign-in already works (docs/password-sign-in.md), so nothing is blocked while this is pending.
+Google sign-in is done once, is free, and takes about 10 minutes.
 
-1. Open Google Cloud Console (console.cloud.google.com) signed in with a suraasa.com admin account.
-2. Create a project named `suraasa-crm`.
-3. Go to **APIs & Services → OAuth consent screen**. Choose **Internal** (only suraasa.com accounts can use it). App name: Rev Hub.
-   Scopes: `openid`, `email`, `profile` only.
-4. Go to **APIs & Services → Credentials → Create credentials → OAuth client ID**. Type: **Web application**.
-   Add these exactly (Google allows plain `http` only for `localhost`):
+**Who can do it:** a suraasa.com account that is allowed to create Google Cloud projects (the **Project Creator**
+role), or to edit sign-in settings on an existing project (**OAuth Config Editor**). On 2 December 2026
+salesinsights@suraasa.com had neither, so Google refused at step 2. If that still happens, send your admin the request
+at the end of this page.
 
-   | Where the CRM runs | Authorised JavaScript origin | Authorised redirect URI |
-   |---|---|---|
-   | On a Windows computer (today's setup) | `http://localhost:3000` | `http://localhost:3000/api/auth/callback/google` |
-   | On Vercel, live address | `https://crm.suraasa.com` | `https://crm.suraasa.com/api/auth/callback/google` |
-   | On Vercel, until crm.suraasa.com is set up | `https://suraasa-crm.vercel.app` | `https://suraasa-crm.vercel.app/api/auth/callback/google` |
-   | On Vercel, staging copy | `https://suraasa-crm-staging.vercel.app` | `https://suraasa-crm-staging.vercel.app/api/auth/callback/google` |
-   | On a server of our own (optional) | `https://<crm address>` | `https://<crm address>/api/auth/callback/google` |
+## Steps
 
-   If the Vercel names end up different (docs/vercel.md, Part 1), use those instead. One sign-in app covers all rows.
+1. Open <https://console.cloud.google.com/projectcreate> signed in with your suraasa.com account.
+2. **New project.** Project name: `suraasa-crm`. Parent resource: **Browse**, pick the **suraasa.com** organisation,
+   then **Create**.
+   - If the only choice is "No organisation" with a red warning, you don't have permission. Stop and send the
+     admin request below.
+3. **Sign-in screen.** Open <https://console.cloud.google.com/auth/overview> (with the new project selected) and click
+   **Get started**.
+   - App name: `Rev Hub`. Support email: your own.
+   - Audience: **Internal** (only suraasa.com accounts can sign in).
+   - Contact email: your own. Accept the policy, then click **Create**.
+4. **Scopes.** Open **Data access** and add only `openid`, `.../auth/userinfo.email` and `.../auth/userinfo.profile`,
+   then click **Save**.
+5. **Sign-in app.** Open **Clients**, then **Create client**. Application type: **Web application**. Name: `Rev Hub`.
+   - Authorised JavaScript origins: `https://web-rho-one-73.vercel.app` and `http://localhost:3000`
+   - Authorised redirect URIs: `https://web-rho-one-73.vercel.app/api/auth/callback/google` and
+     `http://localhost:3000/api/auth/callback/google`
+   - Click **Create**.
+6. Google shows a **Client ID** (ending in `.apps.googleusercontent.com`) and a **Client secret**. Keep that window
+   open. Never send the secret by chat or email.
+7. **Vercel.** Open the API project's settings at
+   <https://vercel.com/salesinsights-4386s-projects/api/settings/environment-variables>. Add:
+   - `GOOGLE_CLIENT_ID`, type Config, Production and Preview
+   - `GOOGLE_CLIENT_SECRET`, type Secret, Production and Preview
 
-   The `localhost` pair works for every computer that runs the CRM with "Start CRM.bat", because each one
-   serves the CRM to itself at `http://localhost:3000`. One sign-in app covers them all.
-5. Google shows a **Client ID** (ends in `.apps.googleusercontent.com`) and a **Client secret**.
-   Give both to the person running the CRM in person or through the company password manager, not by chat or email.
-   - On a Windows computer: run "Start CRM" (the desktop shortcut). It asks for the two values once and keeps them
-     only in the CRM folder's `.env` file on that computer.
-   - On Vercel: paste them into the API project's Environment Variables (Production and Preview) as
-     `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, then redeploy (docs/vercel.md).
-   - On a server: put them in the server's `.env` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
+   Then open **Deployments**, click **⋯** on the top one, and choose **Redeploy**.
+8. Open <https://web-rho-one-73.vercel.app>, click **Continue with Google** and sign in with a suraasa.com account
+   that a CRM admin has added (Settings > Users and teams).
 
-Signing in also needs the person to be added in the CRM (Settings > Users and teams). The three first admins are
-already added; they sign in first and add everyone else.
+If the CRM later moves to another address (for example `crm.suraasa.com`), add that address's origin and redirect URI
+to the same client in step 5. One client covers every address, and also every Windows copy running at `localhost:3000`.
+On a Windows copy, "Start CRM" asks for the two values once and keeps them in that computer's `.env` file.
+
+## Request for the Google Workspace or Cloud admin
+
+> Please either give salesinsights@suraasa.com the **Project Creator** role in our Google Cloud organisation, or
+> create a Google sign-in client for our internal CRM yourself:
+> - New project `suraasa-crm` in the suraasa.com organisation
+> - OAuth consent screen: **Internal**, app name Rev Hub, scopes openid, email and profile only
+> - OAuth client, type **Web application**
+>   - Origins: `https://web-rho-one-73.vercel.app`, `http://localhost:3000`
+>   - Redirect URIs: `https://web-rho-one-73.vercel.app/api/auth/callback/google`,
+>     `http://localhost:3000/api/auth/callback/google`
+>
+> Please share the Client ID and Client secret in person or through the password manager, not by email.
