@@ -51,20 +51,38 @@ function onOpen() {
 function setUp() {
   var ui = SpreadsheetApp.getUi();
   var props = PropertiesService.getScriptProperties();
-  // Setup asks only for the key. The address is DEFAULT_CRM_ADDRESS above: change it there if Rev Hub moves.
-  var url = DEFAULT_CRM_ADDRESS.replace(/\/+$/, '');
   if (!askForKey_(ui, props, 'Rev Hub backup: paste the backup key')) return;
-  props.setProperty('CRM_ADDRESS', url);
+  var result = finishSetup_();
+  ui.alert(result.ok
+    ? 'Set up. The first backup worked (' + result.total + ' rows). From now on it runs every night around ' + RUN_AT_HOUR + ' AM India time. See the "' + LOG_TAB + '" tab.'
+    : 'Set up, but the first backup failed: ' + result.error + '\n\nCheck the key, then use Rev Hub backup → Back up now.');
+}
+
+/**
+ * Setup without any pop-up box, for when the key box does not appear.
+ * 1. Apps Script editor → Project Settings (gear) → Script Properties → Add script property:
+ *    property BACKUP_KEY, value the key from Vercel → Save script properties.
+ * 2. Editor → choose setUpFromEditor in the function list → Run. The result is in the Execution log and the Backup log tab.
+ */
+function setUpFromEditor() {
+  var key = (PropertiesService.getScriptProperties().getProperty('BACKUP_KEY') || '').trim();
+  if (key.length < 32) throw new Error('No backup key saved yet. Project Settings → Script Properties → add BACKUP_KEY with the key from Vercel, then run this again.');
+  var result = finishSetup_();
+  if (!result.ok) throw new Error('Set up, but the first backup failed: ' + result.error);
+  Logger.log('Set up. The first backup worked (' + result.total + ' rows). It now runs every night around ' + RUN_AT_HOUR + ' AM India time.');
+}
+
+/** Everything setup does after the key is saved: address, folder, log tab, nightly trigger, first backup. */
+function finishSetup_() {
+  // The address is DEFAULT_CRM_ADDRESS above: change it there if Rev Hub moves.
+  PropertiesService.getScriptProperties().setProperty('CRM_ADDRESS', DEFAULT_CRM_ADDRESS.replace(/\/+$/, ''));
   folder_();
   logSheet_();
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === 'nightlyBackup') ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('nightlyBackup').timeBased().everyDays(1).atHour(RUN_AT_HOUR).inTimezone(TIME_ZONE).create();
-  var result = runBackup_('First backup (setup)');
-  ui.alert(result.ok
-    ? 'Set up. The first backup worked (' + result.total + ' rows). From now on it runs every night around ' + RUN_AT_HOUR + ' AM India time. See the "' + LOG_TAB + '" tab.'
-    : 'Set up, but the first backup failed: ' + result.error + '\n\nCheck the key, then use Rev Hub backup → Back up now.');
+  return runBackup_('First backup (setup)');
 }
 
 function changeKey() {

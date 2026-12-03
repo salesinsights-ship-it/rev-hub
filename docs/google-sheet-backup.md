@@ -54,6 +54,12 @@ Keep the key somewhere safe, such as a password manager. Anyone with it can read
 5. The first backup runs straight away. When it says "Set up. The first backup worked", look at the **Backup log** tab
    and the **Rev Hub Backups** folder in your Drive.
 
+**If the key box never appears** (the Sheet just says "Running script"): press **Cancel** on that bar, then set it up
+from the script editor instead. In **Extensions** → **Apps Script**, open **Project Settings** (the gear) → **Script
+Properties** → **Add script property**, name `BACKUP_KEY`, value the key → **Save script properties**. Back in the
+editor, choose `setUpFromEditor` in the function list next to **Run**, and press **Run**. The Execution log says
+"Set up. The first backup worked", or what failed, and a row appears in the **Backup log** tab.
+
 If your Google Workspace admin has turned Apps Script off, step 2 shows an error. Ask them to allow Apps Script for
 your account, or ask the CRM team for the fallback (a nightly copy into the private GitHub repository).
 
