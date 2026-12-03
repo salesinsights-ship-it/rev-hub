@@ -47,15 +47,13 @@ function onOpen() {
     .addToUi();
 }
 
-/** First-time setup: asks for the address and key, makes the Drive folder and the nightly schedule, then backs up once. */
+/** First-time setup: asks for the backup key, makes the Drive folder and the nightly schedule, then backs up once. */
 function setUp() {
   var ui = SpreadsheetApp.getUi();
   var props = PropertiesService.getScriptProperties();
-  var address = ui.prompt('Rev Hub backup (1 of 2)', 'Rev Hub address. Leave empty to use ' + DEFAULT_CRM_ADDRESS, ui.ButtonSet.OK_CANCEL);
-  if (address.getSelectedButton() !== ui.Button.OK) return;
-  var url = (address.getResponseText() || DEFAULT_CRM_ADDRESS).trim().replace(/\/+$/, '');
-  if (!/^https:\/\//.test(url)) { ui.alert('The address must start with https://'); return; }
-  if (!askForKey_(ui, props, 'Rev Hub backup (2 of 2)')) return;
+  // Setup asks only for the key. The address is DEFAULT_CRM_ADDRESS above: change it there if Rev Hub moves.
+  var url = DEFAULT_CRM_ADDRESS.replace(/\/+$/, '');
+  if (!askForKey_(ui, props, 'Rev Hub backup: paste the backup key')) return;
   props.setProperty('CRM_ADDRESS', url);
   folder_();
   logSheet_();
@@ -66,7 +64,7 @@ function setUp() {
   var result = runBackup_('First backup (setup)');
   ui.alert(result.ok
     ? 'Set up. The first backup worked (' + result.total + ' rows). From now on it runs every night around ' + RUN_AT_HOUR + ' AM India time. See the "' + LOG_TAB + '" tab.'
-    : 'Set up, but the first backup failed: ' + result.error + '\n\nCheck the address and key, then use Rev Hub backup → Back up now.');
+    : 'Set up, but the first backup failed: ' + result.error + '\n\nCheck the key, then use Rev Hub backup → Back up now.');
 }
 
 function changeKey() {
@@ -78,6 +76,7 @@ function askForKey_(ui, props, title) {
   var key = ui.prompt(title, 'Paste the backup key (the BACKUP_KEY value from Vercel, project "api"). It is stored only in this script.', ui.ButtonSet.OK_CANCEL);
   if (key.getSelectedButton() !== ui.Button.OK) return false;
   var k = key.getResponseText().trim();
+  if (/^https?:\/\//i.test(k)) { ui.alert('That is a web address. Paste the backup key instead: the long string of letters and digits saved as BACKUP_KEY in Vercel.'); return false; }
   if (k.length < 32) { ui.alert('That key is too short. It must be at least 32 characters, exactly as saved in Vercel.'); return false; }
   props.setProperty('BACKUP_KEY', k);
   return true;
