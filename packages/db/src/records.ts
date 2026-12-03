@@ -346,14 +346,17 @@ export async function listRecords(t: TenantDb, actor: Actor, key: string, opts: 
 export async function getRecord(t: TenantDb, actor: Actor, key: string, id: string) {
   const def = objectDef(key);
   const row = await loadVisible(t, actor, def, id);
-  const related = await relatedFor(t, actor, def.key, row);
-  const editScope = await scopeFor(t, actor, def.key, 'edit');
-  const deleteScope = await scopeFor(t, actor, def.key, 'delete');
   const ownerId = row.ownerId as string | null;
+  // These reads do not depend on each other, so they go out together (fewer database round trips in a row).
+  const [related, canEdit, canDelete] = await Promise.all([
+    relatedFor(t, actor, def.key, row),
+    scopeFor(t, actor, def.key, 'edit').then((s) => ownerInScope(t, actor, s, ownerId)),
+    scopeFor(t, actor, def.key, 'delete').then((s) => ownerInScope(t, actor, s, ownerId)),
+  ]);
   return {
     record: row,
     title: def.title(row),
-    can: { edit: await ownerInScope(t, actor, editScope, ownerId), delete: await ownerInScope(t, actor, deleteScope, ownerId) },
+    can: { edit: canEdit, delete: canDelete },
     related,
     refs: await refsFor(t, [row, ...Object.values(related).flatMap((v) => (Array.isArray(v) ? (v as Row[]) : []))]),
   };

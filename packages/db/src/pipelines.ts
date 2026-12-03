@@ -1,7 +1,7 @@
 // Pipelines and deal stages (PRD section 3): everyone sees them; admins add, rename, reorder,
 // archive stages and set win probability. Every pipeline keeps one Closed won and one Closed lost stage.
 import { and, asc, desc, eq, isNull, sql, type SQL } from 'drizzle-orm';
-import { conflict, forbidden, invalid, notFound, ownerWhere, requireScope, scopeFor, type Actor } from './access';
+import { conflict, forbidden, invalid, notFound, ownerWhere, scopeFor, type Actor } from './access';
 import { newId } from './ids';
 import { deals, pipelineStages, pipelines, products } from './schema';
 import type { TenantDb } from './tenant';
@@ -33,20 +33,28 @@ export const BOARD_CARDS_PER_STAGE = 200;
  * (audit AUD-D5: the old single 2,000-row limit dropped the newest deals without saying so).
  */
 export async function dealBoard(t: TenantDb, actor: Actor, pipelineId: string, opts: { ownerId?: string } = {}) {
-  const [p] = await t.select(pipelines, and(eq(pipelines.id, pipelineId), isNull(pipelines.archivedAt)) as SQL).limit(1);
+  // Independent reads go out together: on Vercel every database round trip is a network hop, so the board used to
+  // wait for six or seven of them in a row. The checks below still run in the same order (404, then 403).
+  const [[p], scope, editScope, stages] = await Promise.all([
+    t.select(pipelines, and(eq(pipelines.id, pipelineId), isNull(pipelines.archivedAt)) as SQL).limit(1),
+    scopeFor(t, actor, 'deal', 'view'),
+    scopeFor(t, actor, 'deal', 'edit'),
+    t.select(pipelineStages, and(eq(pipelineStages.pipelineId, pipelineId), isNull(pipelineStages.archivedAt)) as SQL).orderBy(asc(pipelineStages.position)),
+  ]);
   if (!p) throw notFound('Pipeline not found');
-  const scope = await requireScope(t, actor, 'deal', 'view');
+  if (scope === 'none') throw forbidden();
   const where = and(eq(deals.pipelineId, pipelineId), isNull(deals.deletedAt), await ownerWhere(t, actor, scope, deals.ownerId), opts.ownerId ? eq(deals.ownerId, opts.ownerId) : undefined) as SQL;
-  const stages = await t.select(pipelineStages, and(eq(pipelineStages.pipelineId, pipelineId), isNull(pipelineStages.archivedAt)) as SQL).orderBy(asc(pipelineStages.position));
-  const sums = (await t.selectFields(deals, { stageId: deals.stageId, n: sql<string>`count(*)`, total: sql<string>`coalesce(sum(${deals.amountInr}), 0)` }, where).groupBy(deals.stageId)) as { stageId: string; n: string; total: string }[];
-  const cards = await Promise.all(stages.map((s) =>
-    t.select(deals, and(where, eq(deals.stageId, s.id)) as SQL)
-      .orderBy(s.state === 'open' ? asc(deals.stageEnteredAt) : desc(deals.stageEnteredAt), asc(deals.id))
-      .limit(BOARD_CARDS_PER_STAGE)));
+  const [sums, cards] = await Promise.all([
+    t.selectFields(deals, { stageId: deals.stageId, n: sql<string>`count(*)`, total: sql<string>`coalesce(sum(${deals.amountInr}), 0)` }, where).groupBy(deals.stageId) as unknown as Promise<{ stageId: string; n: string; total: string }[]>,
+    Promise.all(stages.map((s) =>
+      t.select(deals, and(where, eq(deals.stageId, s.id)) as SQL)
+        .orderBy(s.state === 'open' ? asc(deals.stageEnteredAt) : desc(deals.stageEnteredAt), asc(deals.id))
+        .limit(BOARD_CARDS_PER_STAGE))),
+  ]);
   const now = Date.now();
   return {
     pipeline: { id: p.id, name: p.name },
-    canEdit: (await scopeFor(t, actor, 'deal', 'edit')) !== 'none',
+    canEdit: editScope !== 'none',
     stages: stages.map((s, i) => {
       const ds = cards[i];
       const agg = sums.find((x) => x.stageId === s.id);

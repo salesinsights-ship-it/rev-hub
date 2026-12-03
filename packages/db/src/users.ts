@@ -1,7 +1,7 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { Db } from './client';
 import { TenantDb } from './tenant';
-import { authAccounts, organizations, roles, userRoles, users, loginEvents, auditLog } from './schema';
+import { organizations, users, loginEvents, auditLog } from './schema';
 
 export type SignInCheck =
   | { ok: true; userId: string; orgId: string }
@@ -47,14 +47,34 @@ export interface Me { id: string; orgId: string; email: string; name: string; im
 
 /** The signed-in user with their role, within their own org only. */
 export async function getMe(t: TenantDb, userId: string): Promise<Me | null> {
-  const [u] = await t.select(users, eq(users.id, userId)).limit(1);
+  const r = await getMeAndRole(t, userId);
+  if (!r) return null;
+  const { roleId: _roleId, ...me } = r;
+  return me;
+}
+
+/**
+ * getMe plus the role's id, in ONE database round trip (it used to take four: user, user_roles, roles, accounts).
+ * Every signed-in request runs this, and on Vercel each round trip to the database is a network hop, so it matters.
+ * The sub-queries are tied to the user row, which TenantDb has already limited to this org.
+ */
+export async function getMeAndRole(t: TenantDb, userId: string): Promise<(Me & { roleId: string | null }) | null> {
+  const [u] = await t.selectFields(users, {
+    id: users.id, orgId: users.orgId, email: users.email, name: users.name, image: users.image, status: users.status,
+    mustChangePassword: users.mustChangePassword,
+    // Written out with aliases: drizzle drops table names from columns in a single-table select, which would make
+    // "org_id" ambiguous inside these sub-queries.
+    roleId: sql<string | null>`(select ur.role_id from user_roles ur where ur.org_id = "users"."org_id" and ur.user_id = "users"."id" limit 1)`,
+    role: sql<string | null>`(select r.name from user_roles ur join roles r on r.id = ur.role_id and r.org_id = ur.org_id where ur.org_id = "users"."org_id" and ur.user_id = "users"."id" limit 1)`,
+    hasPassword: sql<boolean>`exists (select 1 from auth_accounts a where a.org_id = "users"."org_id" and a.user_id = "users"."id" and a.provider_id = 'credential' and a.password is not null)`,
+  }, eq(users.id, userId)).limit(1) as unknown as {
+    id: string; orgId: string; email: string; name: string; image: string | null; status: string; mustChangePassword: boolean;
+    roleId: string | null; role: string | null; hasPassword: boolean;
+  }[];
   if (!u) return null;
-  const [ur] = await t.select(userRoles, eq(userRoles.userId, userId)).limit(1);
-  const [r] = ur ? await t.select(roles, eq(roles.id, ur.roleId)).limit(1) : [];
-  const [pw] = await t.select(authAccounts, and(eq(authAccounts.userId, userId), eq(authAccounts.providerId, 'credential'))).limit(1);
   return {
-    id: u.id, orgId: u.orgId, email: u.email, name: u.name, image: u.image ?? null, status: u.status, role: r?.name ?? null,
-    mustChangePassword: u.mustChangePassword, hasPassword: !!pw?.password,
+    id: u.id, orgId: u.orgId, email: u.email, name: u.name, image: u.image ?? null, status: u.status, role: u.role ?? null,
+    mustChangePassword: u.mustChangePassword, hasPassword: !!u.hasPassword, roleId: u.roleId ?? null,
   };
 }
 
