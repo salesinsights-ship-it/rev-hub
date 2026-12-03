@@ -1,0 +1,58 @@
+# One-off: copy the live database from the old Neon project (Washington) to the new one (Singapore).
+# Runs only on pushes to this branch. Needs two repository secrets, added by the owner in GitHub settings:
+#   OLD_DATABASE_URL  direct (not -pooler) connection string of neon-violet-flame
+#   NEW_DATABASE_URL  direct (not -pooler) connection string of rev-hub-singapore
+# The old database is only read. The copy refuses to run if the new database already has tables,
+# unless the commit message contains [compare-only], which skips the copy and just compares row counts.
+name: db-move
+on:
+  push:
+    branches: [claude/db-move]
+permissions:
+  contents: read
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      OLD: ${{ secrets.OLD_DATABASE_URL }}
+      NEW: ${{ secrets.NEW_DATABASE_URL }}
+    steps:
+      - name: Check the secrets are set (values are never printed)
+        run: |
+          test -n "$OLD" || { echo "OLD_DATABASE_URL secret is missing"; exit 1; }
+          test -n "$NEW" || { echo "NEW_DATABASE_URL secret is missing"; exit 1; }
+          case "$OLD$NEW" in *-pooler*) echo "Use the direct connection strings (without -pooler)"; exit 1;; esac
+      - name: Install PostgreSQL 18 client tools
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-18
+          echo "/usr/lib/postgresql/18/bin" >> "$GITHUB_PATH"
+      - name: Server versions and regions
+        run: |
+          echo "old: $(psql "$OLD" -Atc 'show server_version')"
+          echo "new: $(psql "$NEW" -Atc 'show server_version')"
+      - name: Copy (dump the old database, restore into the empty new one)
+        if: ${{ !contains(github.event.head_commit.message, '[compare-only]') }}
+        run: |
+          n=$(psql "$NEW" -Atc "select count(*) from information_schema.tables where table_schema='public'")
+          if [ "$n" != "0" ]; then echo "The new database already has $n tables in public. Refusing to copy over it."; exit 1; fi
+          pg_dump "$OLD" --format=custom --no-owner --no-privileges --no-comments --exclude-schema=neon_auth --file=revhub.dump
+          ls -l revhub.dump
+          pg_restore --list revhub.dump | grep -c "TABLE DATA" | xargs echo "tables with data in the dump:"
+          pg_restore --no-owner --no-privileges --no-comments --exit-on-error --dbname="$NEW" revhub.dump
+          echo "Restore finished without errors."
+      - name: Compare exact row counts, table by table
+        run: |
+          cat > count.sql <<'SQL'
+          select string_agg(format('select %L as t, count(*) as n from public.%I', table_name, table_name), ' union all ' order by table_name)
+          from information_schema.tables where table_schema='public' and table_type='BASE TABLE' \gset
+          :string_agg order by t;
+          SQL
+          psql "$OLD" -X -q -At -F' ' -f count.sql > old.txt
+          psql "$NEW" -X -q -At -F' ' -f count.sql > new.txt
+          echo "table old new"; join -a1 -a2 -e MISSING -o 0,1.2,2.2 <(sort old.txt) <(sort new.txt) | column -t
+          echo; echo "Total rows: old $(awk '{s+=$2} END {print s}' old.txt), new $(awk '{s+=$2} END {print s}' new.txt)"
+          if diff -q <(sort old.txt) <(sort new.txt) >/dev/null; then echo "ALL TABLES MATCH"; else echo "MISMATCH:"; diff <(sort old.txt) <(sort new.txt); exit 1; fi
