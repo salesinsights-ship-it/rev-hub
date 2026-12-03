@@ -12,10 +12,10 @@ import {
   invalid, passwordHashOf, objectFieldsFor, customFields, listCustomFields, createCustomField, updateCustomField, setCustomFieldArchived,
   listReports, getReport, createReport, updateReport, deleteReport, runReport, runSavedReport, reportFields,
   type CustomFieldInput, type ReportInput, passwordProblem, setOwnPassword, setTemporaryPassword, temporaryPassword,
-  type Actor, type BulkInput, type Db, type ImportRequest, type Row, type TaskInput, type TaskListOptions, type TenantDb, type ViewInput,
+  type Actor, type BulkInput, type Db, type ImportRequest, type Me, type Row, type TaskInput, type TaskListOptions, type TenantDb, type ViewInput,
 } from '@crm/db';
 import type { Hasher } from './passwords';
-import { Act, Can, Ctx, PendingPasswordOk, Public, Tenant } from './session.guard';
+import { Act, Can, Ctx, CurrentMe, PendingPasswordOk, Public, Tenant } from './session.guard';
 import { DB, HASHER, type RequestContext } from './tokens';
 
 @Controller('health')
@@ -34,8 +34,8 @@ export class MeController {
   constructor(@Inject(HASHER) private readonly hasher: Hasher) {}
 
   @PendingPasswordOk() @Get()
-  me(@Ctx() ctx: RequestContext, @Tenant() t: TenantDb) {
-    return getMe(t, ctx.userId);
+  me(@CurrentMe() me: Me) {
+    return me;
   }
 
   /** Choose or change your own password. The current one is needed if you have one. Other sessions are signed out. */
