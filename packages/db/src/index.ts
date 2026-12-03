@@ -21,3 +21,4 @@ export * from './custom-fields';
 export * from './reports';
 export * from './integrations/template';
 export * from './integrations/conditions';
+export * from './backup';
