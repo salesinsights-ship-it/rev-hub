@@ -1,5 +1,5 @@
 // Tasks (PRD record type "Task"): to-dos, calls, emails and WhatsApp follow-ups with a due time,
-// stored as activities of type 'task' and linked to any record. Calls, meetings and email sync are Stage 9.
+// stored as activities of type 'task' and linked to any record. Logged notes, calls and meetings are in activities.ts.
 import { and, asc, eq, gte, inArray, isNull, lt, ne, type SQL } from 'drizzle-orm';
 import { forbidden, invalid, notFound, ownerInScope, ownerWhere, requireScope, scopeFor, type Actor } from './access';
 import { newId } from './ids';

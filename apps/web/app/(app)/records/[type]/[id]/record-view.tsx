@@ -1,10 +1,11 @@
 'use client';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { RecordForm } from '@/components/record-form';
 import { RefPicker } from '@/components/ref-picker';
 import { NewTask, TaskRow, type Task } from '@/components/tasks';
+import { ActivityItem, LogActivity, type Activity, type ActivityType } from '@/components/activities';
 import { OBJECT_ICON } from '@/components/command-palette';
 import { Icon } from '@/components/icons';
 import { Alert, Badge, Button, ButtonLink, Card, EmptyState, PageHeader, Skeleton, toneFor, useFeedback } from '@/components/ui';
@@ -23,6 +24,9 @@ const RELATED: Record<string, { key: string; objectKey: string; label: string }[
   lead: [{ key: 'deals', objectKey: 'deal', label: 'Deal from this lead' }],
   deal: [{ key: 'branches', objectKey: 'school_branch', label: 'School branches' }, { key: 'contacts', objectKey: 'contact', label: 'Contacts' }, { key: 'groups', objectKey: 'school_group', label: 'School groups' }],
 };
+
+type TimelineFilter = 'all' | ActivityType | 'changes';
+const FILTERS: [TimelineFilter, string][] = [['all', 'All'], ['note', 'Notes'], ['call', 'Calls'], ['meeting', 'Meetings'], ['changes', 'Changes']];
 
 const SOURCE: Record<string, string> = { import: 'from an import', bulk: 'bulk edit', api: 'through the API', workflow: 'automation' };
 
@@ -47,6 +51,8 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
   const [data, setData] = useState<RecordData | null>(null);
   const [history, setHistory] = useState<{ rows: HistoryRow[]; refs: Refs } | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [activities, setActivities] = useState<Activity[]>([]);
+  const [filter, setFilter] = useState<TimelineFilter>('all');
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState('');
   const [converting, setConverting] = useState(false);
@@ -54,11 +60,12 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
 
   const load = useCallback(async () => {
     try {
-      const [d, h, ts] = await Promise.all([
+      const [d, h, ts, acts] = await Promise.all([
         api<RecordData>('GET', `/records/${slug}/${id}`), api<{ rows: HistoryRow[]; refs: Refs }>('GET', `/records/${slug}/${id}/history`),
         api<Task[]>('GET', `/tasks?recordType=${slug}&recordId=${id}`).catch(() => [] as Task[]),
+        api<Activity[]>('GET', `/activities?recordType=${slug}&recordId=${id}`).catch(() => [] as Activity[]),
       ]);
-      setData(d); setHistory(h); setTasks(ts); setError('');
+      setData(d); setHistory(h); setTasks(ts); setActivities(acts); setError('');
     } catch (e) { setError(e instanceof ApiError && e.status === 404 ? 'This record does not exist, or your role cannot see it.' : (e as Error).message); }
   }, [slug, id]);
   useEffect(() => { load(); }, [load]);
@@ -83,6 +90,37 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
   const shownFields = fields.filter((f) => !(f.name === 'disqualifyReason' && !r.disqualifyReason) && !(f.name === 'lostReason' && !r.lostReason));
   const openTasks = tasks.filter((t) => t.status !== 'done');
   const doneTasks = tasks.filter((t) => t.status === 'done');
+  const allRefs = { ...data.refs, ...(history?.refs ?? {}) };
+
+  // One timeline, newest first: logged notes, calls and meetings, field changes and (for deals) stage moves.
+  type Entry = { key: string; at: number; kind: 'activity' | 'change' | 'stage'; node: ReactNode };
+  const entries: Entry[] = [];
+  if (filter === 'all' || filter === 'note' || filter === 'call' || filter === 'meeting') {
+    for (const a of activities) {
+      if (filter !== 'all' && a.type !== filter) continue;
+      entries.push({ key: `a-${a.id}`, at: new Date(a.occurredAt ?? a.createdAt).getTime(), kind: 'activity', node: <ActivityItem key={`a-${a.id}`} activity={a} onChange={load} /> });
+    }
+  }
+  if (filter === 'all' || filter === 'changes') {
+    if (o.key === 'deal' && Array.isArray(data.related.stageHistory)) {
+      for (const h of data.related.stageHistory as unknown as { id: string; toStageId: string; enteredAt: string; exitedAt: string | null }[]) {
+        entries.push({ key: `s-${h.id}`, at: new Date(h.enteredAt).getTime(), kind: 'stage', node: (
+          <li key={`s-${h.id}`} className="stage"><span>Stage <strong>{data.refs.stage?.[h.toStageId]}</strong></span><span className="when">{when(h.enteredAt, true)}{h.exitedAt ? ` to ${when(h.exitedAt, true)}` : ', current stage'}</span></li>
+        ) });
+      }
+    }
+    for (const h of history?.rows.filter((x) => fieldOf(x.propertyKey) || x.propertyKey === 'probability') ?? []) {
+      entries.push({ key: `h-${h.id}`, at: new Date(h.changedAt).getTime(), kind: 'change', node: (
+        <li key={`h-${h.id}`}>
+          <span>{fieldOf(h.propertyKey)?.label ?? 'Probability'}: <span className="muted">{show(fieldOf(h.propertyKey), h.oldValue, allRefs, r)}</span> → <strong>{show(fieldOf(h.propertyKey), h.newValue, allRefs, r)}</strong></span>
+          <span className="when">{history?.refs.users?.[String(h.changedBy)] ?? 'System'} · {when(h.changedAt, true)}{SOURCE[h.changeSource] ? ` · ${SOURCE[h.changeSource]}` : ''}</span>
+        </li>
+      ) });
+    }
+  }
+  entries.sort((x, y) => y.at - x.at);
+  const counts = { note: 0, call: 0, meeting: 0 } as Record<ActivityType, number>;
+  for (const a of activities) counts[a.type]++;
 
   return (
     <>
@@ -146,7 +184,7 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
           )}
         </Card>
 
-        <Card label="Tasks and timeline">
+        <Card label="Tasks and activity">
           <div className="section-title"><h2>Tasks {openTasks.length > 0 && <span className="muted">({openTasks.length} open)</span>}</h2></div>
           {canTask && <NewTask link={{ objectType: o.key, recordId: id }} onCreated={load} />}
           <ul className="task-list">
@@ -155,24 +193,15 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
           </ul>
           {tasks.length === 0 && <p className="muted small">No follow-ups yet.</p>}
 
-          <div className="section-title"><h2>Timeline</h2></div>
-          {o.key === 'deal' && Array.isArray(data.related.stageHistory) && (
-            <ol className="timeline">
-              {(data.related.stageHistory as unknown as { id: string; toStageId: string; enteredAt: string; exitedAt: string | null }[]).slice().reverse().map((h) => (
-                <li key={h.id} className="stage"><span>Stage <strong>{data.refs.stage?.[h.toStageId]}</strong></span><span className="when">{when(h.enteredAt, true)}{h.exitedAt ? ` to ${when(h.exitedAt, true)}` : ', current stage'}</span></li>
-              ))}
-            </ol>
-          )}
+          <div className="section-title"><h2>Activity {activities.length > 0 && <span className="muted">({[counts.note && `${counts.note} note${counts.note > 1 ? 's' : ''}`, counts.call && `${counts.call} call${counts.call > 1 ? 's' : ''}`, counts.meeting && `${counts.meeting} meeting${counts.meeting > 1 ? 's' : ''}`].filter(Boolean).join(', ')})</span>}</h2></div>
+          {canTask && <LogActivity recordType={slug} recordId={id} onLogged={load} />}
+          <div className="segmented timeline-filter" role="group" aria-label="Show in timeline">
+            {FILTERS.map(([k, label]) => <button key={k} type="button" aria-pressed={filter === k} onClick={() => setFilter(k)}>{label}</button>)}
+          </div>
           <ol className="timeline">
-            {history?.rows.filter((h) => fieldOf(h.propertyKey) || h.propertyKey === 'probability').map((h) => (
-              <li key={h.id}>
-                <span>{fieldOf(h.propertyKey)?.label ?? 'Probability'}: <span className="muted">{show(fieldOf(h.propertyKey), h.oldValue, { ...data.refs, ...history.refs }, r)}</span> → <strong>{show(fieldOf(h.propertyKey), h.newValue, { ...data.refs, ...history.refs }, r)}</strong></span>
-                <span className="when">{history.refs.users?.[String(h.changedBy)] ?? 'System'} · {when(h.changedAt, true)}{SOURCE[h.changeSource] ? ` · ${SOURCE[h.changeSource]}` : ''}</span>
-              </li>
-            ))}
-            {history?.rows.length === 0 && <li><span className="muted">No changes since it was created.</span></li>}
+            {entries.map((e) => e.node)}
+            {entries.length === 0 && <li><span className="muted">{filter === 'all' ? 'Nothing logged yet, and no changes since it was created.' : filter === 'changes' ? 'No changes since it was created.' : `No ${FILTERS.find(([k]) => k === filter)![1].toLowerCase()} logged yet.`}</span></li>}
           </ol>
-          <p className="muted small">Logged calls, emails, meetings and notes arrive with Stage 9.</p>
         </Card>
 
         <Card label="Linked records">

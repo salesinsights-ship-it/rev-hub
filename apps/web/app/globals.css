@@ -476,3 +476,28 @@ td a.row-title:hover { color: var(--blue); }
 .or-divider::before, .or-divider::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
 .temp-password { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 1.25rem; letter-spacing: 0.04em; padding: var(--s3) var(--s4); border: 1px dashed var(--line); border-radius: 8px; background: var(--page); user-select: all; text-align: center; }
 .row-actions { display: inline-flex; gap: var(--s3); white-space: nowrap; }
+
+/* activity log: notes, calls and meetings on a record */
+.log-activity { display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface-2); margin-bottom: var(--s3); }
+.log-activity .segmented { align-self: flex-start; }
+.log-activity .toolbar .input.compact { flex: 0 1 auto; }
+.log-activity .input.duration { width: 96px; }
+.log-activity .input.place { flex: 1 1 160px; width: auto; }
+.timeline-filter { margin-bottom: var(--s3); flex-wrap: wrap; }
+.timeline li.activity { padding-left: 34px; }
+.timeline li.activity::before { display: none; }
+.timeline li.activity::after { left: 12px; top: 28px; }
+.activity-icon { position: absolute; left: 0; top: 0; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--blue-tint); color: var(--blue); border: 1px solid var(--blue-line); }
+.activity-call .activity-icon { background: var(--success-bg); color: var(--success); border-color: var(--success-line); }
+.activity-meeting .activity-icon { background: var(--lime); color: var(--lime-ink); border-color: transparent; }
+.activity-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 2px 0 0; }
+.activity-head { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; color: var(--text); }
+.activity-head strong { font-weight: 600; overflow-wrap: anywhere; }
+.activity-actions { margin-left: auto; display: inline-flex; gap: var(--s3); opacity: 0; transition: opacity var(--fast); }
+.activity:hover .activity-actions, .activity:focus-within .activity-actions { opacity: 1; }
+@media (hover: none) { .activity-actions { opacity: 1; } }
+.activity-facts { display: flex; gap: 6px; flex-wrap: wrap; color: var(--muted); font-size: var(--fs-sm); }
+.activity-facts span + span::before { content: '·'; margin-right: 6px; color: var(--faint); }
+.activity-facts a { overflow-wrap: anywhere; }
+.activity-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); }
+.activity-edit { flex: 1; margin: 0; }
