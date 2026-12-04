@@ -1,6 +1,7 @@
 import { Module, type DynamicModule } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { BackupController } from './backup.controller';
+import { EmailTemplatesController } from './email.controller';
 import { CrmErrorFilter } from './errors';
 import type { Db } from '@crm/db';
 import { CustomFieldsController, ReportsController, HealthController, ImportsController, MeController, RecordsController, SalesController, TasksController, ActivitiesController, UsersController, ViewsController } from './controllers';
@@ -21,7 +22,7 @@ export class AppModule {
   static create(db: Db, sessions: SessionReader, hasher?: Hasher, integrations: IntegrationOptions = {}): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, MeController, UsersController, RecordsController, SalesController, TasksController, ActivitiesController, ViewsController, ImportsController, CustomFieldsController, ReportsController, IntegrationsController, HooksController, BackupController],
+      controllers: [HealthController, MeController, UsersController, RecordsController, SalesController, TasksController, ActivitiesController, ViewsController, ImportsController, CustomFieldsController, ReportsController, IntegrationsController, HooksController, BackupController, EmailTemplatesController],
       providers: [
         { provide: DB, useValue: db },
         { provide: SESSIONS, useValue: sessions },

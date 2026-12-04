@@ -1,0 +1,29 @@
+/* Email templates and sending. Uses the design tokens in app/globals.css. */
+.em-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.em-row { display: flex; align-items: center; gap: var(--s4); padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line); }
+.em-row:last-child { border-bottom: 0; }
+.em-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; color: inherit; text-decoration: none; }
+.em-row-main:hover .em-row-title { color: var(--blue); }
+.em-row-title { font-weight: 600; color: var(--text); }
+.em-row-meta { color: var(--muted); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.em-row-actions { display: flex; gap: var(--s2); flex: none; }
+
+.em-editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s5); align-items: start; }
+@media (max-width: 960px) { .em-editor { grid-template-columns: minmax(0, 1fr); } }
+.em-body { min-height: 320px; height: auto; padding: 10px 12px; resize: vertical; line-height: 1.55; font-family: var(--font); }
+.em-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); flex-wrap: wrap; }
+.em-fields { display: flex; flex-wrap: wrap; gap: 6px; }
+.em-field-chip { height: var(--control-sm); padding: 0 10px; border: 1px dashed var(--blue-line); border-radius: var(--r-full); background: var(--blue-tint); color: var(--blue); font: inherit; font-size: var(--fs-xs); font-weight: 600; cursor: pointer; }
+.em-field-chip:hover { border-style: solid; }
+.em-field-chip:focus-visible { outline: none; box-shadow: var(--ring); }
+.em-tip { color: var(--muted); font-size: var(--fs-xs); font-weight: 400; line-height: 1.5; }
+.em-tip code { background: var(--hover); border-radius: 4px; padding: 0 4px; font-size: 11px; }
+
+.em-preview { position: sticky; top: calc(var(--topbar) + var(--s4)); display: flex; flex-direction: column; gap: var(--s3); }
+.em-mail { border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); overflow: hidden; }
+.em-mail-head { padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line); background: var(--surface-2); display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-sm); }
+.em-mail-head span { color: var(--muted); }
+.em-mail-head strong { color: var(--text); font-size: var(--fs-md); word-break: break-word; }
+.em-mail-body { padding: var(--s4); white-space: pre-wrap; word-break: break-word; line-height: 1.55; color: var(--text); font-size: var(--fs); min-height: 160px; }
+.em-mail-body a { color: var(--blue); }
+.em-mail-body > div { color: inherit !important; font-family: inherit !important; font-size: inherit !important; }

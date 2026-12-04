@@ -449,6 +449,21 @@ export const reports = pgTable('reports', {
   deletedAt: ts('deleted_at'),
 });
 
+// ---- Email templates (migration 0005) ----
+
+export const emailTemplates = pgTable('email_templates', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  name: varchar('name', { length: 120 }).notNull(),
+  subject: varchar('subject', { length: 300 }).notNull(),
+  body: text('body').notNull(),
+  createdBy: id('created_by').notNull(),
+  updatedBy: id('updated_by'),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+  updatedAt: ts('updated_at').notNull().$defaultFn(() => new Date()),
+  deletedAt: ts('deleted_at'),
+});
+
 // ---- Custom integrations (migration 0003): event log, integrations, job queue, execution history ----
 
 /** The CRM's event log: one row per change integrations can react to, written in the same transaction as the change. */
