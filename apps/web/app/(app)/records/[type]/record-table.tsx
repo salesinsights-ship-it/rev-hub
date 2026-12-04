@@ -9,6 +9,7 @@ import { RecordForm } from '@/components/record-form';
 import { RefPicker } from '@/components/ref-picker';
 import { BulkBar, ViewsMenu } from '@/components/table-tools';
 import { SendEmailButton } from '@/components/send-email-button';
+import { SendWhatsAppButton } from '@/components/send-whatsapp-button';
 import { ColumnsMenu, CustomFilters, customCell, saveColumns, savedColumns } from '@/components/custom-fields';
 import { isCustom, valueOf } from '@/lib/custom';
 import { isAdminRole, useFields, useLookups, useMe } from '@/components/lookups';
@@ -140,7 +141,7 @@ export function RecordTable({ slug }: { slug: string }) {
         <BulkBar slug={slug} fields={fields} count={selected.size} total={page.total} allMatching={allMatching} onAllMatching={() => setAllMatching(true)}
           target={target} canDelete={admin || role === 'Sales Manager'} onClear={() => { setSelected(new Set()); setAllMatching(false); }}
           onDone={(m) => { toast(m); setSelected(new Set()); setAllMatching(false); reload(); }}
-          extra={o.key === 'contact' && <SendEmailButton target={target} />} />
+          extra={o.key === 'contact' && <><SendEmailButton target={target} /><SendWhatsAppButton target={target} /></>} />
       )}
 
       <section className="card card-flush" aria-label={`${o.plural} table`}>

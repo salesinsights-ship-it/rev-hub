@@ -24,3 +24,5 @@ export * from './integrations/conditions';
 export * from './backup';
 export * from './email-templates';
 export * from './email';
+export * from './whatsapp-numbers';
+export * from './whatsapp';

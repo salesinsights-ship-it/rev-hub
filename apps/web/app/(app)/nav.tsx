@@ -50,6 +50,9 @@ export function AppShell({ isAdmin, name, role, canImport, children }: { isAdmin
           {link(['/reports', 'Reports', 'board'])}
           {link(['/email/sent', 'Sent emails', 'mail'])}
           {link(['/email/templates', 'Email templates', 'edit'])}
+          {link(['/whatsapp/sent', 'WhatsApp sends', 'chat'])}
+          {link(['/whatsapp/templates', 'WhatsApp templates', 'edit'])}
+          {link(['/whatsapp/numbers', 'WhatsApp numbers', 'phone'])}
           {LATER.map(([l, icon]) => <span key={l} className="nav-link soon" title={`${l}: coming in a later stage`}><Icon name={icon} size={18} /><span>{l}</span><span className="nav-meta">Soon</span></span>)}
           {isAdmin && <div className="nav-label">Settings</div>}
           {isAdmin && link(['/settings/users', 'Users and teams', 'users'])}

@@ -6,6 +6,7 @@ import { RecordForm } from '@/components/record-form';
 import { RefPicker } from '@/components/ref-picker';
 import { NewTask, TaskRow, type Task } from '@/components/tasks';
 import { SendEmailButton } from '@/components/send-email-button';
+import { SendWhatsAppButton } from '@/components/send-whatsapp-button';
 import { ActivityItem, LogActivity, type Activity, type ActivityType } from '@/components/activities';
 import { OBJECT_ICON } from '@/components/command-palette';
 import { Icon } from '@/components/icons';
@@ -27,7 +28,7 @@ const RELATED: Record<string, { key: string; objectKey: string; label: string }[
 };
 
 type TimelineFilter = 'all' | ActivityType | 'changes';
-const FILTERS: [TimelineFilter, string][] = [['all', 'All'], ['note', 'Notes'], ['call', 'Calls'], ['meeting', 'Meetings'], ['email', 'Emails'], ['changes', 'Changes']];
+const FILTERS: [TimelineFilter, string][] = [['all', 'All'], ['note', 'Notes'], ['call', 'Calls'], ['meeting', 'Meetings'], ['email', 'Emails'], ['whatsapp', 'WhatsApp'], ['changes', 'Changes']];
 
 const SOURCE: Record<string, string> = { import: 'from an import', bulk: 'bulk edit', api: 'through the API', workflow: 'automation' };
 
@@ -120,7 +121,7 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
     }
   }
   entries.sort((x, y) => y.at - x.at);
-  const counts = { note: 0, call: 0, meeting: 0, email: 0 } as Record<ActivityType, number>;
+  const counts = { note: 0, call: 0, meeting: 0, email: 0, whatsapp: 0 } as Record<ActivityType, number>;
   for (const a of activities) counts[a.type]++;
 
   return (
@@ -151,6 +152,7 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
             }}>Qualify and create deal</Button>
           )}
           {o.key === 'contact' && canTask && <SendEmailButton target={{ ids: [id] }} size="md" variant="secondary" />}
+          {o.key === 'contact' && canTask && <SendWhatsAppButton target={{ ids: [id] }} size="md" label="WhatsApp" />}
           {data.can.edit && !editing && <Button icon="edit" onClick={() => setEditing(true)}>Edit</Button>}
           {data.can.delete && <Button variant="ghost" icon="trash" onClick={async () => {
             if (!(await confirm({ title: `Delete this ${o.singular.toLowerCase()}?`, body: 'It goes to the recycle bin. An admin can restore it, with its history, for 90 days.', confirm: 'Move to recycle bin', danger: true }))) return;
@@ -195,7 +197,7 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
           </ul>
           {tasks.length === 0 && <p className="muted small">No follow-ups yet.</p>}
 
-          <div className="section-title"><h2>Activity {activities.length > 0 && <span className="muted">({[counts.note && `${counts.note} note${counts.note > 1 ? 's' : ''}`, counts.call && `${counts.call} call${counts.call > 1 ? 's' : ''}`, counts.meeting && `${counts.meeting} meeting${counts.meeting > 1 ? 's' : ''}`, counts.email && `${counts.email} email${counts.email > 1 ? 's' : ''}`].filter(Boolean).join(', ')})</span>}</h2></div>
+          <div className="section-title"><h2>Activity {activities.length > 0 && <span className="muted">({[counts.note && `${counts.note} note${counts.note > 1 ? 's' : ''}`, counts.call && `${counts.call} call${counts.call > 1 ? 's' : ''}`, counts.meeting && `${counts.meeting} meeting${counts.meeting > 1 ? 's' : ''}`, counts.email && `${counts.email} email${counts.email > 1 ? 's' : ''}`, counts.whatsapp && `${counts.whatsapp} WhatsApp`].filter(Boolean).join(', ')})</span>}</h2></div>
           {canTask && <LogActivity recordType={slug} recordId={id} onLogged={load} />}
           <div className="segmented timeline-filter" role="group" aria-label="Show in timeline">
             {FILTERS.map(([k, label]) => <button key={k} type="button" aria-pressed={filter === k} onClick={() => setFilter(k)}>{label}</button>)}

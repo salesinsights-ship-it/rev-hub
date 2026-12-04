@@ -281,8 +281,8 @@ export async function startEmailBatch(t: TenantDb, actor: Actor, id: string, inp
   const b = await loadBatch(t, actor, id);
   if (b.status !== 'draft') throw conflict('This send has already started');
   if (b.createdBy !== actor.userId) throw forbidden('Only the person who started this send can send it');
-  const [tpl] = input.templateId ? await t.select(emailTemplates, and(eq(emailTemplates.id, input.templateId), isNull(emailTemplates.deletedAt)) as SQL).limit(1) : [];
-  if (!tpl) throw invalid('Choose a template');
+  const [tpl] = input.templateId ? await t.select(emailTemplates, and(eq(emailTemplates.id, input.templateId), eq(emailTemplates.channel, 'email'), isNull(emailTemplates.deletedAt)) as SQL).limit(1) : [];
+  if (!tpl) throw invalid('Choose an email template');
   const [acct] = input.accountId ? await t.select(emailAccounts, and(eq(emailAccounts.id, input.accountId), isNull(emailAccounts.deletedAt)) as SQL).limit(1) : [];
   if (!acct) throw invalid('Choose the address to send from');
   if (acct.status !== 'active') throw invalid(`${acct.email} is not ready to send yet. An admin needs to check it under Settings, Email sending.`);

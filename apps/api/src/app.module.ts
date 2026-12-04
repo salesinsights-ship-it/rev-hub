@@ -2,6 +2,7 @@ import { Module, type DynamicModule } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { BackupController } from './backup.controller';
 import { EmailController, EmailTemplatesController } from './email.controller';
+import { WhatsAppController } from './whatsapp.controller';
 import { EMAIL_OPTIONS, EmailService, MAILER, type EmailOptions } from './email/email.service';
 import { GmailMailer, type Mailer } from './email/mailer';
 import { CrmErrorFilter } from './errors';
@@ -24,7 +25,7 @@ export class AppModule {
   static create(db: Db, sessions: SessionReader, hasher?: Hasher, integrations: IntegrationOptions = {}): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, MeController, UsersController, RecordsController, SalesController, TasksController, ActivitiesController, ViewsController, ImportsController, CustomFieldsController, ReportsController, IntegrationsController, HooksController, BackupController, EmailTemplatesController, EmailController],
+      controllers: [HealthController, MeController, UsersController, RecordsController, SalesController, TasksController, ActivitiesController, ViewsController, ImportsController, CustomFieldsController, ReportsController, IntegrationsController, HooksController, BackupController, EmailTemplatesController, EmailController, WhatsAppController],
       providers: [
         { provide: DB, useValue: db },
         { provide: SESSIONS, useValue: sessions },

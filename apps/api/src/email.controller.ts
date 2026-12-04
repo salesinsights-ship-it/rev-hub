@@ -11,8 +11,9 @@ import { Act, Can, Public, Tenant } from './session.guard';
 
 @Controller('email-templates')
 export class EmailTemplatesController {
+  /** Email templates, or WhatsApp templates with ?channel=whatsapp. */
   @Get()
-  list(@Tenant() t: TenantDb, @Act() a: Actor) { return listEmailTemplates(t, a); }
+  list(@Tenant() t: TenantDb, @Act() a: Actor, @Query('channel') channel?: string) { return listEmailTemplates(t, a, channel); }
 
   /** The fields a template can fill in, for the "Insert field" menu. */
   @Get('fields')

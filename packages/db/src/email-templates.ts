@@ -1,4 +1,5 @@
-// Email templates for bulk email to contacts (migration 0005).
+// Message templates for bulk email (migration 0005) and WhatsApp (channel 'whatsapp', migration 0007) to contacts.
+// A WhatsApp template has no subject; its body is what is typed into WhatsApp, up to 4,096 characters.
 //
 // A template has a name, a subject and a plain-text body. Merge fields such as {{first_name}} are filled in for each
 // contact when an email goes out; {{first_name ?? "Sir/Madam"}} gives a fallback for contacts where it is empty.
@@ -38,10 +39,15 @@ const KEYS = new Set<string>(MERGE_FIELDS.map((f) => f.key));
 const MAX_NAME = 120;
 const MAX_SUBJECT = 300;
 const MAX_BODY = 50_000;
+const MAX_WA_BODY = 4096;
 
-export interface EmailTemplateInput { name?: string; subject?: string; body?: string }
+export const TEMPLATE_CHANNELS = ['email', 'whatsapp'] as const;
+export type TemplateChannel = (typeof TEMPLATE_CHANNELS)[number];
+const channelOf = (v: unknown): TemplateChannel => (v === 'whatsapp' ? 'whatsapp' : 'email');
+
+export interface EmailTemplateInput { name?: string; subject?: string; body?: string; channel?: string }
 export interface EmailTemplate {
-  id: string; name: string; subject: string; body: string;
+  id: string; name: string; subject: string; body: string; channel: TemplateChannel;
   createdBy: string; createdByName: string | null; updatedByName: string | null; createdAt: Date; updatedAt: Date;
   can: { edit: boolean; delete: boolean };
 }
@@ -54,9 +60,11 @@ export function unknownMergeFields(...parts: string[]): string[] {
   return [...new Set(parts.flatMap((p) => variablesIn(p)).filter((k) => !KEYS.has(k)))];
 }
 
-function checkInput(input: EmailTemplateInput, creating: boolean) {
+function checkInput(input: EmailTemplateInput, creating: boolean, channel: TemplateChannel = 'email') {
   const set: Partial<Record<'name' | 'subject' | 'body', string>> = {};
-  const has = (k: keyof EmailTemplateInput) => creating || input[k] !== undefined;
+  const wa = channel === 'whatsapp';
+  const has = (k: keyof EmailTemplateInput) => (creating || input[k] !== undefined) && !(wa && k === 'subject');
+  if (wa && creating) set.subject = '';
   if (has('name')) {
     const v = String(input.name ?? '').trim();
     if (!v) throw invalid('Give the template a name');
@@ -71,8 +79,9 @@ function checkInput(input: EmailTemplateInput, creating: boolean) {
   }
   if (has('body')) {
     const v = String(input.body ?? '').replace(/\r\n/g, '\n').replace(/\s+$/, '');
-    if (!v.trim()) throw invalid('Write the email');
-    if (v.length > MAX_BODY) throw invalid(`The email can be up to ${MAX_BODY.toLocaleString('en-IN')} characters`);
+    if (!v.trim()) throw invalid(wa ? 'Write the message' : 'Write the email');
+    const max = wa ? MAX_WA_BODY : MAX_BODY;
+    if (v.length > max) throw invalid(`The ${wa ? 'WhatsApp message' : 'email'} can be up to ${max.toLocaleString('en-IN')} characters`);
     set.body = v;
   }
   const bad = unknownMergeFields(set.subject ?? '', set.body ?? '');
@@ -94,16 +103,17 @@ async function namesOf(t: TenantDb, ids: (string | null)[]) {
 
 function toTemplate(r: typeof emailTemplates.$inferSelect, names: Map<string, string>, actor: Actor, admin: boolean, writer: boolean): EmailTemplate {
   return {
-    id: r.id, name: r.name, subject: r.subject, body: r.body, createdBy: r.createdBy,
+    id: r.id, name: r.name, subject: r.subject, body: r.body, channel: channelOf(r.channel), createdBy: r.createdBy,
     createdByName: names.get(r.createdBy) ?? null, updatedByName: r.updatedBy ? names.get(r.updatedBy) ?? null : null,
     createdAt: r.createdAt, updatedAt: r.updatedAt,
     can: { edit: writer, delete: admin || (writer && r.createdBy === actor.userId) },
   };
 }
 
-export async function listEmailTemplates(t: TenantDb, actor: Actor): Promise<EmailTemplate[]> {
+/** Templates of one channel (email unless asked for WhatsApp), by name. */
+export async function listEmailTemplates(t: TenantDb, actor: Actor, channel?: string): Promise<EmailTemplate[]> {
   await requireScope(t, actor, 'contact', 'view');
-  const rows = await t.select(emailTemplates, isNull(emailTemplates.deletedAt)).orderBy(asc(sql`lower(${emailTemplates.name})`)).limit(500);
+  const rows = await t.select(emailTemplates, and(isNull(emailTemplates.deletedAt), eq(emailTemplates.channel, channelOf(channel))) as SQL).orderBy(asc(sql`lower(${emailTemplates.name})`)).limit(500);
   const names = await namesOf(t, rows.flatMap((r) => [r.createdBy, r.updatedBy]));
   const admin = await isAdmin(t, actor);
   const writer = await canWrite(t, actor);
@@ -126,18 +136,20 @@ export async function getEmailTemplate(t: TenantDb, actor: Actor, id: string): P
 export async function createEmailTemplate(t: TenantDb, actor: Actor, input: EmailTemplateInput): Promise<string> {
   await requireScope(t, actor, 'contact', 'view');
   if (!(await canWrite(t, actor))) throw forbidden('Your role cannot make email templates');
-  const set = checkInput(input ?? {}, true);
+  const channel = channelOf(input?.channel);
+  const set = checkInput(input ?? {}, true, channel);
   if (await nameTaken(t, set.name!)) throw invalid(`There is already a template called “${set.name}”`);
   const id = newId();
-  await t.insert(emailTemplates, { id, name: set.name!, subject: set.subject!, body: set.body!, createdBy: actor.userId });
-  await writeAudit(t, { actorType: 'user', actorId: actor.userId, action: 'email_template.create', objectType: 'email_template', recordId: id, details: { name: set.name } });
+  await t.insert(emailTemplates, { id, name: set.name!, subject: set.subject!, body: set.body!, channel, createdBy: actor.userId });
+  await writeAudit(t, { actorType: 'user', actorId: actor.userId, action: 'email_template.create', objectType: 'email_template', recordId: id, details: { name: set.name, channel } });
   return id;
 }
 
 export async function updateEmailTemplate(t: TenantDb, actor: Actor, id: string, input: EmailTemplateInput) {
-  await loadTemplate(t, actor, id);
+  const cur = await loadTemplate(t, actor, id);
   if (!(await canWrite(t, actor))) throw forbidden('Your role cannot change email templates');
-  const set = checkInput(input ?? {}, false);
+  if (input?.channel !== undefined && channelOf(input.channel) !== cur.channel) throw invalid('An email template cannot become a WhatsApp template, or the other way round. Make a new template instead.');
+  const set = checkInput(input ?? {}, false, channelOf(cur.channel));
   if (!Object.keys(set).length) return;
   if (set.name && (await nameTaken(t, set.name, id))) throw invalid(`There is already a template called “${set.name}”`);
   await t.update(emailTemplates, { ...set, updatedBy: actor.userId, updatedAt: new Date() }, eq(emailTemplates.id, id));

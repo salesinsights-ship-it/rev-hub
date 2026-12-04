@@ -103,7 +103,7 @@ describe('logging', () => {
     expect((await post({ type: 'meeting' }).expect(400)).body.message).toMatch(/title/);
     expect((await post({ type: 'note', body: 'x', occurredAt: new Date(Date.now() + 86_400_000).toISOString() }).expect(400)).body.message).toMatch(/future/);
     expect((await post({ type: 'note', body: 'x', occurredAt: 'yesterday-ish' }).expect(400)).body.message).toMatch(/not a valid date/);
-    expect((await post({ type: 'email', body: 'x' }).expect(400)).body.message).toMatch(/note, a call or a meeting/);
+    expect((await post({ type: 'email', body: 'x' }).expect(400)).body.message).toMatch(/note, a call, a meeting or a WhatsApp message/);
     expect((await post({ type: 'note', body: 'x'.repeat(20_001) }).expect(400)).body.message).toMatch(/up to 20,000/);
     await api().post('/api/activities').set(as(U.rep1)).send({ type: 'note', body: 'x', recordType: 'products', recordId: contact }).expect(400);
     await api().post('/api/activities').set(as(U.rep1)).send({ type: 'note', body: 'x', recordType: 'contacts', recordId: 'nope' }).expect(404);
