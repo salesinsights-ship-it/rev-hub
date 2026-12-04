@@ -27,6 +27,7 @@ export const BACKUP_BLANKED_COLUMNS: Record<string, string[]> = {
   api_keys: ['key_hash'],
   custom_integrations: ['secrets_sealed'],
   email_accounts: ['secret_sealed'],
+  whatsapp_senders: ['secret_sealed'],
   integrations: ['secret_encrypted'],
 };
 

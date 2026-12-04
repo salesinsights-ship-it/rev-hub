@@ -458,6 +458,11 @@ export const emailTemplates = pgTable('email_templates', {
   name: varchar('name', { length: 120 }).notNull(),
   subject: varchar('subject', { length: 300 }).notNull(),
   body: text('body').notNull(),
+  /** 'email' or 'whatsapp' (migration 0007). A WhatsApp template has subject ''. */
+  channel: oneOf('channel', ['email', 'whatsapp']).notNull().default('email'),
+  metaTemplateName: varchar('meta_template_name', { length: 512 }),
+  metaLanguage: varchar('meta_language', { length: 16 }),
+  metaVariables: json('meta_variables').$type<string[]>(),
   createdBy: id('created_by').notNull(),
   updatedBy: id('updated_by'),
   createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
@@ -527,6 +532,92 @@ export const emailSuppressions = pgTable('email_suppressions', {
   source: varchar('source', { length: 255 }),
   createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
 }, (t) => [primaryKey({ columns: [t.orgId, t.email] })]);
+
+// ---- WhatsApp (whatsapp_messages from 0000, the rest from migration 0007) ----
+
+export const whatsappSenders = pgTable('whatsapp_senders', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  kind: oneOf('kind', ['phone', 'cloud_api']).notNull(),
+  label: varchar('label', { length: 120 }).notNull(),
+  phone: varchar('phone_e164', { length: 20 }).notNull(),
+  dailyLimit: integer('daily_limit').notNull().default(30),
+  status: oneOf('status', ['needs_setup', 'active', 'error', 'paused']).notNull().default('active'),
+  lastError: varchar('last_error', { length: 1000 }),
+  phoneNumberId: varchar('phone_number_id', { length: 64 }),
+  wabaId: varchar('waba_id', { length: 64 }),
+  secretSealed: text('secret_sealed'),
+  createdBy: id('created_by').notNull(),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+  updatedAt: ts('updated_at').notNull().$defaultFn(() => new Date()),
+  deletedAt: ts('deleted_at'),
+});
+
+export const whatsappBatches = pgTable('whatsapp_batches', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  status: oneOf('status', ['draft', 'sending', 'done', 'cancelled']).notNull().default('draft'),
+  templateId: id('template_id'),
+  senderId: id('sender_id'),
+  body: text('body'),
+  metaTemplateName: varchar('meta_template_name', { length: 512 }),
+  metaLanguage: varchar('meta_language', { length: 16 }),
+  metaVariables: json('meta_variables').$type<string[]>(),
+  selectedCount: integer('selected_count').notNull().default(0),
+  createdBy: id('created_by').notNull(),
+  startedAt: ts('started_at'),
+  finishedAt: ts('finished_at'),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+  updatedAt: ts('updated_at').notNull().$defaultFn(() => new Date()),
+});
+
+export const whatsappBatchItems = pgTable('whatsapp_batch_items', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  batchId: id('batch_id').notNull(),
+  contactId: id('contact_id').notNull(),
+  toPhone: varchar('to_phone', { length: 20 }),
+  status: oneOf('status', ['selected', 'skipped', 'queued', 'opened', 'sending', 'sent', 'failed', 'cancelled']).notNull().default('selected'),
+  skipReason: varchar('skip_reason', { length: 32 }),
+  attempts: integer('attempts').notNull().default(0),
+  lockedUntil: ts('locked_until'),
+  error: varchar('error', { length: 1000 }),
+  whatsappMessageId: id('whatsapp_message_id'),
+  activityId: id('activity_id'),
+  openedAt: ts('opened_at'),
+  sentAt: ts('sent_at'),
+  repliedAt: ts('replied_at'),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+});
+
+export const whatsappSuppressions = pgTable('whatsapp_suppressions', {
+  orgId: id('org_id').notNull(),
+  phone: varchar('phone_e164', { length: 20 }).notNull(),
+  reason: oneOf('reason', ['opted_out', 'not_on_whatsapp', 'manual']).notNull(),
+  source: varchar('source', { length: 255 }),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+}, (t) => [primaryKey({ columns: [t.orgId, t.phone] })]);
+
+/** Every WhatsApp message sent or received (baseline table): Meta's id and the delivery status live here. */
+export const whatsappMessages = pgTable('whatsapp_messages', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  contactId: id('contact_id'),
+  activityId: id('activity_id'),
+  direction: oneOf('direction', ['inbound', 'outbound']).notNull(),
+  phone: varchar('phone_e164', { length: 20 }).notNull(),
+  body: text('body'),
+  mediaUrl: varchar('media_url', { length: 1000 }),
+  templateName: varchar('template_name', { length: 120 }),
+  variables: json('variables').$type<unknown>(),
+  crmMessageId: id('crm_message_id'),
+  vendorMessageId: varchar('vendor_message_id', { length: 255 }),
+  status: oneOf('status', ['queued', 'sent', 'delivered', 'read', 'failed', 'received']).notNull().default('queued'),
+  statusAt: ts('status_at'),
+  error: varchar('error', { length: 1000 }),
+  attempts: integer('attempts').notNull().default(0),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+});
 
 // ---- Custom integrations (migration 0003): event log, integrations, job queue, execution history ----
 

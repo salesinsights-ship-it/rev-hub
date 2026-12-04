@@ -6,7 +6,7 @@
 // still cannot receive WhatsApp. This file turns whatever is stored into one WhatsApp number (E.164, like
 // +919876543210) or a plain reason, so a send can show exactly who will and will not get a message.
 
-export type WaSkipReason = 'no_number' | 'landline' | 'invalid_number' | 'same_number' | 'opted_out';
+export type WaSkipReason = 'no_number' | 'landline' | 'invalid_number' | 'same_number' | 'opted_out' | 'not_on_whatsapp';
 
 export const WA_SKIP_LABELS: Record<WaSkipReason, string> = {
   no_number: 'No phone number',
@@ -14,6 +14,7 @@ export const WA_SKIP_LABELS: Record<WaSkipReason, string> = {
   invalid_number: 'Phone number looks wrong',
   same_number: 'Same number as another contact in this send',
   opted_out: 'Said no to WhatsApp messages',
+  not_on_whatsapp: 'Number is not on WhatsApp',
 };
 
 const INDIA_MOBILE = /^\+91[6-9]\d{9}$/;
@@ -80,16 +81,18 @@ export interface WaPlan<T> {
 
 /**
  * Works out a whole send: one message per number, so contacts sharing a school office mobile get one between them
- * (the first contact in the list keeps it). Every contact appears in rows, with a number or a reason, so the counts
+ * (the first contact in the list keeps it). Numbers in `blocked` (said stop, or not on WhatsApp) are left out. Every contact appears in rows, with a number or a reason, so the counts
  * shown before sending add up to the number selected.
  */
-export function planWhatsAppSend<T extends WaContactNumbers>(list: T[]): WaPlan<T> {
-  const skipped: Record<WaSkipReason, number> = { no_number: 0, landline: 0, invalid_number: 0, same_number: 0, opted_out: 0 };
+export function planWhatsAppSend<T extends WaContactNumbers>(list: T[], blocked: Map<string, 'opted_out' | 'not_on_whatsapp'> = new Map()): WaPlan<T> {
+  const skipped: Record<WaSkipReason, number> = { no_number: 0, landline: 0, invalid_number: 0, same_number: 0, opted_out: 0, not_on_whatsapp: 0 };
   const first = new Map<string, WaPlanRow<T>>();
   const rows: WaPlanRow<T>[] = [];
   for (const contact of list) {
     const p = pickWhatsAppNumber(contact);
     if (!p.ok) { skipped[p.reason]++; rows.push({ contact, number: null, reason: p.reason }); continue; }
+    const block = blocked.get(p.number);
+    if (block) { skipped[block]++; rows.push({ contact, number: p.number, reason: block }); continue; }
     const owner = first.get(p.number);
     if (owner) {
       owner.sharedWith = (owner.sharedWith ?? 0) + 1;

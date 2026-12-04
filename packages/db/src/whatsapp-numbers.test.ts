@@ -58,13 +58,19 @@ describe('planWhatsAppSend', () => {
     ];
     const plan = planWhatsAppSend(list);
     expect(plan.sendCount).toBe(2);
-    expect(plan.skipped).toEqual({ no_number: 1, landline: 1, invalid_number: 0, same_number: 1, opted_out: 1 });
+    expect(plan.skipped).toEqual({ no_number: 1, landline: 1, invalid_number: 0, same_number: 1, opted_out: 1, not_on_whatsapp: 0 });
     expect(plan.rows).toHaveLength(list.length);
     expect(plan.rows[0]).toMatchObject({ number: '+919876543210', reason: null, sharedWith: 1 });
     expect(plan.rows[1]).toMatchObject({ number: '+919876543210', reason: 'same_number' });
     const sent = plan.rows.filter((r) => !r.reason).length;
     const skipped = Object.values(plan.skipped).reduce((a, b) => a + b, 0);
     expect(sent + skipped).toBe(list.length);
+  });
+
+  it('leaves out blocked numbers', () => {
+    const plan = planWhatsAppSend([{ mobile: '+919876543210' }, { mobile: '+919000000002' }], new Map([['+919876543210', 'not_on_whatsapp' as const]]));
+    expect(plan.sendCount).toBe(1);
+    expect(plan.skipped.not_on_whatsapp).toBe(1);
   });
 });
 
