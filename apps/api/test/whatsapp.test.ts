@@ -4,6 +4,7 @@ import 'reflect-metadata';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { schema } from '@crm/db';
 import { freshDatabase } from '@crm/db/src/test-db';
@@ -153,7 +154,7 @@ describe('a WhatsApp send from a phone', () => {
     const n = (await api().get(`/api/whatsapp/batches/${batch}/next`).set(as(REP)).expect(200)).body;
     const done = (await api().post(`/api/whatsapp/batches/${batch}/items/${n.item.id}/outcome`).set(as(REP)).send({ outcome: 'opted_out' }).expect(200)).body;
     expect(done).toMatchObject({ done: true, item: null });
-    const [c] = await env.db.select().from(schema.contacts).where((await import('drizzle-orm')).eq(schema.contacts.id, C.vp));
+    const [c] = await env.db.select().from(schema.contacts).where(eq(schema.contacts.id, C.vp));
     expect(c.whatsappConsent).toBe('opted_out');
     const sup = (await api().get('/api/whatsapp/suppressions').set(as(REP)).expect(200)).body;
     expect(sup.map((s: { phone: string }) => s.phone).sort()).toEqual(['+919000000002', '+919123456780']);
