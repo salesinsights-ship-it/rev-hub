@@ -47,26 +47,42 @@ function onOpen() {
     .addToUi();
 }
 
-/** First-time setup: asks for the address and key, makes the Drive folder and the nightly schedule, then backs up once. */
+/** First-time setup: asks for the backup key, makes the Drive folder and the nightly schedule, then backs up once. */
 function setUp() {
   var ui = SpreadsheetApp.getUi();
   var props = PropertiesService.getScriptProperties();
-  var address = ui.prompt('Rev Hub backup (1 of 2)', 'Rev Hub address. Leave empty to use ' + DEFAULT_CRM_ADDRESS, ui.ButtonSet.OK_CANCEL);
-  if (address.getSelectedButton() !== ui.Button.OK) return;
-  var url = (address.getResponseText() || DEFAULT_CRM_ADDRESS).trim().replace(/\/+$/, '');
-  if (!/^https:\/\//.test(url)) { ui.alert('The address must start with https://'); return; }
-  if (!askForKey_(ui, props, 'Rev Hub backup (2 of 2)')) return;
-  props.setProperty('CRM_ADDRESS', url);
+  if (!askForKey_(ui, props, 'Rev Hub backup: paste the backup key')) return;
+  var result = finishSetup_();
+  ui.alert(result.ok
+    ? 'Set up. The first backup worked (' + result.total + ' rows). From now on it runs every night around ' + RUN_AT_HOUR + ' AM India time. See the "' + LOG_TAB + '" tab.'
+    : 'Set up, but the first backup failed: ' + result.error + '\n\nCheck the key, then use Rev Hub backup → Back up now.');
+}
+
+/**
+ * Setup without any pop-up box, for when the key box does not appear.
+ * 1. Apps Script editor → Project Settings (gear) → Script Properties → Add script property:
+ *    property BACKUP_KEY, value the key from Vercel → Save script properties.
+ * 2. Editor → choose setUpFromEditor in the function list → Run. The result is in the Execution log and the Backup log tab.
+ */
+function setUpFromEditor() {
+  var key = (PropertiesService.getScriptProperties().getProperty('BACKUP_KEY') || '').trim();
+  if (key.length < 32) throw new Error('No backup key saved yet. Project Settings → Script Properties → add BACKUP_KEY with the key from Vercel, then run this again.');
+  var result = finishSetup_();
+  if (!result.ok) throw new Error('Set up, but the first backup failed: ' + result.error);
+  Logger.log('Set up. The first backup worked (' + result.total + ' rows). It now runs every night around ' + RUN_AT_HOUR + ' AM India time.');
+}
+
+/** Everything setup does after the key is saved: address, folder, log tab, nightly trigger, first backup. */
+function finishSetup_() {
+  // The address is DEFAULT_CRM_ADDRESS above: change it there if Rev Hub moves.
+  PropertiesService.getScriptProperties().setProperty('CRM_ADDRESS', DEFAULT_CRM_ADDRESS.replace(/\/+$/, ''));
   folder_();
   logSheet_();
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === 'nightlyBackup') ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('nightlyBackup').timeBased().everyDays(1).atHour(RUN_AT_HOUR).inTimezone(TIME_ZONE).create();
-  var result = runBackup_('First backup (setup)');
-  ui.alert(result.ok
-    ? 'Set up. The first backup worked (' + result.total + ' rows). From now on it runs every night around ' + RUN_AT_HOUR + ' AM India time. See the "' + LOG_TAB + '" tab.'
-    : 'Set up, but the first backup failed: ' + result.error + '\n\nCheck the address and key, then use Rev Hub backup → Back up now.');
+  return runBackup_('First backup (setup)');
 }
 
 function changeKey() {
@@ -78,6 +94,7 @@ function askForKey_(ui, props, title) {
   var key = ui.prompt(title, 'Paste the backup key (the BACKUP_KEY value from Vercel, project "api"). It is stored only in this script.', ui.ButtonSet.OK_CANCEL);
   if (key.getSelectedButton() !== ui.Button.OK) return false;
   var k = key.getResponseText().trim();
+  if (/^https?:\/\//i.test(k)) { ui.alert('That is a web address. Paste the backup key instead: the long string of letters and digits saved as BACKUP_KEY in Vercel.'); return false; }
   if (k.length < 32) { ui.alert('That key is too short. It must be at least 32 characters, exactly as saved in Vercel.'); return false; }
   props.setProperty('BACKUP_KEY', k);
   return true;
