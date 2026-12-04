@@ -7,20 +7,24 @@ import { when } from '@/lib/objects';
 import { Icon, type IconName } from './icons';
 import { Badge, Button, useFeedback, type Tone } from './ui';
 
-/** What people log by hand. Emails are logged by Rev Hub when it sends one or picks up a reply. */
-export type LoggableType = 'note' | 'call' | 'meeting';
+/**
+ * What people log by hand. Emails are logged by Rev Hub when it sends one or picks up a reply; WhatsApp messages
+ * too, and people also log WhatsApp replies that arrive on their own phone.
+ */
+export type LoggableType = 'note' | 'call' | 'meeting' | 'whatsapp';
 export type ActivityType = LoggableType | 'email';
 export interface EmailDetails { from: string | null; fromName: string | null; to: string | null; bounced: boolean; batchId: string | null }
+export interface WhatsAppDetails { phone: string | null; from: string | null; via: 'phone' | 'cloud_api' | 'manual'; senderLabel: string | null; batchId: string | null; status: string | null; auto: boolean }
 export interface Activity {
-  id: string; type: ActivityType; email?: EmailDetails; subject: string | null; body: string | null; occurredAt: string | null;
+  id: string; type: ActivityType; email?: EmailDetails; whatsapp?: WhatsAppDetails; subject: string | null; body: string | null; occurredAt: string | null;
   direction: string | null; outcome: string | null; durationMinutes: number | null; location: string | null;
   createdBy: string | null; createdByName: string | null; createdAt: string; updatedAt: string; edited: boolean;
   can: { edit: boolean; delete: boolean };
 }
 
-export const ACTIVITY_LABEL: Record<ActivityType, string> = { note: 'Note', call: 'Call', meeting: 'Meeting', email: 'Email' };
-export const ACTIVITY_ICON: Record<ActivityType, IconName> = { note: 'note', call: 'phone', meeting: 'calendar', email: 'mail' };
-const LOGGABLE: LoggableType[] = ['note', 'call', 'meeting'];
+export const ACTIVITY_LABEL: Record<ActivityType, string> = { note: 'Note', call: 'Call', meeting: 'Meeting', email: 'Email', whatsapp: 'WhatsApp' };
+export const ACTIVITY_ICON: Record<ActivityType, IconName> = { note: 'note', call: 'phone', meeting: 'calendar', email: 'mail', whatsapp: 'chat' };
+const LOGGABLE: LoggableType[] = ['note', 'call', 'meeting', 'whatsapp'];
 export const CALL_OUTCOME: Record<string, string> = {
   connected: 'Connected', no_answer: 'No answer', busy: 'Busy', left_voicemail: 'Left a voicemail', wrong_number: 'Wrong number', call_back_later: 'Asked to call back',
 };
@@ -56,6 +60,17 @@ function Fields({ type, initial, autoFocus }: { type: LoggableType; initial?: Ac
       <div className="toolbar">{time}</div>
     </>
   );
+  if (type === 'whatsapp') return (
+    <>
+      <div className="toolbar">
+        <select className="input compact" name="direction" aria-label="Sent or received" defaultValue={initial?.direction ?? 'inbound'} autoFocus={autoFocus}>
+          <option value="inbound">They sent me</option><option value="outbound">I sent</option>
+        </select>
+        {time}
+      </div>
+      <textarea className="input" name="body" required maxLength={20000} rows={3} aria-label="WhatsApp message" placeholder="Paste the WhatsApp message, e.g. their reply" defaultValue={initial?.body ?? ''} />
+    </>
+  );
   if (type === 'call') return (
     <>
       <div className="toolbar">
@@ -89,6 +104,7 @@ function readForm(type: LoggableType, f: FormData) {
   const str = (k: string) => (f.has(k) ? String(f.get(k) ?? '') : undefined);
   const out: Record<string, unknown> = { body: str('body') ?? null, occurredAt: fromIst(String(f.get('date') || ''), String(f.get('time') || '')) };
   if (type === 'call') Object.assign(out, { outcome: str('outcome') || null, direction: str('direction'), durationMinutes: str('durationMinutes') || null });
+  if (type === 'whatsapp') Object.assign(out, { direction: str('direction') });
   if (type === 'meeting') Object.assign(out, { subject: str('subject'), location: str('location') || null, durationMinutes: str('durationMinutes') || null });
   return out;
 }
@@ -105,7 +121,7 @@ export function LogActivity({ recordType, recordId, onLogged }: { recordType: st
     setBusy(true);
     try {
       await api('POST', '/activities', { type, recordType, recordId, ...readForm(type, new FormData(e.currentTarget)) });
-      toast(`${ACTIVITY_LABEL[type]} logged.`); setRound((r) => r + 1); onLogged();
+      toast(`${type === 'whatsapp' ? 'WhatsApp message' : ACTIVITY_LABEL[type]} logged.`); setRound((r) => r + 1); onLogged();
     } catch (x) { setError((x as Error).message); } finally { setBusy(false); }
   };
   return (
@@ -119,7 +135,7 @@ export function LogActivity({ recordType, recordId, onLogged }: { recordType: st
       </div>
       <Fields key={`${type}-${round}`} type={type} />
       {error && <p role="alert" className="error">{error}</p>}
-      <div><Button size="sm" variant="primary" icon="plus" loading={busy}>Log {ACTIVITY_LABEL[type].toLowerCase()}</Button></div>
+      <div><Button size="sm" variant="primary" icon="plus" loading={busy}>{type === 'whatsapp' ? 'Log WhatsApp message' : `Log ${ACTIVITY_LABEL[type].toLowerCase()}`}</Button></div>
     </form>
   );
 }
@@ -160,9 +176,49 @@ function EmailItem({ activity: a, onChange }: { activity: Activity; onChange: ()
   );
 }
 
+const TICKS: Record<string, [string, Tone]> = { sent: ['Sent', 'neutral'], delivered: ['Delivered', 'info'], read: ['Read', 'success'], failed: ['Not delivered', 'danger'], queued: ['Sending', 'neutral'] };
+const prettyPhone = (e: string | null | undefined) => (!e ? 'unknown' : /^\+91\d{10}$/.test(e) ? `+91 ${e.slice(3, 8)} ${e.slice(8)}` : e);
+
+/** A WhatsApp message Rev Hub sent (or that was sent through it from someone's phone), or a reply it picked up. */
+function WhatsAppItem({ activity: a, onChange }: { activity: Activity; onChange: () => void }) {
+  const { toast, confirm } = useFeedback();
+  const [open, setOpen] = useState(false);
+  const inbound = a.direction === 'inbound';
+  const w = a.whatsapp!;
+  const tick = !inbound && w.status ? TICKS[w.status] : undefined;
+  const long = (a.body?.length ?? 0) > 280 || (a.body?.split('\n').length ?? 0) > 5;
+  return (
+    <li className={`activity activity-whatsapp${inbound ? ' activity-email-in' : ''}`}>
+      <span className="activity-icon" aria-hidden><Icon name="chat" size={14} /></span>
+      <div className="activity-main">
+        <div className="activity-head">
+          <strong>{inbound ? 'WhatsApp reply' : 'WhatsApp sent'}</strong>
+          {tick && <Badge tone={tick[1]}>{tick[0]}</Badge>}
+          {a.can.delete && (
+            <span className="activity-actions">
+              <button type="button" className="link-btn danger" aria-label="Remove this message from the timeline" onClick={async () => {
+                if (!(await confirm({ title: 'Remove this WhatsApp message from the timeline?', body: 'It is removed for everyone. The message itself stays in WhatsApp.', confirm: 'Remove', danger: true }))) return;
+                try { await api('DELETE', `/activities/${a.id}`); toast('Message removed from the timeline.'); onChange(); }
+                catch (x) { toast((x as Error).message, 'danger'); }
+              }}>Remove</button>
+            </span>
+          )}
+        </div>
+        <div className="activity-facts">
+          <span>{inbound ? `From ${prettyPhone(w.phone)}` : `To ${prettyPhone(w.phone)}, from ${w.senderLabel ? `${w.senderLabel} (${prettyPhone(w.from)})` : prettyPhone(w.from)}`}</span>
+        </div>
+        {a.body && <p className={`activity-body${long && !open ? ' folded' : ''}`}>{a.body}</p>}
+        {long && <button type="button" className="link-btn activity-more" onClick={() => setOpen((v) => !v)}>{open ? 'Show less' : 'Show the whole message'}</button>}
+        <span className="when">{inbound ? 'Picked up from WhatsApp' : w.via === 'phone' ? `Sent from ${a.createdByName ?? 'someone'}’s phone` : `Sent by ${a.createdByName ?? 'Rev Hub'}`} · {when(a.occurredAt, true)}</span>
+      </div>
+    </li>
+  );
+}
+
 /** One logged note, call or meeting in the timeline, with edit and delete for its author and admins. */
 export function ActivityItem({ activity: a, onChange }: { activity: Activity; onChange: () => void }) {
   if (a.type === 'email') return <EmailItem activity={a} onChange={onChange} />;
+  if (a.type === 'whatsapp' && a.whatsapp?.auto) return <WhatsAppItem activity={a} onChange={onChange} />;
   return <LoggedItem activity={a} type={a.type} onChange={onChange} />;
 }
 
@@ -193,7 +249,7 @@ function LoggedItem({ activity: a, type, onChange }: { activity: Activity; type:
       <span className="activity-icon" aria-hidden><Icon name={ACTIVITY_ICON[a.type]} size={14} /></span>
       <div className="activity-main">
         <div className="activity-head">
-          <strong>{a.type === 'meeting' ? a.subject : a.type === 'call' ? `${a.direction === 'inbound' ? 'Incoming' : 'Outgoing'} call` : 'Note'}</strong>
+          <strong>{a.type === 'meeting' ? a.subject : a.type === 'call' ? `${a.direction === 'inbound' ? 'Incoming' : 'Outgoing'} call` : a.type === 'whatsapp' ? (a.direction === 'inbound' ? 'WhatsApp received' : 'WhatsApp sent') : 'Note'}</strong>
           {a.type === 'call' && a.outcome && <Badge tone={OUTCOME_TONE[a.outcome] ?? 'neutral'}>{CALL_OUTCOME[a.outcome] ?? a.outcome}</Badge>}
           {future && <Badge tone="info">Upcoming</Badge>}
           {(a.can.edit || a.can.delete) && (

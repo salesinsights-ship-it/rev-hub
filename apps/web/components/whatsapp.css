@@ -1,0 +1,26 @@
+/* WhatsApp sending. Uses the design tokens in app/globals.css; the chat colours echo WhatsApp so the preview reads as one. */
+.wa-chat { border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; background: var(--surface); }
+.wa-chat-head { padding: var(--s2) var(--s4); border-bottom: 1px solid var(--line); background: var(--surface-2); color: var(--muted); font-size: var(--fs-sm); }
+.wa-chat-body { padding: var(--s4); min-height: 160px; background: #EFEAE2; display: flex; flex-direction: column; align-items: flex-end; }
+:root[data-theme="dark"] .wa-chat-body { background: #0B141A; }
+.wa-bubble { max-width: 88%; background: #D9FDD3; color: #111B21; border-radius: 8px 0 8px 8px; padding: 8px 10px; font-size: 14px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; box-shadow: 0 1px 1px rgba(0,0,0,.12); }
+:root[data-theme="dark"] .wa-bubble { background: #005C4B; color: #E9EDEF; }
+.wa-empty { align-self: center; margin: auto; }
+
+.wa-risk { display: flex; gap: var(--s3); padding: var(--s3) var(--s4); border: 1px solid var(--warning-line); background: var(--warning-bg); border-radius: var(--r); color: var(--text); font-size: var(--fs-sm); line-height: 1.5; }
+.wa-risk strong { display: block; margin-bottom: 2px; }
+.wa-risk ul { margin: 4px 0 0; padding-left: 18px; }
+
+.wa-queue { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s5); align-items: start; }
+@media (max-width: 960px) { .wa-queue { grid-template-columns: minmax(0, 1fr); } }
+.wa-person { display: flex; flex-direction: column; gap: 4px; }
+.wa-person strong { font-size: var(--fs-lg); color: var(--text); }
+.wa-person span { color: var(--muted); font-size: var(--fs-sm); }
+.wa-number { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text); }
+.wa-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: var(--s3); color: var(--text-2); line-height: 1.5; }
+.wa-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.wa-left { display: flex; justify-content: space-between; align-items: baseline; color: var(--muted); font-size: var(--fs-sm); }
+.wa-kind { font-size: var(--fs-xs); color: var(--muted); }
+.wa-sender-add { display: grid; grid-template-columns: 1fr 1fr 120px auto; gap: var(--s3); align-items: end; }
+@media (max-width: 720px) { .wa-sender-add { grid-template-columns: 1fr; } }
+.wa-risk > svg { flex: none; margin-top: 2px; color: var(--warning); }
