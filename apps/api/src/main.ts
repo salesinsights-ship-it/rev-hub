@@ -7,6 +7,15 @@ import { createDb } from '@crm/db';
 import { AppModule } from './app.module';
 import { createAuth } from './auth';
 import { loadConfig } from './config';
+import { DevMailer } from './email/mailer';
+
+/** EMAIL_DEV_MAILER=1 on a development computer: emails are logged, not sent (refused in production). */
+function devMailer() {
+  if (process.env.EMAIL_DEV_MAILER !== '1') return {};
+  if (process.env.NODE_ENV === 'production' || process.env.VERCEL) throw new Error('EMAIL_DEV_MAILER is for development computers only');
+  console.warn('EMAIL_DEV_MAILER=1: emails are written to the log, not sent.');
+  return { mailer: new DevMailer() };
+}
 import { issueFirstAdminPasswords } from './first-admin';
 import { installHooksParser } from './integrations/hooks.controller';
 import { IntegrationRunner } from './integrations/runner';
@@ -39,7 +48,7 @@ async function main() {
   void issueFirstAdminPasswords(db, hasher, cfg.firstAdminEmails).catch((e) => console.error('First-admin setup failed:', e));
 
   // Body parsing is off so Better Auth can read its own request bodies; Nest re-enables JSON for /api.
-  const app = await NestFactory.create<NestExpressApplication>(AppModule.create(db, sessions, hasher), { bodyParser: false });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule.create(db, sessions, hasher, devMailer()), { bodyParser: false });
   const server = app.getHttpAdapter().getInstance();
   // Security headers on every API answer (audit finding). API answers are data, never pages to frame or cache.
   server.disable('x-powered-by');

@@ -126,3 +126,13 @@ export class GmailMailer implements Mailer {
     }
   }
 }
+
+/**
+ * For trying the screens on a development computer without a real mailbox (EMAIL_DEV_MAILER=1, never in production):
+ * any app password except "wrong" works, emails are written to the log instead of being sent, and the inbox is empty.
+ */
+export class DevMailer implements Mailer {
+  async verify(login: MailboxLogin) { if (login.password === 'wrong') throw new Error('Sending: Google did not accept the address and app password.'); }
+  async send(_login: MailboxLogin, m: OutgoingEmail) { console.log(`[dev mailer] would send "${m.subject}" to ${m.to}`); }
+  async readInbox(_l: MailboxLogin, pos: InboxPosition | null): Promise<InboxPosition> { return pos ?? { uidValidity: 1, lastUid: 0 }; }
+}

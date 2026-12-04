@@ -48,13 +48,15 @@ export function AppShell({ isAdmin, name, role, canImport, children }: { isAdmin
           {RECORDS.map(link)}
           {canImport && link(['/import', 'Import', 'upload'])}
           {link(['/reports', 'Reports', 'board'])}
-          {link(['/email/templates', 'Email templates', 'mail'])}
+          {link(['/email/sent', 'Sent emails', 'mail'])}
+          {link(['/email/templates', 'Email templates', 'edit'])}
           {LATER.map(([l, icon]) => <span key={l} className="nav-link soon" title={`${l}: coming in a later stage`}><Icon name={icon} size={18} /><span>{l}</span><span className="nav-meta">Soon</span></span>)}
           {isAdmin && <div className="nav-label">Settings</div>}
           {isAdmin && link(['/settings/users', 'Users and teams', 'users'])}
           {isAdmin && link(['/settings/pipelines', 'Pipelines', 'pipeline'])}
           {isAdmin && link(['/settings/fields', 'Custom fields', 'table'])}
           {isAdmin && link(['/settings/integrations', 'Custom integrations', 'link'])}
+          {isAdmin && link(['/settings/email', 'Email sending', 'mail'])}
           <div className="sidebar-foot">
             <div className="user-chip">
               <span className="avatar" aria-hidden>{initials(name)}</span>
