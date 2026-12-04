@@ -1,7 +1,9 @@
 import { Module, type DynamicModule } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { BackupController } from './backup.controller';
-import { EmailTemplatesController } from './email.controller';
+import { EmailController, EmailTemplatesController } from './email.controller';
+import { EMAIL_OPTIONS, EmailService, MAILER, type EmailOptions } from './email/email.service';
+import { GmailMailer, type Mailer } from './email/mailer';
 import { CrmErrorFilter } from './errors';
 import type { Db } from '@crm/db';
 import { CustomFieldsController, ReportsController, HealthController, ImportsController, MeController, RecordsController, SalesController, TasksController, ActivitiesController, UsersController, ViewsController } from './controllers';
@@ -15,14 +17,14 @@ import { betterAuthHasher, type Hasher } from './passwords';
 import { DB, HASHER, SESSIONS, type SessionReader } from './tokens';
 
 /** Test hooks: tests pass an HTTP sender allowed to reach their local test server, and their own key. */
-export interface IntegrationOptions { http?: SafeHttp; secrets?: SecretBox | null }
+export interface IntegrationOptions { http?: SafeHttp; secrets?: SecretBox | null; mailer?: Mailer; email?: Partial<EmailOptions> }
 
 @Module({})
 export class AppModule {
   static create(db: Db, sessions: SessionReader, hasher?: Hasher, integrations: IntegrationOptions = {}): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, MeController, UsersController, RecordsController, SalesController, TasksController, ActivitiesController, ViewsController, ImportsController, CustomFieldsController, ReportsController, IntegrationsController, HooksController, BackupController, EmailTemplatesController],
+      controllers: [HealthController, MeController, UsersController, RecordsController, SalesController, TasksController, ActivitiesController, ViewsController, ImportsController, CustomFieldsController, ReportsController, IntegrationsController, HooksController, BackupController, EmailTemplatesController, EmailController],
       providers: [
         { provide: DB, useValue: db },
         { provide: SESSIONS, useValue: sessions },
@@ -30,11 +32,22 @@ export class AppModule {
         { provide: INTEGRATION_HTTP, useValue: integrations.http ?? new SafeHttp() },
         { provide: SECRET_BOX, useValue: integrations.secrets !== undefined ? integrations.secrets : SecretBox.fromEnv() },
         IntegrationRunner,
+        { provide: MAILER, useValue: integrations.mailer ?? new GmailMailer() },
+        {
+          provide: EMAIL_OPTIONS,
+          useValue: {
+            appUrl: integrations.email?.appUrl ?? process.env.APP_URL ?? 'http://localhost:3000',
+            // Unsubscribe links are signed with a key made from the sign-in secret, so no new setting is needed.
+            linkSecret: integrations.email?.linkSecret ?? `${process.env.EMAIL_LINK_SECRET ?? process.env.BETTER_AUTH_SECRET ?? 'local-development-only'}:unsubscribe`,
+            pauseMs: integrations.email?.pauseMs,
+          } satisfies EmailOptions,
+        },
+        EmailService,
         { provide: APP_GUARD, useClass: SessionGuard },
         { provide: APP_FILTER, useClass: CrmErrorFilter },
         { provide: APP_INTERCEPTOR, useClass: IntegrationKickInterceptor },
       ],
-      exports: [IntegrationRunner],
+      exports: [IntegrationRunner, EmailService],
     };
   }
 }

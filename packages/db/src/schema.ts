@@ -347,6 +347,7 @@ export const activities = pgTable('activities', {
   direction: oneOf('direction', ['inbound', 'outbound']),
   outcome: varchar('outcome', { length: 80 }),
   durationSeconds: integer('duration_seconds'),
+  externalId: varchar('external_id', { length: 255 }),
   metadata: json('metadata').$type<Record<string, unknown>>(),
   createdBy: id('created_by'),
   createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
@@ -463,6 +464,69 @@ export const emailTemplates = pgTable('email_templates', {
   updatedAt: ts('updated_at').notNull().$defaultFn(() => new Date()),
   deletedAt: ts('deleted_at'),
 });
+
+// ---- Email sending (migration 0006) ----
+
+export const emailAccounts = pgTable('email_accounts', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  email: citext('email').notNull(),
+  displayName: varchar('display_name', { length: 120 }).notNull(),
+  secretSealed: text('secret_sealed'),
+  dailyLimit: integer('daily_limit').notNull().default(200),
+  status: oneOf('status', ['needs_setup', 'active', 'error', 'paused']).notNull().default('needs_setup'),
+  lastError: varchar('last_error', { length: 1000 }),
+  imapUidValidity: bigint('imap_uid_validity', { mode: 'number' }),
+  imapLastUid: bigint('imap_last_uid', { mode: 'number' }),
+  repliesCheckedAt: ts('replies_checked_at'),
+  createdBy: id('created_by').notNull(),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+  updatedAt: ts('updated_at').notNull().$defaultFn(() => new Date()),
+  deletedAt: ts('deleted_at'),
+});
+
+export const emailBatches = pgTable('email_batches', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  status: oneOf('status', ['draft', 'sending', 'done', 'cancelled']).notNull().default('draft'),
+  templateId: id('template_id'),
+  accountId: id('account_id'),
+  subject: varchar('subject', { length: 300 }),
+  body: text('body'),
+  useOtherEmails: boolean('use_other_emails').notNull().default(false),
+  selectedCount: integer('selected_count').notNull().default(0),
+  createdBy: id('created_by').notNull(),
+  startedAt: ts('started_at'),
+  finishedAt: ts('finished_at'),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+  updatedAt: ts('updated_at').notNull().$defaultFn(() => new Date()),
+});
+
+export const emailMessages = pgTable('email_messages', {
+  id: id().primaryKey(),
+  orgId: id('org_id').notNull(),
+  batchId: id('batch_id').notNull(),
+  contactId: id('contact_id').notNull(),
+  toEmail: citext('to_email'),
+  status: oneOf('status', ['selected', 'skipped', 'queued', 'sending', 'sent', 'failed', 'cancelled']).notNull().default('selected'),
+  skipReason: varchar('skip_reason', { length: 32 }),
+  attempts: integer('attempts').notNull().default(0),
+  lockedUntil: ts('locked_until'),
+  error: varchar('error', { length: 1000 }),
+  messageId: varchar('message_id', { length: 255 }),
+  activityId: id('activity_id'),
+  sentAt: ts('sent_at'),
+  repliedAt: ts('replied_at'),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+});
+
+export const emailSuppressions = pgTable('email_suppressions', {
+  orgId: id('org_id').notNull(),
+  email: citext('email').notNull(),
+  reason: oneOf('reason', ['unsubscribed', 'bounced', 'manual']).notNull(),
+  source: varchar('source', { length: 255 }),
+  createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
+}, (t) => [primaryKey({ columns: [t.orgId, t.email] })]);
 
 // ---- Custom integrations (migration 0003): event log, integrations, job queue, execution history ----
 

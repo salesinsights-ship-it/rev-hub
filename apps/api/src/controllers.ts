@@ -14,6 +14,7 @@ import {
   type CustomFieldInput, type ReportInput, passwordProblem, setOwnPassword, setTemporaryPassword, temporaryPassword,
   type Actor, type BulkInput, type Db, type ImportRequest, type Me, type Row, type TaskInput, type TaskListOptions, type TenantDb, type ViewInput,
 } from '@crm/db';
+import { EmailService } from './email/email.service';
 import type { Hasher } from './passwords';
 import { Act, Can, Ctx, CurrentMe, PendingPasswordOk, Public, Tenant } from './session.guard';
 import { DB, HASHER, type RequestContext } from './tokens';
@@ -273,8 +274,12 @@ export class TasksController {
 /** Notes, calls and meetings logged on a record: GET /activities?recordType=contacts&recordId=… */
 @Controller('activities')
 export class ActivitiesController {
+  constructor(private readonly email: EmailService) {}
+
   @Get()
   list(@Tenant() t: TenantDb, @Act() a: Actor, @Query() q: { recordType?: string; recordId?: string; type?: string; limit?: string }) {
+    // Opening a contact is a good moment to pick up new replies (at most every 2 minutes per mailbox, after this reply).
+    if (q.recordType === 'contacts') this.email.kickReplies(t.orgId);
     return listActivities(t, a, { objectType: keyOf(String(q.recordType ?? '')), recordId: q.recordId, type: q.type, limit: Number(q.limit) || undefined });
   }
 

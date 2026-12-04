@@ -203,18 +203,20 @@ export function renderEmail(tpl: { subject: string; body: string }, ctx: MergeCo
 }
 
 /** Preview a template (saved or being edited) for one contact, or for a sample contact when none is given. */
-export async function previewEmailTemplate(t: TenantDb, actor: Actor, input: { subject?: string; body?: string; contactId?: string | null }): Promise<RenderedEmail & { contactName: string | null }> {
+export async function previewEmailTemplate(t: TenantDb, actor: Actor, input: { subject?: string; body?: string; contactId?: string | null; senderName?: string | null; toEmail?: string | null }): Promise<RenderedEmail & { contactName: string | null }> {
   await requireScope(t, actor, 'contact', 'view');
   const subject = String(input?.subject ?? '');
   const body = String(input?.body ?? '');
   const bad = unknownMergeFields(subject, body);
   if (bad.length) throw invalid(`${bad.map((b) => `{{${b}}}`).join(', ')} ${bad.length === 1 ? 'is not a field' : 'are not fields'} Rev Hub can fill in`, { fields: bad });
   const [me] = await t.select(users, eq(users.id, actor.userId)).limit(1);
-  let ctx = { ...SAMPLE_CONTEXT, sender_name: me?.name ?? SAMPLE_CONTEXT.sender_name };
+  const sender = input?.senderName || me?.name || SAMPLE_CONTEXT.sender_name;
+  let ctx = { ...SAMPLE_CONTEXT, sender_name: sender };
   let contactName: string | null = null;
   if (input?.contactId) {
     const c = await loadVisible(t, actor, objectDef('contact'), String(input.contactId));
-    ctx = await mergeContextFor(t, c, me?.name ?? '');
+    ctx = await mergeContextFor(t, c, sender);
+    if (input.toEmail) ctx.email = input.toEmail;
     contactName = ctx.full_name || ctx.email || null;
   }
   return { ...renderEmail({ subject, body }, ctx), contactName };

@@ -48,6 +48,12 @@ export class TenantDb {
     await this.db.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${this.orgId + ':' + key}))`);
   }
 
+  /** Raw SQL for queries the helpers above cannot express (joins, UPDATE ... FROM VALUES). The org filter is NOT added
+   *  automatically: every statement must say org_id = ${t.orgId} itself (email.ts does, and its tests check it). */
+  execute(q: SQL) {
+    return this.db.execute(q);
+  }
+
   /** Runs fn inside one database transaction, still scoped to this org. */
   transaction<R>(fn: (t: TenantDb) => Promise<R>): Promise<R> {
     return this.db.transaction((tx) => fn(new TenantDb(tx as unknown as Db, this.orgId)));

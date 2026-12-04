@@ -23,3 +23,4 @@ export * from './integrations/template';
 export * from './integrations/conditions';
 export * from './backup';
 export * from './email-templates';
+export * from './email';
