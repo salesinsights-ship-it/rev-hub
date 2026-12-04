@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { api, ApiError } from '@/lib/client';
 import { LEAD_STATUS } from '@/lib/objects';
 import { useLookups, type Field } from './lookups';
@@ -8,9 +8,9 @@ import { Button, Dialog, useFeedback } from './ui';
 const NOT_IN_BULK = new Set(['pipelineId', 'stageId', 'originalSource', 'originalSourceDetail', 'email', 'firstName', 'lastName', 'name', 'schoolName', 'title']);
 
 /** Bar shown when rows are selected: assign owner, change one field, delete. */
-export function BulkBar({ slug, fields, count, total, allMatching, onAllMatching, target, onDone, onClear, canDelete }: {
+export function BulkBar({ slug, fields, count, total, allMatching, onAllMatching, target, onDone, onClear, canDelete, extra }: {
   slug: string; fields: Field[]; count: number; total: number; allMatching: boolean; onAllMatching: () => void;
-  target: Record<string, unknown>; onDone: (message: string) => void; onClear: () => void; canDelete: boolean;
+  target: Record<string, unknown>; onDone: (message: string) => void; onClear: () => void; canDelete: boolean; extra?: ReactNode;
 }) {
   const lk = useLookups();
   const { confirm } = useFeedback();
@@ -32,6 +32,7 @@ export function BulkBar({ slug, fields, count, total, allMatching, onAllMatching
       <strong>{n.toLocaleString('en-IN')} selected</strong>
       <span className="sr-only">Change a field for the selected records:</span>
       {!allMatching && count < total && <button className="link-btn" onClick={onAllMatching}>Select all {total.toLocaleString('en-IN')} matching</button>}
+      {extra}
       <select className="input compact" aria-label="Field to change" value={field} onChange={(e) => { setField(e.target.value); setValue(''); }}>
         {editable.map((x) => <option key={x.name} value={x.name}>{x.name === 'ownerId' ? 'Owner' : x.label}</option>)}
       </select>

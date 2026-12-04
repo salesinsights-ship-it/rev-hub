@@ -501,3 +501,9 @@ td a.row-title:hover { color: var(--blue); }
 .activity-facts a { overflow-wrap: anywhere; }
 .activity-body { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); }
 .activity-edit { flex: 1; margin: 0; }
+/* Emails on the timeline (sent by Rev Hub, or replies it picked up). */
+.activity-email .activity-icon { background: var(--info-bg); color: var(--info); border-color: var(--info-line); }
+.activity-email-in .activity-icon { background: var(--lime); color: var(--lime-ink); border-color: transparent; }
+.activity-subject { margin: 0; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.activity-body.folded { display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.activity-more { align-self: flex-start; font-size: var(--fs-sm); }

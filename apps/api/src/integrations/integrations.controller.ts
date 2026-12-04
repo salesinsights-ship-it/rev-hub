@@ -9,6 +9,7 @@ import {
 import { Can, Ctx, Public, Tenant } from '../session.guard';
 import type { RequestContext } from '../tokens';
 import { IntegrationRunner, SECRET_BOX } from './runner';
+import { EmailService } from '../email/email.service';
 import { explainFailure } from './safe-http';
 import { hints, newSecret, safeEqual, type SecretBox, type Secrets } from './secrets';
 import {
@@ -31,7 +32,7 @@ interface SaveBody {
 /** Settings > Custom integrations. Admins only (the 'integration' permission; Super Admin and Org Admin have it). */
 @Controller('integrations')
 export class IntegrationsController {
-  constructor(private readonly runner: IntegrationRunner, @Inject(SECRET_BOX) private readonly box: SecretBox | null) {}
+  constructor(private readonly runner: IntegrationRunner, @Inject(SECRET_BOX) private readonly box: SecretBox | null, private readonly email: EmailService) {}
 
   // ---------------------------------------------------------------- reference data
 
@@ -121,7 +122,10 @@ export class IntegrationsController {
     const secret = process.env.CRON_SECRET;
     if (!secret) throw new ServiceUnavailableException('CRON_SECRET is not set');
     if (!auth || !safeEqual(auth, `Bearer ${secret}`)) throw new UnauthorizedException();
-    return this.runner.scheduled();
+    const integrations = await this.runner.scheduled();
+    // Bulk emails waiting for the next day's sending allowance go out here, then replies are picked up.
+    const email = await this.email.scheduled().catch((e) => ({ error: (e as Error).message }));
+    return { ...integrations, email };
   }
 
   // ---------------------------------------------------------------- integrations
@@ -385,10 +389,12 @@ function sameRequest(a: ApiRequest, b: ApiRequest | undefined) {
 /** After any request that may have changed data, start a background pass once the reply is sent. */
 @Injectable()
 export class IntegrationKickInterceptor implements NestInterceptor {
-  constructor(private readonly runner: IntegrationRunner) {}
+  constructor(private readonly runner: IntegrationRunner, private readonly email: EmailService) {}
   intercept(ctx: ExecutionContext, next: CallHandler): Observable<unknown> {
     const req = ctx.switchToHttp().getRequest<{ method?: string; url?: string }>();
     const writes = req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS';
-    return next.handle().pipe(finalize(() => { if (writes) this.runner.kick(); }));
+    // Unsubscribe clicks come from outside and must not start work on someone else's behalf.
+    const outside = (req.url ?? '').includes('/email/unsubscribe');
+    return next.handle().pipe(finalize(() => { if (writes && !outside) { this.runner.kick(); this.email.kick(); } }));
   }
 }

@@ -26,6 +26,7 @@ export const BACKUP_BLANKED_COLUMNS: Record<string, string[]> = {
   auth_accounts: ['password', 'access_token', 'refresh_token', 'id_token'],
   api_keys: ['key_hash'],
   custom_integrations: ['secrets_sealed'],
+  email_accounts: ['secret_sealed'],
   integrations: ['secret_encrypted'],
 };
 

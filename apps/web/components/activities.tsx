@@ -7,16 +7,20 @@ import { when } from '@/lib/objects';
 import { Icon, type IconName } from './icons';
 import { Badge, Button, useFeedback, type Tone } from './ui';
 
-export type ActivityType = 'note' | 'call' | 'meeting';
+/** What people log by hand. Emails are logged by Rev Hub when it sends one or picks up a reply. */
+export type LoggableType = 'note' | 'call' | 'meeting';
+export type ActivityType = LoggableType | 'email';
+export interface EmailDetails { from: string | null; fromName: string | null; to: string | null; bounced: boolean; batchId: string | null }
 export interface Activity {
-  id: string; type: ActivityType; subject: string | null; body: string | null; occurredAt: string | null;
+  id: string; type: ActivityType; email?: EmailDetails; subject: string | null; body: string | null; occurredAt: string | null;
   direction: string | null; outcome: string | null; durationMinutes: number | null; location: string | null;
   createdBy: string | null; createdByName: string | null; createdAt: string; updatedAt: string; edited: boolean;
   can: { edit: boolean; delete: boolean };
 }
 
-export const ACTIVITY_LABEL: Record<ActivityType, string> = { note: 'Note', call: 'Call', meeting: 'Meeting' };
-export const ACTIVITY_ICON: Record<ActivityType, IconName> = { note: 'note', call: 'phone', meeting: 'calendar' };
+export const ACTIVITY_LABEL: Record<ActivityType, string> = { note: 'Note', call: 'Call', meeting: 'Meeting', email: 'Email' };
+export const ACTIVITY_ICON: Record<ActivityType, IconName> = { note: 'note', call: 'phone', meeting: 'calendar', email: 'mail' };
+const LOGGABLE: LoggableType[] = ['note', 'call', 'meeting'];
 export const CALL_OUTCOME: Record<string, string> = {
   connected: 'Connected', no_answer: 'No answer', busy: 'Busy', left_voicemail: 'Left a voicemail', wrong_number: 'Wrong number', call_back_later: 'Asked to call back',
 };
@@ -37,7 +41,7 @@ function minutes(n: number | null) {
 }
 
 /** The fields for one type, filled from an existing entry when editing. */
-function Fields({ type, initial, autoFocus }: { type: ActivityType; initial?: Activity; autoFocus?: boolean }) {
+function Fields({ type, initial, autoFocus }: { type: LoggableType; initial?: Activity; autoFocus?: boolean }) {
   const at = istParts(initial?.occurredAt ?? null);
   const time = (
     <>
@@ -81,7 +85,7 @@ function Fields({ type, initial, autoFocus }: { type: ActivityType; initial?: Ac
   );
 }
 
-function readForm(type: ActivityType, f: FormData) {
+function readForm(type: LoggableType, f: FormData) {
   const str = (k: string) => (f.has(k) ? String(f.get(k) ?? '') : undefined);
   const out: Record<string, unknown> = { body: str('body') ?? null, occurredAt: fromIst(String(f.get('date') || ''), String(f.get('time') || '')) };
   if (type === 'call') Object.assign(out, { outcome: str('outcome') || null, direction: str('direction'), durationMinutes: str('durationMinutes') || null });
@@ -92,7 +96,7 @@ function readForm(type: ActivityType, f: FormData) {
 /** "Log activity" form on a record: pick note, call or meeting, fill in, save. */
 export function LogActivity({ recordType, recordId, onLogged }: { recordType: string; recordId: string; onLogged: () => void }) {
   const { toast } = useFeedback();
-  const [type, setType] = useState<ActivityType>('note');
+  const [type, setType] = useState<LoggableType>('note');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [round, setRound] = useState(0); // remounts the fields after a save so the time resets to now
@@ -107,7 +111,7 @@ export function LogActivity({ recordType, recordId, onLogged }: { recordType: st
   return (
     <form className="log-activity" onSubmit={submit} aria-label="Log activity">
       <div className="segmented" role="group" aria-label="What to log">
-        {(Object.keys(ACTIVITY_LABEL) as ActivityType[]).map((k) => (
+        {LOGGABLE.map((k) => (
           <button key={k} type="button" aria-pressed={type === k} onClick={() => { setType(k); setError(''); }}>
             <Icon name={ACTIVITY_ICON[k]} size={14} />{ACTIVITY_LABEL[k]}
           </button>
@@ -120,8 +124,49 @@ export function LogActivity({ recordType, recordId, onLogged }: { recordType: st
   );
 }
 
+/** An email Rev Hub sent, or a reply it picked up: who it was between, the subject, and the text (folded when long). */
+function EmailItem({ activity: a, onChange }: { activity: Activity; onChange: () => void }) {
+  const { toast, confirm } = useFeedback();
+  const [open, setOpen] = useState(false);
+  const inbound = a.direction === 'inbound';
+  const e = a.email;
+  const long = (a.body?.length ?? 0) > 280 || (a.body?.split('\n').length ?? 0) > 5;
+  return (
+    <li className={`activity activity-email${inbound ? ' activity-email-in' : ''}`}>
+      <span className="activity-icon" aria-hidden><Icon name="mail" size={14} /></span>
+      <div className="activity-main">
+        <div className="activity-head">
+          <strong>{inbound ? 'Reply received' : 'Email sent'}</strong>
+          {e?.bounced && <Badge tone="danger">Bounced</Badge>}
+          {a.can.delete && (
+            <span className="activity-actions">
+              <button type="button" className="link-btn danger" aria-label="Remove this email from the timeline" onClick={async () => {
+                if (!(await confirm({ title: 'Remove this email from the timeline?', body: 'It is removed for everyone. The email itself stays in the mailbox.', confirm: 'Remove', danger: true }))) return;
+                try { await api('DELETE', `/activities/${a.id}`); toast('Email removed from the timeline.'); onChange(); }
+                catch (x) { toast((x as Error).message, 'danger'); }
+              }}>Remove</button>
+            </span>
+          )}
+        </div>
+        <div className="activity-facts">
+          <span>{inbound ? `From ${e?.fromName ? `${e.fromName} <${e?.from}>` : e?.from ?? 'unknown'}` : `To ${e?.to ?? 'unknown'}, from ${e?.from ?? 'unknown'}`}</span>
+        </div>
+        {a.subject && <p className="activity-subject">{a.subject}</p>}
+        {a.body && <p className={`activity-body${long && !open ? ' folded' : ''}`}>{a.body}</p>}
+        {long && <button type="button" className="link-btn activity-more" onClick={() => setOpen((v) => !v)}>{open ? 'Show less' : 'Show the whole email'}</button>}
+        <span className="when">{inbound ? 'Picked up from the mailbox' : `Sent by ${a.createdByName ?? 'Rev Hub'}`} · {when(a.occurredAt, true)}</span>
+      </div>
+    </li>
+  );
+}
+
 /** One logged note, call or meeting in the timeline, with edit and delete for its author and admins. */
 export function ActivityItem({ activity: a, onChange }: { activity: Activity; onChange: () => void }) {
+  if (a.type === 'email') return <EmailItem activity={a} onChange={onChange} />;
+  return <LoggedItem activity={a} type={a.type} onChange={onChange} />;
+}
+
+function LoggedItem({ activity: a, type, onChange }: { activity: Activity; type: LoggableType; onChange: () => void }) {
   const { toast, confirm } = useFeedback();
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -133,10 +178,10 @@ export function ActivityItem({ activity: a, onChange }: { activity: Activity; on
       <span className="activity-icon" aria-hidden><Icon name={ACTIVITY_ICON[a.type]} size={14} /></span>
       <form className="log-activity activity-edit" aria-label={`Edit ${ACTIVITY_LABEL[a.type].toLowerCase()}`} onSubmit={async (e) => {
         e.preventDefault(); setError(''); setBusy(true);
-        try { await api('PATCH', `/activities/${a.id}`, readForm(a.type, new FormData(e.currentTarget))); toast('Changes saved.'); setEditing(false); onChange(); }
+        try { await api('PATCH', `/activities/${a.id}`, readForm(type, new FormData(e.currentTarget))); toast('Changes saved.'); setEditing(false); onChange(); }
         catch (x) { setError((x as Error).message); } finally { setBusy(false); }
       }}>
-        <Fields type={a.type} initial={a} autoFocus />
+        <Fields type={type} initial={a} autoFocus />
         {error && <p role="alert" className="error">{error}</p>}
         <div className="toolbar"><Button size="sm" variant="primary" loading={busy}>Save</Button><Button size="sm" type="button" variant="ghost" onClick={() => { setEditing(false); setError(''); }}>Cancel</Button></div>
       </form>
