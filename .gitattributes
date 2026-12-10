@@ -1,5 +1,0 @@
-# Windows files keep Windows line endings, also in the ZIP that GitHub's "Download ZIP" makes.
-*.bat text eol=crlf
-*.ps1 text eol=crlf
-# Migrations are checksummed; the migrator ignores line-ending differences, but keep them LF.
-*.sql text eol=lf
