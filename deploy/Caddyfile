@@ -1,0 +1,19 @@
+# HTTPS certificates are issued and renewed automatically (free, Let's Encrypt).
+{$CRM_HOST} {
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options DENY
+	}
+	handle /api/* {
+		reverse_proxy api:4000
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+}
+
+# Extra sites, such as the staging copy (copy sites/staging.caddy.example to sites/staging.caddy).
+import sites/*.caddy

@@ -1,0 +1,220 @@
+// Browser checks of the main CRM workflows, against a local or CI copy of the app.
+//
+//   E2E_DATABASE_URL=postgres://user:pass@127.0.0.1:5432/crm BETTER_AUTH_SECRET=... pnpm e2e
+//
+// Needs the API and web app running (default http://localhost:3000) on a database that already has
+// sample data (pnpm --filter @crm/db sample-data). It signs in by writing a short-lived session row,
+// so it refuses to run against anything but a local database.
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { chromium } from 'playwright';
+import pg from 'pg';
+
+const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:3000';
+const DB = process.env.E2E_DATABASE_URL;
+const SECRET = process.env.BETTER_AUTH_SECRET;
+const ORG = '00000000-0000-7000-8000-000000000001';
+const ADMIN = '00000000-0000-7000-8000-000000000501';
+if (!DB || !SECRET) { console.error('Set E2E_DATABASE_URL and BETTER_AUTH_SECRET.'); process.exit(2); }
+const host = new URL(DB).hostname;
+if (!['127.0.0.1', 'localhost', '[::1]', 'postgres'].includes(host)) { console.error(`Refusing to run against ${host}: local databases only.`); process.exit(2); }
+
+const db = new pg.Client({ connectionString: DB });
+await db.connect();
+const stamp = Date.now().toString(36);
+const sessions = [];
+async function sessionFor(userId) {
+  const token = randomBytes(24).toString('hex');
+  await db.query("UPDATE users SET status = 'active' WHERE id = $1 AND status = 'invited'", [userId]);
+  await db.query("INSERT INTO auth_sessions (id, org_id, user_id, token, expires_at) VALUES ($1, $2, $3, $4, NOW() + INTERVAL '1 hour')", [randomUUID(), ORG, userId, token]);
+  sessions.push(token);
+  const sig = createHmac('sha256', SECRET).update(token).digest('base64');
+  return { name: 'better-auth.session_token', value: encodeURIComponent(`${token}.${sig}`), url: BASE };
+}
+
+const results = [];
+async function check(name, fn) {
+  const t = Date.now();
+  try { await fn(); results.push([true, name, Date.now() - t]); console.log(`  ok   ${name}`); }
+  catch (e) { results.push([false, name, Date.now() - t]); console.log(`  FAIL ${name}\n       ${String(e.message).split('\n')[0]}`); }
+}
+
+const browser = await chromium.launch();
+const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+await ctx.addCookies([await sessionFor(ADMIN)]);
+const p = await ctx.newPage();
+const pageErrors = [];
+p.on('pageerror', (e) => pageErrors.push(e.message));
+const toast = (text) => p.locator('.toast', { hasText: text }).first().waitFor({ timeout: 8000 });
+
+const leadTitle = `E2E lead ${stamp}`;
+let leadUrl = '';
+let contactName = '';
+let dealUrl = '';
+console.log(`Workflows against ${BASE}`);
+
+await check('1. Create a lead', async () => {
+  await p.goto(`${BASE}/records/leads`);
+  await p.getByRole('button', { name: 'New lead' }).click();
+  const d = p.getByRole('dialog', { name: 'New lead' });
+  await d.getByLabel('Title').fill(leadTitle);
+  await d.locator('#f-contactId').fill('a');
+  await p.locator('[role=listbox] [role=option]').first().waitFor();
+  await d.locator('#f-contactId').press('Enter');
+  contactName = await d.locator('#f-contactId').inputValue();
+  if (!contactName || contactName === 'a') throw new Error('no contact picked');
+  await d.getByLabel('Product of interest').selectOption({ label: 'TDC' });
+  await d.getByRole('button', { name: 'Create' }).click();
+  await p.waitForURL(/\/records\/leads\/[0-9a-f-]{36}$/);
+  await p.getByRole('heading', { name: leadTitle }).waitFor();
+  leadUrl = p.url();
+});
+
+await check('2. Search for an existing lead', async () => {
+  await p.goto(`${BASE}/records/leads`);
+  await p.locator('[data-page-search]').fill(stamp);
+  await p.waitForURL(new RegExp(`q=${stamp}`));
+  await p.locator('tbody a.row-title', { hasText: leadTitle }).waitFor();
+  await p.waitForFunction(() => document.querySelectorAll('tbody tr').length === 1, null, { timeout: 5000 }).catch(() => { throw new Error('expected exactly one match'); });
+});
+
+await check('3. Edit and save lead information', async () => {
+  await p.goto(leadUrl);
+  await p.getByRole('button', { name: 'Edit' }).click();
+  await p.getByLabel('Status').selectOption('attempting');
+  await p.getByRole('button', { name: 'Save changes' }).click();
+  await toast('Changes saved');
+  await p.locator('.record-meta .badge', { hasText: 'Attempting' }).waitFor();
+  await p.locator('.timeline', { hasText: 'Attempting' }).waitFor();
+});
+
+await check('4. Assign the lead to a team member', async () => {
+  await p.getByRole('button', { name: 'Edit' }).click();
+  await p.getByRole('region', { name: 'Properties' }).getByLabel('Owner').selectOption({ label: 'Sample Rep One' });
+  await p.getByRole('button', { name: 'Save changes' }).click();
+  await toast('Changes saved');
+  await p.locator('.record-meta', { hasText: 'Owner: Sample Rep One' }).waitFor();
+});
+
+await check('5. Qualify the lead and change the deal stage', async () => {
+  await p.getByRole('button', { name: 'Qualify and create deal' }).click();
+  await p.waitForURL(/\/records\/deals\/[0-9a-f-]{36}$/);
+  dealUrl = p.url();
+  await p.getByRole('button', { name: 'Edit' }).click();
+  await p.getByLabel('Stage').selectOption({ label: 'Discovery call' });
+  await p.getByRole('button', { name: 'Save changes' }).click();
+  await toast('Changes saved');
+  await p.locator('.record-meta .badge', { hasText: 'Discovery call' }).waitFor();
+  await p.locator('.timeline li.stage', { hasText: 'Discovery call' }).waitFor();
+});
+
+await check('6. Add an activity (task) to the record', async () => {
+  await p.goto(dealUrl);
+  await p.getByLabel('Task', { exact: true }).fill(`Send proposal ${stamp}`);
+  await p.getByLabel('Type').selectOption('email');
+  await p.getByRole('button', { name: 'Add task' }).click();
+  await toast('Task added');
+  await p.locator('.task', { hasText: `Send proposal ${stamp}` }).waitFor();
+});
+
+await check('7. Schedule and complete a follow-up', async () => {
+  await p.goto(`${BASE}/tasks`);
+  const subject = `Follow up ${stamp}`;
+  await p.getByLabel('Task', { exact: true }).fill(subject);
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  await p.getByLabel('Due date').fill(today);
+  await p.getByLabel('Due time').fill('23:59');
+  await p.getByRole('button', { name: 'Add task' }).click();
+  await toast('Task added');
+  await p.getByRole('tab', { name: /Today/ }).click();
+  const row = p.locator('.task', { hasText: subject });
+  await row.waitFor();
+  await row.getByRole('checkbox').click();
+  await toast('Task done');
+  await p.getByRole('tab', { name: /Done/ }).click();
+  await p.locator('.task.done', { hasText: subject }).waitFor();
+});
+
+await check('8. Filter, sort and paginate records', async () => {
+  await p.goto(`${BASE}/records/contacts`);
+  await p.locator('tbody a.row-title').first().waitFor();
+  await p.getByLabel('Designation').selectOption('Principal');
+  await p.waitForURL(/designation=Principal/);
+  await p.waitForFunction(() => [...document.querySelectorAll('tbody tr td:nth-child(5)')].length > 0 && [...document.querySelectorAll('tbody tr td:nth-child(5)')].every((td) => td.textContent === 'Principal'), null, { timeout: 8000 });
+  await p.locator('tbody tr').first().waitFor();
+  const designations = await p.locator('tbody tr td:nth-child(5)').allInnerTexts();
+  if (!designations.length || designations.some((d) => d !== 'Principal')) throw new Error('filter not applied');
+  await p.getByRole('button', { name: 'Email' }).click();
+  await p.waitForURL(/sort=email&dir=asc/);
+  const before = await p.locator('.table-foot span').first().innerText();
+  await p.getByRole('button', { name: 'Next', exact: true }).click();
+  await p.waitForURL(/offset=50/);
+  await p.waitForFunction(() => document.querySelector('.table-foot span')?.textContent?.startsWith('51'), null, { timeout: 8000 })
+    .catch(() => { throw new Error(`pager did not move from ${before}`); });
+});
+
+await check('9. View associated contacts and school branches', async () => {
+  await p.goto(dealUrl);
+  const linked = p.getByRole('region', { name: 'Linked records' });
+  const contactLink = linked.locator('.related-group', { hasText: 'Contacts' }).getByRole('link', { name: contactName });
+  await contactLink.first().waitFor();
+  await contactLink.first().click();
+  await p.waitForURL(/\/records\/contacts\//);
+  await p.getByRole('region', { name: 'Linked records' }).locator('a', { hasText: leadTitle }).first().waitFor();
+});
+
+await check('10a. Invalid form submission is explained', async () => {
+  await p.goto(`${BASE}/records/contacts`);
+  await p.locator('tbody a.row-title').first().waitFor();
+  await p.keyboard.press('n');
+  const d = p.getByRole('dialog', { name: 'New contact' });
+  await d.getByLabel('Email').fill('not-an-email');
+  await d.getByRole('button', { name: 'Create' }).click();
+  const invalid = await d.getByLabel('Email').evaluate((el) => !el.checkValidity());
+  if (!invalid) throw new Error('browser accepted an invalid email');
+  await d.getByLabel('Email').fill(`dup.${stamp}@example`);
+  await d.getByRole('button', { name: 'Create' }).click();
+  await d.locator('.alert-danger').waitFor();
+  await p.keyboard.press('Escape');
+});
+
+await check('10b. Closing a deal as won asks for amount and date', async () => {
+  await p.goto(dealUrl);
+  await p.getByRole('button', { name: 'Edit' }).click();
+  await p.getByLabel('Stage').selectOption({ label: 'Closed won' });
+  await p.getByRole('button', { name: 'Save changes' }).click();
+  await p.locator('.alert-danger', { hasText: /amount and close date/i }).waitFor();
+  await p.getByRole('button', { name: 'Cancel' }).click();
+});
+
+await check('10c. A failed request shows an error with Try again', async () => {
+  await p.route('**/api/records/leads?*', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"message":"Database unavailable"}' }));
+  await p.goto(`${BASE}/records/leads`);
+  await p.locator('.alert-danger', { hasText: 'Database unavailable' }).waitFor();
+  await p.unroute('**/api/records/leads?*');
+  await p.getByRole('button', { name: 'Try again' }).click();
+  await p.locator('tbody a.row-title').first().waitFor();
+});
+
+await check('Access: a sales rep cannot edit a record they do not own', async () => {
+  const [rep] = (await db.query("SELECT u.id FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id WHERE r.name = 'Sales Rep' LIMIT 1")).rows;
+  if (!rep) throw new Error('no Sales Rep user in the sample data');
+  const [row] = (await db.query('SELECT id FROM contacts WHERE owner_id <> $1 AND deleted_at IS NULL LIMIT 1', [rep.id])).rows;
+  const repCtx = await browser.newContext();
+  await repCtx.addCookies([await sessionFor(rep.id)]);
+  const rp = await repCtx.newPage();
+  await rp.goto(`${BASE}/records/contacts/${row.id}`);
+  await rp.locator('h1').first().waitFor();
+  if (await rp.getByRole('button', { name: 'Edit' }).count()) throw new Error('rep sees Edit on a record they do not own');
+  const res = await rp.request.patch(`${BASE}/api/records/contacts/${row.id}`, { data: { designation: 'Principal' } });
+  if (res.status() !== 403) throw new Error(`API allowed the edit: ${res.status()}`);
+  await repCtx.close();
+});
+
+await check('No uncaught errors in the browser', async () => { if (pageErrors.length) throw new Error(pageErrors.join(' | ')); });
+
+await browser.close();
+for (const t of sessions) await db.query('DELETE FROM auth_sessions WHERE token = $1', [t]);
+await db.end();
+const failed = results.filter(([ok]) => !ok).length;
+console.log(`\n${results.length - failed} of ${results.length} passed.`);
+process.exit(failed ? 1 : 0);

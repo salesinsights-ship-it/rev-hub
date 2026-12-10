@@ -1,0 +1,21 @@
+node_modules/
+dist/
+.next/
+coverage/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+*.tsbuildinfo
+
+# Local (Windows) setup: build stamps and logs
+.local/
+.vercel
+e2e-shots/
+playwright-report/
+test-results/
+blob-report/
+*.dump
+*.sql.bak
+Thumbs.db

@@ -1,0 +1,12 @@
+# Local development on Mac or Linux: PostgreSQL 17 only. Run the API and web with pnpm (see README).
+# On Windows, use "Start CRM.bat" instead (it installs PostgreSQL itself).
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: localdev
+      POSTGRES_DB: crm
+    ports: ["5432:5432"]
+    volumes: [postgres-data:/var/lib/postgresql/data]
+volumes:
+  postgres-data:
