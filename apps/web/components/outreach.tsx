@@ -1,0 +1,160 @@
+'use client';
+// The contact page's data-quality and outreach panels: the eight verification checks with "Mark verified", the latest
+// interaction, and one place to reach the contact by email, WhatsApp (click-to-chat, then logged) or LinkedIn (by hand,
+// then logged). Everything logged lands on the contact's timeline with who did it and when.
+import { useEffect, useState } from 'react';
+import { api } from '@/lib/client';
+import { when, type Row } from '@/lib/objects';
+import { LINKEDIN_STATUS, LogActivity, outcomeLabel, WHATSAPP_STATUS } from './activities';
+import { Icon } from './icons';
+import { SendEmailButton } from './send-email-button';
+import { Badge, Button, Card, useFeedback } from './ui';
+
+const CHECKS: [string, string][] = [
+  ['name', 'Contact name'], ['email', 'Email address'], ['phone', 'Phone number'], ['company', 'School (company)'],
+  ['source', 'Lead source'], ['owner', 'Assigned owner'], ['lifecycle', 'Lifecycle stage'], ['disposition', 'Disposition'],
+];
+const PHONE_OK = /^\+\d{10,15}$/;
+const EMAIL_OK = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const has = (v: unknown) => v !== null && v !== undefined && String(v).trim() !== '';
+
+/** Same rules as the server (packages/db/src/quality.ts): nothing missing is assumed to be correct. */
+export function missingChecks(c: Row): string[] {
+  const out: string[] = [];
+  if (!has(c.firstName) && !has(c.lastName)) out.push('name');
+  if (!has(c.email) || !EMAIL_OK.test(String(c.email))) out.push('email');
+  if (!(has(c.mobile) && PHONE_OK.test(String(c.mobile))) && !(has(c.phone) && PHONE_OK.test(String(c.phone)))) out.push('phone');
+  if (!has(c.primaryBranchId)) out.push('company');
+  if (!has(c.originalSource)) out.push('source');
+  if (!has(c.ownerId)) out.push('owner');
+  if (!has(c.lifecycleStage)) out.push('lifecycle');
+  if (!has(c.leadStatus)) out.push('disposition');
+  return out;
+}
+export const verificationStatus = (c: Row) => (missingChecks(c).length ? 'incomplete' : c.verifiedAt ? 'verified' : 'unverified');
+export const VERIFY_LABEL = { verified: 'Verified', unverified: 'Unverified', incomplete: 'Incomplete' } as const;
+export const VERIFY_TONE = { verified: 'success', unverified: 'warning', incomplete: 'danger' } as const;
+const CHANNEL: Record<string, string> = { call: 'Call', email: 'Email', whatsapp: 'WhatsApp', linkedin: 'LinkedIn', meeting: 'Meeting' };
+
+/** Verification checklist and the latest interaction, for one contact. */
+export function ContactQuality({ id, record, users, canEdit, onChange }: { id: string; record: Row; users: Record<string, string>; canEdit: boolean; onChange: () => void }) {
+  const { toast } = useFeedback();
+  const [busy, setBusy] = useState(false);
+  const missing = missingChecks(record);
+  const status = verificationStatus(record);
+  const setVerified = async (verified: boolean) => {
+    setBusy(true);
+    try { await api('POST', `/quality/verify/${id}`, { verified }); toast(verified ? 'Contact marked verified.' : 'Verification cleared.', 'success'); onChange(); }
+    catch (e) { toast((e as Error).message, 'danger'); } finally { setBusy(false); }
+  };
+  return (
+    <Card title="Data quality" actions={<Badge tone={VERIFY_TONE[status]}>{VERIFY_LABEL[status]}</Badge>}>
+      <ul className="checklist" aria-label="Verification checks">
+        {CHECKS.map(([k, label]) => {
+          const ok = !missing.includes(k);
+          return <li key={k} className={ok ? 'ok' : 'missing'}><span className="ck" aria-hidden><Icon name={ok ? 'check' : 'x'} size={11} /></span>{label}<span className="sr-only">{ok ? ' present' : ' missing'}</span></li>;
+        })}
+      </ul>
+      {status === 'verified' && <p className="muted small">Verified by {users[String(record.verifiedBy)] ?? 'a colleague'} on {when(record.verifiedAt, true)}. Changing a checked field clears this.</p>}
+      {status === 'incomplete' && <p className="muted small">Fill in the missing items, then mark it verified.</p>}
+      {canEdit && status === 'unverified' && <Button size="sm" variant="primary" icon="badge" loading={busy} onClick={() => setVerified(true)}>Mark verified</Button>}
+      {canEdit && status === 'verified' && <Button size="sm" variant="ghost" loading={busy} onClick={() => setVerified(false)}>Clear verification</Button>}
+      <div className="last-touch">
+        <span className="muted small">Latest interaction</span>
+        {record.lastChannel ? (
+          <span><strong>{CHANNEL[String(record.lastChannel)] ?? String(record.lastChannel)}</strong>{record.lastDisposition ? ` · ${outcomeLabel(String(record.lastChannel), String(record.lastDisposition)).replace(/_/g, ' ')}` : ''} · {when(record.lastActivityAt, true)}</span>
+        ) : <span className="muted">None logged yet</span>}
+      </div>
+    </Card>
+  );
+}
+
+interface Template { id: string; name: string; body: string }
+/** Digits for wa.me: Indian 10-digit numbers get 91; stored numbers are already +<country><number>. */
+const waNumber = (r: Row) => String(r.mobile ?? r.phone ?? '').replace(/[^\d]/g, '');
+
+/** Email, WhatsApp and LinkedIn for one contact. No message is sent without the rep pressing send in that app. */
+export function OutreachPanel({ id, record, canLog, onLogged }: { id: string; record: Row; canLog: boolean; onLogged: () => void }) {
+  const { toast } = useFeedback();
+  const [tab, setTab] = useState<'email' | 'whatsapp' | 'linkedin'>('whatsapp');
+  const [templates, setTemplates] = useState<Template[] | null>(null);
+  const [templateId, setTemplateId] = useState('');
+  const [text, setText] = useState('');
+  const [opened, setOpened] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const number = waNumber(record);
+  const optedOut = record.whatsappConsent === 'opted_out';
+
+  useEffect(() => { if (tab === 'whatsapp' && !templates) api<Template[]>('GET', '/email-templates').then(setTemplates).catch(() => setTemplates([])); }, [tab, templates]);
+  const useTemplate = async (tid: string) => {
+    setTemplateId(tid);
+    const tpl = templates?.find((x) => x.id === tid);
+    if (!tpl) return;
+    try { const r = await api<{ text: string }>('POST', '/email-templates/preview', { subject: tpl.name, body: tpl.body, contactId: id }); setText(r.text); }
+    catch (e) { toast((e as Error).message, 'danger'); }
+  };
+  const logWhatsApp = async (outcome: string) => {
+    setBusy(true);
+    try {
+      await api('POST', '/activities', { type: 'whatsapp', recordType: 'contacts', recordId: id, outcome, direction: 'outbound', body: text || null, subject: templates?.find((x) => x.id === templateId)?.name ?? null });
+      toast(`WhatsApp logged as ${WHATSAPP_STATUS[outcome]!.toLowerCase()}.`, 'success'); setOpened(false); setText(''); setTemplateId(''); onLogged();
+    } catch (e) { toast((e as Error).message, 'danger'); } finally { setBusy(false); }
+  };
+
+  return (
+    <Card title="Outreach" label="Outreach">
+      <div className="segmented" role="group" aria-label="Channel">
+        {(['email', 'whatsapp', 'linkedin'] as const).map((k) => (
+          <button key={k} type="button" aria-pressed={tab === k} onClick={() => setTab(k)}><Icon name={k === 'email' ? 'mail' : k === 'whatsapp' ? 'chat' : 'network'} size={14} />{k === 'email' ? 'Email' : k === 'whatsapp' ? 'WhatsApp' : 'LinkedIn'}</button>
+        ))}
+      </div>
+
+      {tab === 'email' && (
+        <div className="stack-sm outreach-body">
+          <p className="muted small">Sends from your connected mailbox with a template. Sent, bounced and replied are tracked on the timeline.</p>
+          {record.email ? <div><SendEmailButton target={{ ids: [id] }} size="sm" /></div> : <p className="error small">This contact has no email address.</p>}
+        </div>
+      )}
+
+      {tab === 'whatsapp' && (
+        <div className="stack-sm outreach-body">
+          {optedOut ? <p className="error small">This contact opted out of WhatsApp. Do not message them.</p>
+            : !number ? <p className="error small">Add a mobile number to message on WhatsApp.</p>
+            : (
+              <>
+                <select className="input compact" aria-label="Message template" value={templateId} onChange={(e) => useTemplate(e.target.value)}>
+                  <option value="">Write a message, or start from a template…</option>
+                  {templates?.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                </select>
+                <textarea className="input" rows={4} aria-label="WhatsApp message" value={text} onChange={(e) => setText(e.target.value)} placeholder={`Hello ${String(record.firstName ?? '')}, …`} maxLength={4000} />
+                <div className="toolbar">
+                  <a className="btn btn-primary btn-sm" href={`https://wa.me/${number}${text ? `?text=${encodeURIComponent(text)}` : ''}`} target="_blank" rel="noreferrer noopener" onClick={() => setOpened(true)}>
+                    <Icon name="chat" size={14} />Open in WhatsApp
+                  </a>
+                  <span className="muted small">You press send in WhatsApp; then log it here.</span>
+                </div>
+                {opened && canLog && (
+                  <div className="log-after" role="group" aria-label="Log this WhatsApp message">
+                    <span className="small">Did it go?</span>
+                    <Button size="sm" loading={busy} onClick={() => logWhatsApp('sent')}>Log as sent</Button>
+                    <Button size="sm" variant="ghost" onClick={() => setOpened(false)}>Not sent</Button>
+                  </div>
+                )}
+              </>
+            )}
+          {canLog && <details className="more-log"><summary>Log a delivery, read or reply</summary><LogActivity recordType="contacts" recordId={id} onLogged={onLogged} initialType="whatsapp" /></details>}
+        </div>
+      )}
+
+      {tab === 'linkedin' && (
+        <div className="stack-sm outreach-body">
+          {record.linkedinUrl
+            ? <a className="btn btn-secondary btn-sm" href={String(record.linkedinUrl)} target="_blank" rel="noreferrer noopener"><Icon name="network" size={14} />Open LinkedIn profile</a>
+            : <p className="muted small">No LinkedIn profile yet. Add it under About (Edit).</p>}
+          <p className="muted small">Connect and message on LinkedIn yourself, then record each step: {Object.values(LINKEDIN_STATUS).slice(0, 3).join(', ').toLowerCase()}…</p>
+          {canLog && <LogActivity recordType="contacts" recordId={id} onLogged={onLogged} initialType="linkedin" />}
+        </div>
+      )}
+    </Card>
+  );
+}

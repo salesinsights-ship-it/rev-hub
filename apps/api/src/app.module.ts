@@ -8,6 +8,7 @@ import { CrmErrorFilter } from './errors';
 import type { Db, DbPoolLike } from '@crm/db';
 import { AutomationController, CustomFieldsController, ReportsController, HealthController, ImportsController, MeController, RecordsController, SalesController, TasksController, ActivitiesController, UsersController, ViewsController } from './controllers';
 import { HygieneController } from './hygiene.controller';
+import { QualityController } from './quality.controller';
 import { IntegrationKickInterceptor, IntegrationsController } from './integrations/integrations.controller';
 import { HooksController } from './integrations/hooks.controller';
 import { INTEGRATION_HTTP, IntegrationRunner, SECRET_BOX } from './integrations/runner';
@@ -25,7 +26,7 @@ export class AppModule {
   static create(db: Db, sessions: SessionReader, hasher?: Hasher, integrations: IntegrationOptions = {}): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, HygieneController, MeController, UsersController, RecordsController, SalesController, TasksController, ActivitiesController, ViewsController, ImportsController, CustomFieldsController, ReportsController, AutomationController, IntegrationsController, HooksController, BackupController, EmailTemplatesController, EmailController],
+      controllers: [HealthController, HygieneController, QualityController, MeController, UsersController, RecordsController, SalesController, TasksController, ActivitiesController, ViewsController, ImportsController, CustomFieldsController, ReportsController, AutomationController, IntegrationsController, HooksController, BackupController, EmailTemplatesController, EmailController],
       providers: [
         { provide: DB, useValue: db },
         { provide: DB_POOL, useValue: integrations.pool ?? null },

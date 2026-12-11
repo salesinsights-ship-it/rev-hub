@@ -7,9 +7,10 @@ import { RecordForm } from '@/components/record-form';
 import { RefPicker } from '@/components/ref-picker';
 import { NewTask, TaskRow, type Task } from '@/components/tasks';
 import { SendEmailButton } from '@/components/send-email-button';
-import { ActivityItem, LogActivity, type Activity, type ActivityType } from '@/components/activities';
+import { ActivityItem, CALL_OUTCOME, LINKEDIN_STATUS, LogActivity, WHATSAPP_STATUS, type Activity, type ActivityType } from '@/components/activities';
 import { OBJECT_ICON } from '@/components/command-palette';
 import { Icon } from '@/components/icons';
+import { ContactQuality, OutreachPanel } from '@/components/outreach';
 import { Alert, Badge, Button, ButtonLink, Card, Dialog, EmptyState, PageHeader, Skeleton, toneFor, useFeedback } from '@/components/ui';
 import { isAdminRole, useFields, useLookups, useMe, type Field } from '@/components/lookups';
 import { api, ApiError } from '@/lib/client';
@@ -28,7 +29,7 @@ const RELATED: Record<string, { key: string; objectKey: string; label: string }[
 };
 
 type TimelineFilter = 'all' | ActivityType | 'changes';
-const FILTERS: [TimelineFilter, string][] = [['all', 'All'], ['note', 'Notes'], ['call', 'Calls'], ['meeting', 'Meetings'], ['email', 'Emails'], ['changes', 'Changes']];
+const FILTERS: [TimelineFilter, string][] = [['all', 'All'], ['note', 'Notes'], ['call', 'Calls'], ['meeting', 'Meetings'], ['email', 'Emails'], ['whatsapp', 'WhatsApp'], ['linkedin', 'LinkedIn'], ['changes', 'Changes']];
 
 const SOURCE: Record<string, string> = { import: 'from an import', bulk: 'bulk edit', api: 'through the API', workflow: 'automation', system: 'system' };
 
@@ -152,9 +153,20 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
         ) });
       }
     }
-    for (const h of history?.rows.filter((x) => fieldOf(x.propertyKey) || x.propertyKey === 'probability') ?? []) {
+    for (const h of history?.rows.filter((x) => fieldOf(x.propertyKey) || ['probability', 'verifiedAt', 'mergedFrom', 'mergedInto'].includes(x.propertyKey)) ?? []) {
       if (timelineActor && h.changedBy !== timelineActor) continue;
       if (!inDateRange(h.changedAt)) continue;
+      const by = `${history?.refs.users?.[String(h.changedBy)] ?? 'System'} · ${when(h.changedAt, true)}`;
+      if (['verifiedAt', 'mergedFrom', 'mergedInto'].includes(h.propertyKey)) {
+        const other = h.newValue as { id?: string; title?: string } | null;
+        const text = h.propertyKey === 'verifiedAt' ? (h.newValue ? 'Marked verified' : 'Verification cleared')
+          : h.propertyKey === 'mergedFrom' ? `Merged in duplicate “${other?.title ?? ''}”` : `Merged into “${other?.title ?? ''}”`;
+        if (timelineTerm && !text.toLowerCase().includes(timelineTerm)) continue;
+        entries.push({ key: `h-${h.id}`, at: new Date(h.changedAt).getTime(), kind: 'change', node: (
+          <li key={`h-${h.id}`}><span><strong>{text}</strong></span><span className="when">{by}</span></li>
+        ) });
+        continue;
+      }
       const lbl = fieldOf(h.propertyKey)?.label ?? 'Probability';
       const oldTxt = show(fieldOf(h.propertyKey), h.oldValue, allRefs, r);
       const newTxt = show(fieldOf(h.propertyKey), h.newValue, allRefs, r);
@@ -168,7 +180,7 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
     }
   }
   entries.sort((x, y) => y.at - x.at);
-  const counts = { note: 0, call: 0, meeting: 0, email: 0 } as Record<ActivityType, number>;
+  const counts = { note: 0, call: 0, meeting: 0, email: 0, whatsapp: 0, linkedin: 0 } as Record<ActivityType, number>;
   for (const a of activities) counts[a.type]++;
 
   return (
@@ -263,7 +275,8 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
           {tasks.length === 0 && <p className="muted small">No follow-ups yet.</p>}
 
           <div className="section-title">
-            <h2>Activity {activities.length > 0 && <span className="muted">({[counts.note && `${counts.note} note${counts.note > 1 ? 's' : ''}`, counts.call && `${counts.call} call${counts.call > 1 ? 's' : ''}`, counts.meeting && `${counts.meeting} meeting${counts.meeting > 1 ? 's' : ''}`, counts.email && `${counts.email} email${counts.email > 1 ? 's' : ''}`].filter(Boolean).join(', ')})</span>}</h2>
+            <h2>Activity {activities.length > 0 && <span className="muted">({([['note', 'note'], ['call', 'call'], ['meeting', 'meeting'], ['email', 'email'], ['whatsapp', 'WhatsApp'], ['linkedin', 'LinkedIn']] as [ActivityType, string][])
+              .filter(([k]) => counts[k]).map(([k, l]) => `${counts[k]} ${l}${counts[k] > 1 && k !== 'whatsapp' && k !== 'linkedin' ? 's' : ''}`).join(', ')})</span>}</h2>
             {o.key === 'contact' && (
               <label className="cf-check small">
                 <input type="checkbox" checked={includeLinked} onChange={(e) => setIncludeLinked(e.target.checked)} />
@@ -293,12 +306,9 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
                 </select>
                 <select className="input compact" aria-label="Outcome" value={timelineOutcome} onChange={(e) => setTimelineOutcome(e.target.value)}>
                   <option value="">Any outcome</option>
-                  <option value="connected">Connected</option>
-                  <option value="no_answer">No answer</option>
-                  <option value="busy">Busy</option>
-                  <option value="left_voicemail">Left voicemail</option>
-                  <option value="call_back_later">Call back later</option>
-                  <option value="bounced">Bounced</option>
+                  {(filter === 'whatsapp' ? Object.entries(WHATSAPP_STATUS) : filter === 'linkedin' ? Object.entries(LINKEDIN_STATUS)
+                    : [...Object.entries(CALL_OUTCOME), ['bounced', 'Bounced'] as [string, string], ...(filter === 'all' ? [...Object.entries(WHATSAPP_STATUS), ...Object.entries(LINKEDIN_STATUS)].filter(([k], i, arr) => arr.findIndex(([x]) => x === k) === i && !(k in CALL_OUTCOME)) : [])])
+                    .map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                 </select>
               </>
             )}
@@ -339,6 +349,8 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
         </Card>
 
         <div className="stack">
+          {o.key === 'contact' && <ContactQuality id={id} record={r} users={data.refs.users ?? {}} canEdit={data.can.edit} onChange={load} />}
+          {o.key === 'contact' && !isDisqualified && <OutreachPanel id={id} record={r} canLog={canTask} onLogged={load} />}
           {o.key === 'deal' && <DealLineItems dealId={id} canEdit={data.can.edit} onChanged={load} />}
           <Card label="Linked records">
             {(RELATED[o.key] ?? []).map((g) => {

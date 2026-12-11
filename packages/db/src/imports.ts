@@ -7,7 +7,7 @@ import { csvLine, parseCsv } from './csv';
 import { CUSTOM_PREFIX, customFields, type CustomField } from './custom-fields';
 import { newId } from './ids';
 import {
-  checkRequiredCustom, clean, cols, duplicateError, objectDef, recountBranches, updateRecord, type ObjectDef, type Resolver, type Row,
+  checkRequiredCustom, clean, cols, duplicateError, normLinkedIn, normPhone, objectDef, SOURCES, recountBranches, updateRecord, type ObjectDef, type Resolver, type Row,
 } from './records';
 import {
   contacts, dealStageHistory, importErrors, imports, objectTypes, pipelineStages, pipelines, products, schoolBranches,
@@ -20,7 +20,8 @@ import { eventsForChange, recordEvents } from './integrations/events';
 export const IMPORT_MAX_ROWS = 100_000;
 const MATCH_ON: Record<string, string[]> = { contact: ['id', 'email'], school_branch: ['id', 'websiteDomain'], school_group: ['id', 'name'], lead: ['id'], deal: ['id'] };
 
-export interface ImportRequest { objectType: string; fileName: string; csv: string; mapping: Record<string, string>; mode?: 'create' | 'update' | 'both'; matchOn?: string }
+/** `originalSource` stamps every new row whose file has no source column (for example "Scraped" for scraped lists). */
+export interface ImportRequest { objectType: string; fileName: string; csv: string; mapping: Record<string, string>; mode?: 'create' | 'update' | 'both'; matchOn?: string; originalSource?: string }
 
 const norm = (s: unknown) => String(s ?? '').trim().toLowerCase();
 
@@ -105,14 +106,17 @@ export async function startImport(t: TenantDb, actor: Actor, req: ImportRequest)
   if (Object.keys(mapping).length === 0) throw invalid('Match at least one column to a field');
   if (mode !== 'create' && !Object.values(mapping).includes(req.matchOn!)) throw invalid('Match a column to the field used to find existing records');
   const [ot] = await t.select(objectTypes, eq(objectTypes.key, def.key)).limit(1);
+  if (req.originalSource && !(SOURCES as readonly string[]).includes(req.originalSource)) throw invalid(`Source must be one of: ${SOURCES.join(', ')}`);
   const id = newId();
   await t.insert(imports, { id, objectTypeId: ot.id, fileKey: `upload:${fileName}`, fileName, mapping, mode, matchOn: req.matchOn ?? null, status: 'pending', rowsTotal: rows.length - 1, createdBy: actor.userId });
-  await writeAudit(t, { actorType: 'user', actorId: actor.userId, action: 'import.start', objectType: def.key, recordId: id, details: { fileName, rows: rows.length - 1, mode } });
-  return { id, run: () => runImport(t, actor, id, def, rows, mapping, mode, req.matchOn ?? null, fileName) };
+  await writeAudit(t, { actorType: 'user', actorId: actor.userId, action: 'import.start', objectType: def.key, recordId: id, details: { fileName, rows: rows.length - 1, mode, originalSource: req.originalSource ?? null } });
+  return { id, run: () => runImport(t, actor, id, def, rows, mapping, mode, req.matchOn ?? null, fileName, req.originalSource ?? 'Import') };
 }
 
-async function runImport(t: TenantDb, actor: Actor, importId: string, def: ObjectDef, rows: string[][], mapping: Record<string, string>, mode: string, matchOn: string | null, fileName: string) {
-  const errors: { rowNo: number; errors: string[] }[] = [];
+async function runImport(t: TenantDb, actor: Actor, importId: string, def: ObjectDef, rows: string[][], mapping: Record<string, string>, mode: string, matchOn: string | null, fileName: string, source = 'Import') {
+  const errors: { rowNo: number; errors: string[]; kind: 'failed' | 'duplicate' }[] = [];
+  // A row that matches an existing record (or an earlier row) is a duplicate: skipped and reported apart from failures.
+  const dup = (msg: string) => Object.assign(invalid(msg), { duplicate: true });
   let created = 0;
   let updated = 0;
   try {
@@ -134,6 +138,8 @@ async function runImport(t: TenantDb, actor: Actor, importId: string, def: Objec
     // Contacts with no email are matched on mobile number, as on the screens (audit AUD-C3).
     const existingMobiles = new Set(liveContacts.map((r) => r.mobile as string | null).filter(Boolean));
     const seenMobiles = new Set<string>();
+    const existingLinkedIn = new Set(liveContacts.map((r) => (r.linkedinUrl as string | null)?.toLowerCase()).filter(Boolean) as string[]);
+    const seenLinkedIn = new Set<string>();
     const toCreate: { rowNo: number; data: Row }[] = [];
     const toUpdate: { rowNo: number; id: string; data: Row }[] = [];
     const now = new Date();
@@ -164,14 +170,20 @@ async function runImport(t: TenantDb, actor: Actor, importId: string, def: Objec
           if (!data.firstName && !data.lastName && !data.email) throw invalid('Give a name or an email');
           if (data.email) {
             const e = norm(data.email);
-            if (seen.has(e)) throw invalid('This email appears earlier in the file');
-            if (existingEmails!.has(e)) throw invalid('A contact with this email already exists');
+            if (seen.has(e)) throw dup('This email appears earlier in the file');
+            if (existingEmails!.has(e)) throw dup('A contact with this email already exists');
             seen.add(e);
           } else if (data.mobile) {
             const m = String(data.mobile);
-            if (seenMobiles.has(m)) throw invalid('This mobile number appears earlier in the file');
-            if (existingMobiles.has(m)) throw invalid('A contact with this mobile number already exists');
+            if (seenMobiles.has(m)) throw dup('This mobile number appears earlier in the file');
+            if (existingMobiles.has(m)) throw dup('A contact with this mobile number already exists');
             seenMobiles.add(m);
+          }
+          if (data.linkedinUrl) {
+            const l = String(data.linkedinUrl).toLowerCase();
+            if (seenLinkedIn.has(l)) throw dup('This LinkedIn profile appears earlier in the file');
+            if (existingLinkedIn.has(l)) throw dup('A contact with this LinkedIn profile already exists');
+            seenLinkedIn.add(l);
           }
         }
         if (def.key === 'lead' && data.status === 'disqualified' && !data.disqualifyReason) throw invalid('Give a reason for disqualifying this lead');
@@ -179,11 +191,11 @@ async function runImport(t: TenantDb, actor: Actor, importId: string, def: Objec
         if (data.ownerId === undefined) data.ownerId = actor.userId;
         if (!(await ownerInScope(t, actor, createScope, data.ownerId as string | null))) throw forbidden('You can only import records you own');
         if (def.key === 'deal') await prepareImportedDeal(t, data);
-        data.originalSource ??= 'Import';
+        data.originalSource ??= source;
         data.originalSourceDetail ??= fileName;
         toCreate.push({ rowNo, data: { ...data, id: newId(), createdBy: actor.userId, updatedBy: actor.userId, createdAt: now, updatedAt: now } });
       } catch (e) {
-        errors.push({ rowNo, errors: [(e as Error).message] });
+        errors.push({ rowNo, errors: [(e as Error).message], kind: (e as { duplicate?: boolean }).duplicate ? 'duplicate' : 'failed' });
       }
     }
 
@@ -206,23 +218,28 @@ async function runImport(t: TenantDb, actor: Actor, importId: string, def: Objec
               if (def.key === 'deal') await tx.insert(dealStageHistory, { id: newId(), dealId: b.data.id, pipelineId: b.data.pipelineId, toStageId: b.data.stageId, enteredAt: now, changedBy: actor.userId });
             });
             created++;
-          } catch (e) { errors.push({ rowNo: b.rowNo, errors: [duplicateError(e, def.key).message.split('\n')[0]] }); }
+          } catch (e) {
+            const msg = duplicateError(e, def.key).message.split('\n')[0]!;
+            errors.push({ rowNo: b.rowNo, errors: [msg], kind: (e as { code?: string }).code === '23505' ? 'duplicate' : 'failed' });
+          }
         }
       }
       // Progress after every batch, so an import cut off by the hosting time limit still shows what it created.
       await t.update(imports, { rowsCreated: created }, eq(imports.id, importId));
     }
     for (const [n, u] of toUpdate.entries()) {
-      try { await updateRecord(t, actor, def.key, u.id, u.data, { source: 'import' }); updated++; } catch (e) { errors.push({ rowNo: u.rowNo, errors: [(e as Error).message] }); }
+      try { await updateRecord(t, actor, def.key, u.id, u.data, { source: 'import' }); updated++; } catch (e) { errors.push({ rowNo: u.rowNo, errors: [(e as Error).message], kind: 'failed' }); }
       if (n % 500 === 499) await t.update(imports, { rowsUpdated: updated }, eq(imports.id, importId));
     }
     if (def.key === 'school_branch') await recountBranches(t, [...new Set([...toCreate, ...toUpdate].map((r) => r.data.schoolGroupId as string).filter(Boolean))]);
     errors.sort((a, b) => a.rowNo - b.rowNo);
-    for (let i = 0; i < errors.length; i += 1000) await t.insert(importErrors, errors.slice(i, i + 1000).map((e) => ({ importId, rowNo: e.rowNo, errors: e.errors })));
-    await t.update(imports, { status: 'done', rowsCreated: created, rowsUpdated: updated, rowsFailed: errors.length }, eq(imports.id, importId));
-    await writeAudit(t, { actorType: 'user', actorId: actor.userId, action: 'import.done', objectType: def.key, recordId: importId, details: { created, updated, failed: errors.length } });
+    for (let i = 0; i < errors.length; i += 1000) await t.insert(importErrors, errors.slice(i, i + 1000).map((e) => ({ importId, rowNo: e.rowNo, errors: e.errors, kind: e.kind })));
+    const duplicates = errors.filter((e) => e.kind === 'duplicate').length;
+    await t.update(imports, { status: 'done', rowsCreated: created, rowsUpdated: updated, rowsFailed: errors.length - duplicates, rowsDuplicate: duplicates }, eq(imports.id, importId));
+    await writeAudit(t, { actorType: 'user', actorId: actor.userId, action: 'import.done', objectType: def.key, recordId: importId, details: { created, updated, failed: errors.length - duplicates, duplicates } });
   } catch (e) {
-    await t.update(imports, { status: 'failed', rowsCreated: created, rowsUpdated: updated, rowsFailed: errors.length }, eq(imports.id, importId)).catch(() => {});
+    const duplicates = errors.filter((x) => x.kind === 'duplicate').length;
+    await t.update(imports, { status: 'failed', rowsCreated: created, rowsUpdated: updated, rowsFailed: errors.length - duplicates, rowsDuplicate: duplicates }, eq(imports.id, importId)).catch(() => {});
     await t.insert(importErrors, { importId, rowNo: 0, errors: [`The import stopped: ${(e as Error).message}`] }).catch(() => {});
   }
 }
@@ -280,20 +297,61 @@ export async function getImport(t: TenantDb, actor: Actor, id: string) {
   if (imp.createdBy !== actor.userId) await requireScope(t, actor, 'user', 'manage').catch(() => { throw notFound('Import not found'); });
   const errs = await t.select(importErrors, eq(importErrors.importId, id)).orderBy(asc(importErrors.rowNo)).limit(100);
   const [ot] = await t.select(objectTypes, eq(objectTypes.id, imp.objectTypeId)).limit(1);
-  return { ...imp, objectType: ot?.key, errors: errs.map((e) => ({ rowNo: e.rowNo, errors: e.errors })) };
+  return { ...imp, objectType: ot?.key, errors: errs.map((e) => ({ rowNo: e.rowNo, errors: e.errors, kind: e.kind })) };
 }
 
 export async function listImports(t: TenantDb, actor: Actor) {
   await recoverStaleImports(t);
   const rows = await t.select(imports, eq(imports.createdBy, actor.userId)).orderBy(desc(imports.createdAt)).limit(20);
   const ots = await t.select(objectTypes, inArray(objectTypes.id, [...new Set(rows.map((r) => r.objectTypeId)), '-']));
-  return rows.map((r) => ({ id: r.id, fileName: r.fileName, objectType: ots.find((o) => o.id === r.objectTypeId)?.key, status: r.status, rowsTotal: r.rowsTotal, rowsCreated: r.rowsCreated, rowsUpdated: r.rowsUpdated, rowsFailed: r.rowsFailed, createdAt: r.createdAt }));
+  return rows.map((r) => ({ id: r.id, fileName: r.fileName, objectType: ots.find((o) => o.id === r.objectTypeId)?.key, status: r.status, rowsTotal: r.rowsTotal, rowsCreated: r.rowsCreated, rowsUpdated: r.rowsUpdated, rowsFailed: r.rowsFailed, rowsDuplicate: r.rowsDuplicate, createdAt: r.createdAt }));
 }
 
 /** Every failed row as CSV, so it can be fixed and imported again. */
 export async function importErrorsCsv(t: TenantDb, actor: Actor, id: string) {
   await getImport(t, actor, id);
   const errs = await t.select(importErrors, eq(importErrors.importId, id)).orderBy(asc(importErrors.rowNo));
-  return [csvLine(['Row', 'Problem']), ...errs.map((e) => csvLine([e.rowNo, e.errors.join('; ')]))].join('\r\n') + '\r\n';
+  return [csvLine(['Row', 'Status', 'Problem']), ...errs.map((e) => csvLine([e.rowNo, e.kind === 'duplicate' ? 'Duplicate' : 'Failed', e.errors.join('; ')]))].join('\r\n') + '\r\n';
 }
 
+
+/**
+ * Before importing contacts: how many rows already exist (same email, mobile or LinkedIn profile) or repeat an earlier
+ * row. Reads only; the import itself skips these rows and lists them as duplicates.
+ */
+export async function checkImportDuplicates(t: TenantDb, actor: Actor, req: { objectType?: string; csv?: string; mapping?: Record<string, string> }) {
+  const def = objectDef(String(req.objectType ?? ''));
+  await requireScope(t, actor, def.key, 'create');
+  if (def.key !== 'contact') return { checked: 0, duplicates: 0, inFile: 0, existing: 0, samples: [] as { rowNo: number; reason: string }[] };
+  const rows = parseCsv(String(req.csv ?? ''));
+  const headers = rows[0] ?? [];
+  const col = (field: string) => { const h = Object.entries(req.mapping ?? {}).find(([, f]) => f === field)?.[0]; return h === undefined ? -1 : headers.indexOf(h); };
+  const [ce, cm, cl] = [col('email'), col('mobile'), col('linkedinUrl')];
+  const live = (await t.select(contacts, isNull(contacts.deletedAt))) as Row[];
+  const emails = new Set(live.map((r) => norm(r.email)).filter(Boolean));
+  const mobiles = new Set(live.map((r) => r.mobile as string | null).filter(Boolean));
+  const links = new Set(live.map((r) => (r.linkedinUrl as string | null)?.toLowerCase()).filter(Boolean));
+  const seen = new Set<string>();
+  const samples: { rowNo: number; reason: string }[] = [];
+  let existing = 0, inFile = 0, checked = 0;
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i]!; if (r.every((v) => !String(v ?? '').trim())) continue;
+    checked++;
+    const keys: [string, string, Set<unknown>][] = [];
+    const e = ce >= 0 ? norm(r[ce]) : '';
+    if (e) keys.push([`e:${e}`, 'email', emails]);
+    let m = ''; if (cm >= 0 && r[cm]?.trim()) { try { m = normPhone(r[cm]!); } catch { m = ''; } }
+    if (!e && m) keys.push([`m:${m}`, 'mobile number', mobiles]);
+    let l = ''; if (cl >= 0 && r[cl]?.trim()) { try { l = normLinkedIn(r[cl]!).toLowerCase(); } catch { l = ''; } }
+    if (l) keys.push([`l:${l}`, 'LinkedIn profile', links]);
+    let reason = '';
+    for (const [k, what, set] of keys) {
+      const raw = k.slice(2);
+      if (seen.has(k)) { reason = `Same ${what} as an earlier row`; inFile++; break; }
+      if (set.has(raw)) { reason = `A contact with this ${what} already exists`; existing++; break; }
+    }
+    for (const [k] of keys) seen.add(k);
+    if (reason && samples.length < 20) samples.push({ rowNo: i + 1, reason });
+  }
+  return { checked, duplicates: existing + inFile, existing, inFile, samples };
+}

@@ -30,3 +30,4 @@ export * from './forecast';
 export * from './engagement';
 export * from './hygiene';
 export * from './filters';
+export * from './quality';

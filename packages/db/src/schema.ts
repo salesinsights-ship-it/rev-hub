@@ -240,6 +240,11 @@ export const contacts = pgTable('contacts', {
   disqualifiedBy: id('disqualified_by'),
   disqualifiedAt: ts('disqualified_at'),
   lastActivityAt: ts('last_activity_at'),
+  linkedinUrl: varchar('linkedin_url', { length: 500 }),
+  verifiedAt: ts('verified_at'),
+  verifiedBy: id('verified_by'),
+  lastChannel: varchar('last_channel', { length: 16 }),
+  lastDisposition: varchar('last_disposition', { length: 60 }),
   ...recordCols(),
 });
 
@@ -341,7 +346,7 @@ export const objectTypes = pgTable('object_types', {
 export const activities = pgTable('activities', {
   id: id().primaryKey(),
   orgId: id('org_id').notNull(),
-  type: oneOf('type', ['note', 'call', 'meeting', 'email', 'whatsapp', 'task']).notNull(),
+  type: oneOf('type', ['note', 'call', 'meeting', 'email', 'whatsapp', 'linkedin', 'task']).notNull(),
   subject: varchar('subject', { length: 500 }),
   body: text('body'),
   occurredAt: ts('occurred_at'),
@@ -397,6 +402,7 @@ export const imports = pgTable('imports', {
   rowsCreated: integer('rows_created').notNull().default(0),
   rowsUpdated: integer('rows_updated').notNull().default(0),
   rowsFailed: integer('rows_failed').notNull().default(0),
+  rowsDuplicate: integer('rows_duplicate').notNull().default(0),
   undoUntil: ts('undo_until'),
   createdBy: id('created_by'),
   createdAt: ts('created_at').notNull().$defaultFn(() => new Date()),
@@ -408,6 +414,7 @@ export const importErrors = pgTable('import_errors', {
   importId: id('import_id').notNull(),
   rowNo: integer('row_no').notNull(),
   errors: json('errors').$type<string[]>().notNull(),
+  kind: oneOf('kind', ['failed', 'duplicate']).notNull().default('failed'),
 });
 
 export const exportsLog = pgTable('exports', {

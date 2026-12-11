@@ -27,8 +27,9 @@ export interface Field { type: FieldType; max?: number; values?: readonly string
 export const DESIGNATIONS = ['Principal', 'School Head', 'Vice Principal', 'HR Head', 'MD', 'CEO', 'Director', 'Trustee', 'Other'] as const;
 export const BOARDS = ['CBSE', 'ICSE', 'IB', 'Cambridge', 'State', 'Other'] as const;
 export const LIFECYCLE = ['Subscriber', 'Lead', 'Marketing qualified', 'Sales qualified', 'Opportunity', 'Customer', 'Other'] as const;
-export const CONTACT_DISPOSITIONS = ['New', 'Open', 'In progress', 'Connected', 'Qualified', 'Disqualified', 'Do not contact'] as const;
-export const SOURCES = ['Manual', 'Import', 'Web form', 'Webinar', 'Referral', 'Event', 'Cold outreach', 'Partner', 'API', 'Other'] as const;
+// The standard disposition list (admins can replace it under Custom fields). The first seven are the original values.
+export const CONTACT_DISPOSITIONS = ['New', 'Open', 'In progress', 'Connected', 'Qualified', 'Disqualified', 'Do not contact', 'Attempting', 'Interested', 'Not interested', 'Call back later', 'Wrong contact'] as const;
+export const SOURCES = ['Manual', 'Import', 'Scraped', 'Web form', 'Webinar', 'Referral', 'Event', 'Cold outreach', 'Partner', 'API', 'Other'] as const;
 export const CURRENCIES = ['INR', 'AED', 'USD'] as const;
 export const LEAD_STATUSES = ['new', 'attempting', 'connected', 'qualified', 'disqualified'] as const;
 
@@ -98,6 +99,7 @@ const DEFS: Record<ObjectKey, ObjectDef> = {
       disqualifyReason: { type: 'text', max: 255, label: 'Disqualification reason' },
       primaryBranchId: { type: 'ref', ref: 'school_branch', label: 'Primary school branch' },
       whatsappConsent: { type: 'enum', values: ['unknown', 'opted_in', 'opted_out'], label: 'WhatsApp consent' },
+      linkedinUrl: { type: 'text', max: 500, label: 'LinkedIn profile' },
       ...common,
     },
     search: ['firstName', 'lastName', 'email', 'phone', 'mobile'],
@@ -264,6 +266,15 @@ export async function clean(t: TenantDb, def: ObjectDef, input: Row, resolver: R
       case 'text':
         if (typeof v !== 'string') throw invalid(`${fieldLabel} must be text`);
         if (f.max && v.length > f.max) throw invalid(`${fieldLabel} is longer than ${f.max} characters`);
+        if (def.key === 'contact' && k === 'linkedinUrl') { out[k] = normLinkedIn(v, fieldLabel); break; }
+        if (def.key === 'contact' && k === 'leadStatus') {
+          // Dispositions come from one list, so reports and filters add up. Case and spacing are forgiven.
+          const allowed = ov?.options ?? f.suggestions ?? [];
+          const hit = allowed.find((x) => x.toLowerCase() === v.replace(/\s+/g, ' ').toLowerCase());
+          if (!hit) throw invalid(`${fieldLabel} must be one of: ${allowed.join(', ')}`);
+          out[k] = hit;
+          break;
+        }
         out[k] = v;
         break;
       case 'email':
@@ -625,6 +636,11 @@ export async function updateRecord(t: TenantDb, actor: Actor, key: string, id: s
     const merged = { ...before, ...data };
     if (!merged.firstName && !merged.lastName && !merged.email) throw invalid('Enter a name or an email');
     await checkContactDisposition(data, before, actor.userId, now);
+    if ('lifecycleStage' in data && !(await canMoveLifecycleBack(t, actor))) checkLifecycleForward(before.lifecycleStage as string | null, data.lifecycleStage as string | null);
+    // A verified record stops being verified once someone changes what was checked.
+    if (before.verifiedAt && VERIFIED_FIELDS.some((k) => k in data && JSON.stringify(data[k] ?? null) !== JSON.stringify(normalise(before[k])))) {
+      data.verifiedAt = null; data.verifiedBy = null;
+    }
   }
   if (def.key === 'lead') {
     if ('status' in data && before.convertedDealId && data.status !== 'qualified') throw conflict('This lead was converted to a deal and stays qualified');
@@ -645,7 +661,7 @@ export async function updateRecord(t: TenantDb, actor: Actor, key: string, id: s
     }
     const set: Row = { updatedBy: actor.userId, updatedAt: now };
     for (const k of changed) set[k] = plain[k];
-    for (const k of ['probability', 'amountInr', 'stageEnteredAt', 'closedAt', 'disqualifiedBy', 'disqualifiedAt']) if (k in plain) set[k] = plain[k];
+    for (const k of ['probability', 'amountInr', 'stageEnteredAt', 'closedAt', 'disqualifiedBy', 'disqualifiedAt', 'verifiedAt', 'verifiedBy']) if (k in plain) set[k] = plain[k];
     if (propChanges.length) set.props = propsMerge(def.table, Object.fromEntries(propChanges));
     try { await tx.update(def.table, set, eq(cols(def.table).id, id)); } catch (e) { throw duplicateError(e, def.key); }
     await tx.insert(propertyHistory, [
@@ -667,6 +683,28 @@ export async function updateRecord(t: TenantDb, actor: Actor, key: string, id: s
     await emit(tx, def, 'updated', id, before, opts.source ?? 'ui', actor.userId);
   });
   return { changed: [...changed, ...propChanges.map(([k]) => CUSTOM_PREFIX + k)], updatedAt: now.toISOString() };
+}
+
+// ---------------------------------------------------------------- lifecycle and verification rules
+
+/** What a person checks before marking a contact verified; changing any of these clears the mark. */
+export const VERIFIED_FIELDS = ['firstName', 'lastName', 'email', 'mobile', 'phone', 'primaryBranchId', 'ownerId', 'lifecycleStage', 'leadStatus', 'originalSource'];
+
+/** Lifecycle stages move forward (Subscriber → Customer). "Other" sits outside the order. Admins may move back. */
+export function checkLifecycleForward(from: string | null, to: string | null) {
+  if (!from || !to || from === to || from === 'Other' || to === 'Other') return;
+  const order = LIFECYCLE as readonly string[];
+  if (order.indexOf(to) < order.indexOf(from)) {
+    throw invalid(`The lifecycle stage cannot move back from ${from} to ${to}. Ask a CRM admin if this is a correction.`);
+  }
+}
+async function canMoveLifecycleBack(t: TenantDb, actor: Actor) { return (await scopeFor(t, actor, 'contact', 'manage')) !== 'none'; }
+
+/** A LinkedIn profile or company page, stored as https://www.linkedin.com/in/<slug> (or /company/<slug>). */
+export function normLinkedIn(raw: string, label = 'LinkedIn profile') {
+  const m = raw.trim().match(/^(?:https?:\/\/)?(?:[a-z]{2,3}\.)?linkedin\.com\/(in|pub|company)\/([^/?#\s]+)\/?(?:[?#].*)?$/i);
+  if (!m) throw invalid(`${label} must be a LinkedIn link like linkedin.com/in/name`);
+  return `https://www.linkedin.com/${m[1]!.toLowerCase()}/${decodeURIComponent(m[2]!).replace(/[^A-Za-z0-9\-_%.]/g, '')}`;
 }
 
 /** Moves a record to the recycle bin (kept 90 days, FR-RC-7). */

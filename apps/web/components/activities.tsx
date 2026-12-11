@@ -8,7 +8,7 @@ import { Icon, type IconName } from './icons';
 import { Badge, Button, useFeedback, type Tone } from './ui';
 
 /** What people log by hand. Emails are logged by Rev Hub when it sends one or picks up a reply. */
-export type LoggableType = 'note' | 'call' | 'meeting';
+export type LoggableType = 'note' | 'call' | 'meeting' | 'whatsapp' | 'linkedin';
 export type ActivityType = LoggableType | 'email';
 export interface EmailDetails { from: string | null; fromName: string | null; to: string | null; bounced: boolean; batchId: string | null }
 export interface Activity {
@@ -19,9 +19,24 @@ export interface Activity {
   can: { edit: boolean; delete: boolean };
 }
 
-export const ACTIVITY_LABEL: Record<ActivityType, string> = { note: 'Note', call: 'Call', meeting: 'Meeting', email: 'Email' };
-export const ACTIVITY_ICON: Record<ActivityType, IconName> = { note: 'note', call: 'phone', meeting: 'calendar', email: 'mail' };
-const LOGGABLE: LoggableType[] = ['note', 'call', 'meeting'];
+export const ACTIVITY_LABEL: Record<ActivityType, string> = { note: 'Note', call: 'Call', meeting: 'Meeting', email: 'Email', whatsapp: 'WhatsApp', linkedin: 'LinkedIn' };
+export const ACTIVITY_ICON: Record<ActivityType, IconName> = { note: 'note', call: 'phone', meeting: 'calendar', email: 'mail', whatsapp: 'chat', linkedin: 'network' };
+const LOGGABLE: LoggableType[] = ['note', 'call', 'meeting', 'whatsapp', 'linkedin'];
+/** WhatsApp is sent with click-to-chat (no paid API), so the rep records how far each message got. */
+export const WHATSAPP_STATUS: Record<string, string> = {
+  sent: 'Sent', delivered: 'Delivered', read: 'Read', replied_interested: 'Replied: interested', replied_not_interested: 'Replied: not interested',
+  no_response: 'No response', wrong_number: 'Wrong number', opted_out: 'Opted out',
+};
+/** LinkedIn is worked by hand (no automated messaging or scraping): each step is recorded here. */
+export const LINKEDIN_STATUS: Record<string, string> = {
+  connection_sent: 'Connection request sent', connected: 'Connected', message_sent: 'Message sent', replied_interested: 'Replied: interested',
+  replied_not_interested: 'Replied: not interested', no_response: 'No response', profile_not_found: 'Profile not found',
+};
+const STATUS_TONE: Record<string, Tone> = {
+  sent: 'neutral', delivered: 'info', read: 'info', replied_interested: 'success', replied_not_interested: 'warning', no_response: 'warning', wrong_number: 'danger', opted_out: 'danger',
+  connection_sent: 'neutral', connected: 'info', message_sent: 'neutral', profile_not_found: 'danger',
+};
+export const outcomeLabel = (type: string, outcome: string | null) => !outcome ? '' : type === 'whatsapp' ? WHATSAPP_STATUS[outcome] ?? outcome : type === 'linkedin' ? LINKEDIN_STATUS[outcome] ?? outcome : type === 'call' ? CALL_OUTCOME[outcome] ?? outcome : outcome;
 export const CALL_OUTCOME: Record<string, string> = {
   connected: 'Connected', no_answer: 'No answer', busy: 'Busy', left_voicemail: 'Left a voicemail', wrong_number: 'Wrong number', call_back_later: 'Asked to call back',
 };
@@ -57,6 +72,24 @@ function Fields({ type, initial, autoFocus }: { type: LoggableType; initial?: Ac
       <div className="toolbar">{time}</div>
     </>
   );
+  if (type === 'whatsapp' || type === 'linkedin') {
+    const list = type === 'whatsapp' ? WHATSAPP_STATUS : LINKEDIN_STATUS;
+    return (
+      <>
+        <div className="toolbar">
+          <select className="input compact" name="outcome" required aria-label={`${ACTIVITY_LABEL[type]} status`} defaultValue={initial?.outcome ?? ''} autoFocus={autoFocus}>
+            <option value="" disabled>Status</option>
+            {Object.entries(list).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+          <select className="input compact" name="direction" aria-label="Direction" defaultValue={initial?.direction ?? 'outbound'}>
+            <option value="outbound">We sent it</option><option value="inbound">They sent it</option>
+          </select>
+          {time}
+        </div>
+        <textarea className="input" name="body" maxLength={20000} rows={2} aria-label={type === 'whatsapp' ? 'Message' : 'Message or note'} placeholder={type === 'whatsapp' ? 'The message, or what they replied (optional)' : 'Connection note, message or reply (optional)'} defaultValue={initial?.body ?? ''} />
+      </>
+    );
+  }
   if (type === 'call') return (
     <>
       <div className="toolbar">
@@ -90,14 +123,15 @@ function readForm(type: LoggableType, f: FormData) {
   const str = (k: string) => (f.has(k) ? String(f.get(k) ?? '') : undefined);
   const out: Record<string, unknown> = { body: str('body') ?? null, occurredAt: fromIst(String(f.get('date') || ''), String(f.get('time') || '')) };
   if (type === 'call') Object.assign(out, { outcome: str('outcome') || null, direction: str('direction'), durationMinutes: str('durationMinutes') || null });
+  if (type === 'whatsapp' || type === 'linkedin') Object.assign(out, { outcome: str('outcome') || null, direction: str('direction') });
   if (type === 'meeting') Object.assign(out, { subject: str('subject'), location: str('location') || null, durationMinutes: str('durationMinutes') || null });
   return out;
 }
 
-/** "Log activity" form on a record: pick note, call or meeting, fill in, save. */
-export function LogActivity({ recordType, recordId, onLogged }: { recordType: string; recordId: string; onLogged: () => void }) {
+/** "Log activity" form on a record: pick note, call, meeting, WhatsApp or LinkedIn, fill in, save. */
+export function LogActivity({ recordType, recordId, onLogged, initialType }: { recordType: string; recordId: string; onLogged: () => void; initialType?: LoggableType }) {
   const { toast } = useFeedback();
-  const [type, setType] = useState<LoggableType>('note');
+  const [type, setType] = useState<LoggableType>(initialType ?? 'note');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [round, setRound] = useState(0); // remounts the fields after a save so the time resets to now
@@ -120,7 +154,7 @@ export function LogActivity({ recordType, recordId, onLogged }: { recordType: st
       </div>
       <Fields key={`${type}-${round}`} type={type} />
       {error && <p role="alert" className="error">{error}</p>}
-      <div><Button size="sm" variant="primary" icon="plus" loading={busy}>Log {ACTIVITY_LABEL[type].toLowerCase()}</Button></div>
+      <div><Button size="sm" variant="primary" icon="plus" loading={busy}>Log {type === 'whatsapp' || type === 'linkedin' ? ACTIVITY_LABEL[type] : ACTIVITY_LABEL[type].toLowerCase()}</Button></div>
     </form>
   );
 }
@@ -195,8 +229,10 @@ function LoggedItem({ activity: a, type, onChange }: { activity: Activity; type:
       <span className="activity-icon" aria-hidden><Icon name={ACTIVITY_ICON[a.type]} size={14} /></span>
       <div className="activity-main">
         <div className="activity-head">
-          <strong>{a.type === 'meeting' ? a.subject : a.type === 'call' ? `${a.direction === 'inbound' ? 'Incoming' : 'Outgoing'} call` : 'Note'}</strong>
+          <strong>{a.type === 'meeting' ? a.subject : a.type === 'call' ? `${a.direction === 'inbound' ? 'Incoming' : 'Outgoing'} call`
+            : a.type === 'whatsapp' ? (a.direction === 'inbound' ? 'WhatsApp from them' : 'WhatsApp message') : a.type === 'linkedin' ? (a.direction === 'inbound' ? 'LinkedIn: from them' : 'LinkedIn outreach') : 'Note'}</strong>
           {a.type === 'call' && a.outcome && <Badge tone={OUTCOME_TONE[a.outcome] ?? 'neutral'}>{CALL_OUTCOME[a.outcome] ?? a.outcome}</Badge>}
+          {(a.type === 'whatsapp' || a.type === 'linkedin') && a.outcome && <Badge tone={STATUS_TONE[a.outcome] ?? 'neutral'}>{outcomeLabel(a.type, a.outcome)}</Badge>}
           {future && <Badge tone="info">Upcoming</Badge>}
           {a.linkedFrom && <Badge>{a.linkedFrom.objectType === 'lead' ? `Lead: ${a.linkedFrom.title}` : `Deal: ${a.linkedFrom.title}`}</Badge>}
           {(a.can.edit || a.can.delete) && (

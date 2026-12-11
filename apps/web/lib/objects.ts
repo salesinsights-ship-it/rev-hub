@@ -19,6 +19,8 @@ export const OBJECTS: ObjectUi[] = [
       { key: 'firstName', label: 'First name' }, { key: 'lastName', label: 'Last name' }, { key: 'phone', label: 'Phone' },
       { key: 'whatsappConsent', label: 'WhatsApp consent' }, { key: 'lastActivityAt', label: 'Last activity', kind: 'datetime' },
       { key: 'originalSource', label: 'Original source' }, { key: 'latestSource', label: 'Latest source' }, { key: 'createdAt', label: 'Created', kind: 'datetime' },
+      { key: 'linkedinUrl', label: 'LinkedIn profile' }, { key: 'lastChannel', label: 'Latest channel' }, { key: 'lastDisposition', label: 'Latest outreach status' },
+      { key: 'verifiedAt', label: 'Verified on', kind: 'datetime' },
     ],
     title: (r) => [r.firstName, r.lastName].filter(Boolean).join(' ') || String(r.email ?? 'Unnamed contact'),
     filters: ['ownerId', 'designation', 'lifecycleStage', 'leadStatus'],
@@ -78,7 +80,7 @@ export const bySlug = (slug: string) => OBJECTS.find((o) => o.slug === slug);
 export const byKey = (key: string) => OBJECTS.find((o) => o.key === key);
 
 export const LEAD_STATUS: Record<string, string> = { new: 'New', attempting: 'Attempting', connected: 'Connected', qualified: 'Qualified', disqualified: 'Disqualified' };
-export const CONTACT_DISPOSITIONS = ['New', 'Open', 'In progress', 'Connected', 'Qualified', 'Disqualified', 'Do not contact'] as const;
+export const CONTACT_DISPOSITIONS = ['New', 'Open', 'In progress', 'Connected', 'Qualified', 'Disqualified', 'Do not contact', 'Attempting', 'Interested', 'Not interested', 'Call back later', 'Wrong contact'] as const;
 
 export function money(amount: unknown, currency = 'INR') {
   if (amount === null || amount === undefined || amount === '') return '';

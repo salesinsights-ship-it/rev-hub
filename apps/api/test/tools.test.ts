@@ -82,7 +82,8 @@ describe('import', () => {
     ].join('\n');
     r = await api().post('/api/imports').set(as(ADMIN)).send({ objectType: 'contacts', fileName: 'principals.csv', csv: people, mapping: { 'First name': 'firstName', 'Last name': 'lastName', Email: 'email', Mobile: 'mobile', Designation: 'designation', 'School branch': 'primaryBranchId', Owner: 'ownerId' } }).expect(201);
     done = await waitForImport(r.body.id);
-    expect(done).toMatchObject({ status: 'done', rowsCreated: 2, rowsFailed: 3 });
+    // One row repeats an earlier email: a duplicate, counted apart from the two rows that failed.
+    expect(done).toMatchObject({ status: 'done', rowsCreated: 2, rowsFailed: 2, rowsDuplicate: 1 });
     expect(done.errors.map((e: { rowNo: number }) => e.rowNo)).toEqual([4, 5, 6]);
     const list = await api().get('/api/records/contacts?q=asha').set(as(ADMIN)).expect(200);
     expect(list.body.rows[0]).toMatchObject({ mobile: '+919845012345', ownerId: U.rep1, originalSource: 'Import', originalSourceDetail: 'principals.csv' });

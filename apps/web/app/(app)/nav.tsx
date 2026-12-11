@@ -25,11 +25,11 @@ const LATER: [string, IconName][] = [['Segments', 'pipeline']];
 const TITLES: [string, string][] = [
   ['/tasks', 'Tasks'], ['/deals/board', 'Deal board'], ['/deals/forecast', 'Forecast'], ['/records/contacts', 'Contacts'],
   ['/records/school-branches', 'School branches'], ['/records/school-groups', 'School groups'], ['/records/leads', 'Leads'],
-  ['/records/deals', 'Deals'], ['/reports', 'Reports'], ['/import', 'Import'], ['/email/sent', 'Sent emails'],
+  ['/records/deals', 'Deals'], ['/reports', 'Reports'], ['/data-quality', 'Data quality'], ['/import', 'Import'], ['/email/sent', 'Sent emails'],
   ['/email/templates', 'Email templates'], ['/email/send', 'Send email'], ['/change-password', 'Change password'],
   ...SETTINGS.map(([h, l]) => [h, l] as [string, string]),
 ];
-const SECTION: [string, string][] = [['/records', 'CRM'], ['/deals', 'CRM'], ['/tasks', 'Workspace'], ['/reports', 'Insights'], ['/email', 'Outreach'], ['/import', 'Outreach'], ['/settings', 'Settings']];
+const SECTION: [string, string][] = [['/records', 'CRM'], ['/deals', 'CRM'], ['/tasks', 'Workspace'], ['/reports', 'Insights'], ['/data-quality', 'Insights'], ['/email', 'Outreach'], ['/import', 'Outreach'], ['/settings', 'Settings']];
 const pageTitle = (path: string) => (path === '/' ? 'Home' : TITLES.find(([h]) => path.startsWith(h))?.[1] ?? 'Rev Hub');
 const sectionOf = (path: string) => (path === '/' ? 'Workspace' : SECTION.find(([h]) => path.startsWith(h))?.[1] ?? 'Rev Hub');
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
@@ -102,7 +102,7 @@ export function AppShell({ isAdmin, name, role, canImport, children }: { isAdmin
     { id: 'work', label: 'Workspace', items: [['/', 'Home', 'home'], ['/tasks', 'Tasks', 'tasks']] },
     { id: 'crm', label: 'CRM', items: [['/records/contacts', 'Contacts', 'contact'], ['/records/leads', 'Leads', 'lead'], ['/deals/board', 'Deals', 'deal'], ['/deals/forecast', 'Forecast', 'pipeline']] },
     { id: 'schools', label: 'Schools', collapsible: true, items: [['/records/school-branches', 'School branches', 'branch'], ['/records/school-groups', 'School groups', 'group']] },
-    { id: 'insights', label: 'Insights', items: [['/reports', 'Reports', 'board']] },
+    { id: 'insights', label: 'Insights', items: [['/reports', 'Reports', 'board'], ['/data-quality', 'Data quality', 'badge']] },
     { id: 'outreach', label: 'Outreach', collapsible: true, items: [['/email/sent', 'Sent emails', 'mail'], ['/email/templates', 'Email templates', 'edit'], ...(canImport ? [['/import', 'Import', 'upload'] as Item] : [])] },
     ...(isAdmin ? [{ id: 'settings', label: 'Settings', collapsible: true, items: SETTINGS }] : []),
   ];

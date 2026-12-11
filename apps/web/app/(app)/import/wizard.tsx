@@ -7,8 +7,10 @@ import { Icon } from '@/components/icons';
 import { Alert, Badge, Button, ButtonLink, Card, PageHeader } from '@/components/ui';
 
 interface Preview { headers: string[]; sample: string[][]; fields: { name: string; label: string }[]; matchOn: string[]; suggest: Record<string, string> }
-interface Status { id: string; status: string; fileName: string; rowsTotal: number; rowsCreated: number; rowsUpdated: number; rowsFailed: number; errors: { rowNo: number; errors: string[] }[] }
-interface Past { id: string; fileName: string; objectType: string; status: string; rowsTotal: number; rowsCreated: number; rowsUpdated: number; rowsFailed: number; createdAt: string }
+interface Status { id: string; status: string; fileName: string; rowsTotal: number; rowsCreated: number; rowsUpdated: number; rowsFailed: number; rowsDuplicate: number; errors: { rowNo: number; errors: string[]; kind?: 'failed' | 'duplicate' }[] }
+interface Past { id: string; fileName: string; objectType: string; status: string; rowsTotal: number; rowsCreated: number; rowsUpdated: number; rowsFailed: number; rowsDuplicate?: number; createdAt: string }
+interface DupCheck { checked: number; duplicates: number; existing: number; inFile: number; samples: { rowNo: number; reason: string }[] }
+const SOURCES = ['Import', 'Scraped', 'Web form', 'Webinar', 'Referral', 'Event', 'Cold outreach', 'Partner', 'Other'];
 
 // The largest file the server accepts. 25 MB on a server of our own; on Vercel each request is capped at 4.5 MB, so
 // NEXT_PUBLIC_IMPORT_MAX_MB is set to 4 there (docs/vercel.md). Larger files have to be split.
@@ -29,6 +31,9 @@ export function ImportWizard() {
   const [error, setError] = useState('');
   const [over, setOver] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [source, setSource] = useState('Import');
+  const [dups, setDups] = useState<DupCheck | null>(null);
+  const [checking, setChecking] = useState(false);
   const o = bySlug(slug)!;
 
   useEffect(() => { api<Past[]>('GET', '/imports').then(setPast).catch(() => {}); }, [status?.status]);
@@ -57,15 +62,21 @@ export function ImportWizard() {
     if (!file) return;
     setError(''); setStarting(true);
     try {
-      const r = await api<{ id: string }>('POST', '/imports', { objectType: slug, fileName: file.name, csv: file.text, mapping, mode, matchOn: mode === 'create' ? undefined : matchOn });
+      const r = await api<{ id: string }>('POST', '/imports', { objectType: slug, fileName: file.name, csv: file.text, mapping, mode, matchOn: mode === 'create' ? undefined : matchOn, originalSource: source });
       setStatus(await api<Status>('GET', `/imports/${r.id}`));
     } catch (e) { setError(e instanceof ApiError ? e.message : 'Something went wrong'); } finally { setStarting(false); }
   }
 
   const running = status && (status.status === 'pending' || status.status === 'running');
   const step = status ? 3 : preview ? 2 : 1;
-  const processed = status ? status.rowsCreated + status.rowsUpdated + status.rowsFailed : 0;
-  const reset = () => { setStatus(null); setFile(null); setPreview(null); };
+  const processed = status ? status.rowsCreated + status.rowsUpdated + status.rowsFailed + (status.rowsDuplicate ?? 0) : 0;
+  const reset = () => { setStatus(null); setFile(null); setPreview(null); setDups(null); };
+  async function checkDuplicates() {
+    if (!file) return;
+    setChecking(true); setError('');
+    try { setDups(await api<DupCheck>('POST', '/quality/import-check', { objectType: slug, csv: file.text, mapping })); }
+    catch (e) { setError((e as Error).message); } finally { setChecking(false); }
+  }
   return (
     <>
       <PageHeader title="Import" description="Bring records in from a CSV file (save Excel or Google Sheets as CSV). Linked records can be given by name: the school branch as “School, Branch”, the owner as their email, and the pipeline and stage by name." />
@@ -132,7 +143,21 @@ export function ImportWizard() {
                 </label>
               )}
             </div>
-            <p className="muted small">New records get Original source “Import” and the file name, unless your file has those columns.</p>
+            <label className="field w-select"><span>Where did this data come from?</span>
+              <select className="input" value={source} onChange={(e) => setSource(e.target.value)}>
+                {SOURCES.map((x) => <option key={x} value={x}>{x === 'Scraped' ? 'Scraped (web or data provider)' : x}</option>)}
+              </select>
+            </label>
+            <p className="muted small">New records get this as their Original source and the file name as its detail, unless your file has those columns. It never changes afterwards.</p>
+            {slug === 'contacts' && (
+              <div className="dup-check">
+                <Button size="sm" icon="search" loading={checking} onClick={checkDuplicates}>Check for duplicates first</Button>
+                {dups && (dups.duplicates === 0
+                  ? <span className="small"><Badge tone="success">No duplicates</Badge> in {dups.checked.toLocaleString('en-IN')} rows</span>
+                  : <span className="small"><Badge tone="warning">{dups.duplicates.toLocaleString('en-IN')} duplicate{dups.duplicates === 1 ? '' : 's'}</Badge> {dups.existing.toLocaleString('en-IN')} already in the CRM, {dups.inFile.toLocaleString('en-IN')} repeated in the file. They will be skipped and listed, not imported.</span>)}
+              </div>
+            )}
+            {dups && dups.samples.length > 0 && <ul className="dup-samples small">{dups.samples.slice(0, 5).map((x) => <li key={x.rowNo}>Row {x.rowNo}: {x.reason}</li>)}</ul>}
             {error && <Alert>{error}</Alert>}
             <div className="form-actions">
               <Button variant="primary" icon="upload" loading={starting} onClick={start} disabled={!Object.values(mapping).some(Boolean)}>Import {Object.values(mapping).filter(Boolean).length} columns</Button>
@@ -150,14 +175,15 @@ export function ImportWizard() {
               <span><strong>{status.rowsTotal.toLocaleString('en-IN')}</strong>rows in file</span>
               <span><strong>{status.rowsCreated.toLocaleString('en-IN')}</strong>created</span>
               <span><strong>{status.rowsUpdated.toLocaleString('en-IN')}</strong>updated</span>
-              <span><strong className={status.rowsFailed ? 'error' : undefined}>{status.rowsFailed.toLocaleString('en-IN')}</strong>with problems</span>
+              <span><strong className={status.rowsDuplicate ? 'warn-text' : undefined}>{(status.rowsDuplicate ?? 0).toLocaleString('en-IN')}</strong>duplicates skipped</span>
+              <span><strong className={status.rowsFailed ? 'error' : undefined}>{status.rowsFailed.toLocaleString('en-IN')}</strong>failed</span>
             </div>
             {status.errors.length > 0 && (
               <>
-                <div className="table-wrap"><table><thead><tr><th>Row</th><th>Problem</th></tr></thead><tbody>
-                  {status.errors.slice(0, 20).map((e) => <tr key={e.rowNo}><td>{e.rowNo}</td><td className="wrap">{e.errors.join('; ')}</td></tr>)}
+                <div className="table-wrap"><table><thead><tr><th>Row</th><th>Status</th><th>Problem</th></tr></thead><tbody>
+                  {status.errors.slice(0, 20).map((e) => <tr key={e.rowNo}><td>{e.rowNo}</td><td><Badge tone={e.kind === 'duplicate' ? 'warning' : 'danger'}>{e.kind === 'duplicate' ? 'Duplicate' : 'Failed'}</Badge></td><td className="wrap">{e.errors.join('; ')}</td></tr>)}
                 </tbody></table></div>
-                <div><ButtonLink href={`/api/imports/${status.id}/errors.csv`} icon="download" download>Download all problems</ButtonLink></div>
+                <div><ButtonLink href={`/api/imports/${status.id}/errors.csv`} icon="download" download>Download the error report</ButtonLink></div>
               </>
             )}
             {!running && <div className="form-actions"><ButtonLink variant="primary" href={`/records/${slug}`}>Open {o.plural.toLowerCase()}</ButtonLink><Button onClick={reset}>Import another file</Button></div>}
@@ -167,11 +193,12 @@ export function ImportWizard() {
 
       {past.length > 0 && (
         <Card flush title="Your recent imports">
-          <div className="table-wrap"><table><thead><tr><th>File</th><th>Type</th><th>Status</th><th className="num">Created</th><th className="num">Updated</th><th className="num">Problems</th><th>When</th></tr></thead><tbody>
+          <div className="table-wrap"><table><thead><tr><th>File</th><th>Type</th><th>Status</th><th className="num">Created</th><th className="num">Updated</th><th className="num">Duplicates</th><th className="num">Failed</th><th>When</th></tr></thead><tbody>
             {past.map((p) => (
               <tr key={p.id}><td><strong>{p.fileName}</strong></td><td>{OBJECTS.find((x) => x.key === p.objectType)?.plural}</td>
-                <td><Badge tone={p.status === 'done' ? 'success' : p.status === 'failed' ? 'danger' : 'info'}>{p.status === 'done' ? 'Done' : p.status === 'failed' ? 'Stopped' : 'Running'}</Badge></td>
+                <td><Badge tone={p.status === 'done' ? 'success' : p.status === 'failed' ? 'danger' : 'info'}>{p.status === 'done' ? 'Successful' : p.status === 'failed' ? 'Failed' : p.status === 'pending' ? 'Pending' : 'Running'}</Badge></td>
                 <td className="num">{p.rowsCreated.toLocaleString('en-IN')}</td><td className="num">{p.rowsUpdated.toLocaleString('en-IN')}</td>
+                <td className="num">{(p.rowsDuplicate ?? 0).toLocaleString('en-IN')}</td>
                 <td className="num">{p.rowsFailed ? <a href={`/api/imports/${p.id}/errors.csv`} download>{p.rowsFailed.toLocaleString('en-IN')}</a> : 0}</td><td className="muted">{when(p.createdAt, true)}</td></tr>
             ))}
           </tbody></table></div>

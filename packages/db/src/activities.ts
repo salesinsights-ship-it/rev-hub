@@ -14,12 +14,17 @@ import { activities, activityLinks, associations, contacts, deals, leads, outbox
 import type { TenantDb } from './tenant';
 import { writeAudit } from './users';
 
-export const ACTIVITY_TYPES = ['note', 'call', 'meeting'] as const;
+export const ACTIVITY_TYPES = ['note', 'call', 'meeting', 'whatsapp', 'linkedin'] as const;
 export type ActivityType = (typeof ACTIVITY_TYPES)[number];
 /** What the timeline shows: the types people log by hand, plus emails Rev Hub sent or received (read-only). */
 export const TIMELINE_TYPES = [...ACTIVITY_TYPES, 'email'] as const;
 export type TimelineType = (typeof TIMELINE_TYPES)[number];
 export const CALL_OUTCOMES = ['connected', 'no_answer', 'busy', 'left_voicemail', 'wrong_number', 'call_back_later'] as const;
+/** WhatsApp dispositions. Sent through click-to-chat (no paid API), so the rep records what happened. */
+export const WHATSAPP_OUTCOMES = ['sent', 'delivered', 'read', 'replied_interested', 'replied_not_interested', 'no_response', 'wrong_number', 'opted_out'] as const;
+/** LinkedIn dispositions. Recorded by hand: no automated LinkedIn messaging or scraping. */
+export const LINKEDIN_OUTCOMES = ['connection_sent', 'connected', 'message_sent', 'replied_interested', 'replied_not_interested', 'no_response', 'profile_not_found'] as const;
+const OUTCOMES: Partial<Record<ActivityType, readonly string[]>> = { call: CALL_OUTCOMES, whatsapp: WHATSAPP_OUTCOMES, linkedin: LINKEDIN_OUTCOMES };
 export const ACTIVITY_RECORD_TYPES = ['contact', 'lead', 'deal', 'school_branch', 'school_group'] as const;
 const MAX_MINUTES = 24 * 60;
 const MAX_BODY = 20_000;
@@ -75,7 +80,7 @@ function checkInput(type: ActivityType, input: ActivityInput, creating: boolean,
       const d = new Date(String(input.occurredAt));
       if (Number.isNaN(d.getTime())) throw invalid('When it happened is not a valid date and time');
       // Meetings can be logged ahead of time; notes and calls are things that already happened (a few minutes' clock drift is fine).
-      if (type !== 'meeting' && d.getTime() > Date.now() + 10 * 60_000) throw invalid(`A ${type} cannot be in the future`);
+      if (type !== 'meeting' && d.getTime() > Date.now() + 10 * 60_000) throw invalid(`${type === 'whatsapp' ? 'A WhatsApp message' : type === 'linkedin' ? 'A LinkedIn interaction' : `A ${type}`} cannot be in the future`);
       if (d.getFullYear() < 2000 || d.getTime() > Date.now() + 366 * 86_400_000) throw invalid('When it happened is too far from today');
       set.occurredAt = d;
     }
@@ -91,14 +96,15 @@ function checkInput(type: ActivityType, input: ActivityInput, creating: boolean,
       }
     }
   }
-  if (type === 'call') {
+  if (type === 'call' || type === 'whatsapp' || type === 'linkedin') {
+    const what = type === 'call' ? 'A call' : type === 'whatsapp' ? 'A WhatsApp message' : 'A LinkedIn interaction';
     if (has('direction')) {
       const d = input.direction ?? 'outbound';
-      if (d !== 'inbound' && d !== 'outbound') throw invalid('A call is either outgoing or incoming');
+      if (d !== 'inbound' && d !== 'outbound') throw invalid(`${what} is either outgoing or incoming`);
       set.direction = d;
     }
     if (has('outcome')) {
-      if (!CALL_OUTCOMES.includes(input.outcome as never)) throw invalid('Choose how the call went');
+      if (!OUTCOMES[type]!.includes(input.outcome as never)) throw invalid(type === 'call' ? 'Choose how the call went' : `Choose the ${type === 'whatsapp' ? 'WhatsApp' : 'LinkedIn'} status`);
       set.outcome = input.outcome;
     }
   }
@@ -175,7 +181,7 @@ export async function listActivities(t: TenantDb, actor: Actor, opts: { objectTy
 }
 
 export async function createActivity(t: TenantDb, actor: Actor, input: ActivityInput) {
-  if (!ACTIVITY_TYPES.includes(input?.type as never)) throw invalid('Choose a note, a call or a meeting');
+  if (!ACTIVITY_TYPES.includes(input?.type as never)) throw invalid('Choose a note, a call, a meeting, WhatsApp or LinkedIn');
   const type = input.type as ActivityType;
   const key = await visibleRecord(t, actor, input.objectType, input.recordId);
   if (!(await canLog(t, actor))) throw forbidden('Your role cannot log activities');
@@ -196,7 +202,18 @@ export async function createActivity(t: TenantDb, actor: Actor, input: ActivityI
       for (const a of ds) touchIds.push(a.toId);
     }
     if (touchIds.length) {
-      await tx.update(contacts, { lastActivityAt: sql`greatest(coalesce(${contacts.lastActivityAt}, ${occurredAt}), ${occurredAt})` }, inArray(contacts.id, [...new Set(touchIds)]));
+      // The latest interaction: its channel and disposition move only when this entry is the newest one.
+      const channel = type === 'note' ? null : type;
+      const disposition = (set.outcome as string | undefined) ?? (type === 'meeting' ? 'held' : null);
+      const newest = sql`${occurredAt} >= coalesce(${contacts.lastActivityAt}, to_timestamp(0))`;
+      await tx.update(contacts, {
+        lastActivityAt: sql`greatest(coalesce(${contacts.lastActivityAt}, ${occurredAt}), ${occurredAt})`,
+        ...(channel ? {
+          lastChannel: sql`CASE WHEN ${newest} THEN ${channel} ELSE ${contacts.lastChannel} END`,
+          lastDisposition: sql`CASE WHEN ${newest} THEN ${disposition} ELSE ${contacts.lastDisposition} END`,
+        } : {}),
+        ...(type === 'whatsapp' && set.outcome === 'opted_out' ? { whatsappConsent: 'opted_out' } : {}),
+      } as never, inArray(contacts.id, [...new Set(touchIds)]));
     }
     await tx.insert(outboxEvents, {
       type: 'activity.logged',
