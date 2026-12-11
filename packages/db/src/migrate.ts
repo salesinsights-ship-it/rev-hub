@@ -4,6 +4,16 @@ import { join } from 'node:path';
 import { Client } from 'pg';
 
 /**
+ * Files that were changed after some databases had already run them, with the checksums of the earlier text that
+ * are still accepted. 0007 gained one `ADD COLUMN IF NOT EXISTS deleted_at` line (for databases whose
+ * deal_line_items table predates that column); a database that ran the first text already has the column, so both
+ * versions leave the same tables. Do not add to this list: change the schema with a new file instead.
+ */
+const EARLIER_VERSIONS: Record<string, string[]> = {
+  '0007_crm_enhancements.sql': ['41604183c1ac9f5fe5171ac4be1bd32c55692152641e2276321aafc633850859'],
+};
+
+/**
  * Applies migrations/NNNN_name.sql in order, once each, recording them in schema_migrations.
  * PostgreSQL can undo table changes, so each file runs inside one transaction: it either applies
  * completely or not at all. A lock stops two copies of the migrator running at the same time.
@@ -27,7 +37,7 @@ export async function migrate(url: string, dir = join(__dirname, '..', 'migratio
       const body = readFileSync(join(dir, f), 'utf8').replace(/\r\n/g, '\n');
       const sum = createHash('sha256').update(body).digest('hex');
       if (done.has(f)) {
-        if (done.get(f) !== sum) throw new Error(`Migration ${f} was changed after it ran. Add a new file instead.`);
+        if (done.get(f) !== sum && !(EARLIER_VERSIONS[f] ?? []).includes(done.get(f)!)) throw new Error(`Migration ${f} was changed after it ran. Add a new file instead.`);
         continue;
       }
       log(`applying ${f}`);
