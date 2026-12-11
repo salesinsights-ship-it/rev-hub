@@ -137,13 +137,13 @@ await check('7. Schedule and complete a follow-up', async () => {
 await check('8. Filter, sort and paginate records', async () => {
   await p.goto(`${BASE}/records/contacts`);
   await p.locator('tbody a.row-title').first().waitFor();
-  await p.getByLabel('Designation').selectOption('Principal');
+  await p.getByLabel('Designation', { exact: true }).selectOption('Principal');
   await p.waitForURL(/designation=Principal/);
   await p.waitForFunction(() => [...document.querySelectorAll('tbody tr td:nth-child(5)')].length > 0 && [...document.querySelectorAll('tbody tr td:nth-child(5)')].every((td) => td.textContent === 'Principal'), null, { timeout: 8000 });
   await p.locator('tbody tr').first().waitFor();
   const designations = await p.locator('tbody tr td:nth-child(5)').allInnerTexts();
   if (!designations.length || designations.some((d) => d !== 'Principal')) throw new Error('filter not applied');
-  await p.getByRole('button', { name: 'Email' }).click();
+  await p.getByRole('button', { name: 'Email', exact: true }).click();
   await p.waitForURL(/sort=email&dir=asc/);
   const before = await p.locator('.table-foot span').first().innerText();
   await p.getByRole('button', { name: 'Next', exact: true }).click();

@@ -151,7 +151,7 @@ export function InlineCell({
             type="checkbox"
             checked={checked}
             disabled={saving}
-            aria-label={customField.label}
+            aria-label={`${customField.label} for ${o.title(row)}`}
             onChange={(e) => commit(e.target.checked)}
           />
           <span>{checked ? 'Yes' : 'No'}</span>
@@ -298,7 +298,7 @@ export function InlineCell({
       <button
         type="button"
         className="inline-edit-btn"
-        aria-label={`Edit ${customField?.label ?? col?.label}`}
+        aria-label={`Edit ${customField?.label ?? col?.label} for ${o.title(row)}`}
         title={`Edit ${customField?.label ?? col?.label}`}
         onClick={(e) => { e.stopPropagation(); startEdit(); }}
       >
