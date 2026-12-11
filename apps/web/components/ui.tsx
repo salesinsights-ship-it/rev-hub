@@ -1,12 +1,14 @@
 'use client';
 // Shared building blocks for every screen: buttons, badges, page headers, dialogs, toasts,
 // confirmations, empty and loading states. Styles live in app/globals.css under "Components".
+import { AnimatePresence, motion } from 'framer-motion';
 import Link from 'next/link';
 import {
   createContext, useCallback, useContext, useEffect, useId, useRef, useState,
   type ButtonHTMLAttributes, type ReactNode,
 } from 'react';
 import { Icon, type IconName } from './icons';
+import { SURAASA_EASE, SURAASA_SPRING } from './motion';
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger';
 type Size = 'sm' | 'md';
@@ -135,22 +137,38 @@ export function Dialog({ title, description, onClose, children, side, wide }: { 
     return () => { el.removeEventListener('keydown', onKey); document.body.classList.remove('no-scroll'); before?.focus?.(); };
   }, []);
   return (
-    <div className={cls('overlay', side && 'overlay-side')} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div ref={ref} className={cls('dialog', side && 'dialog-side', wide && 'dialog-wide')} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
+    <motion.div
+      className={cls('overlay', side && 'overlay-side')}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.14 }}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <motion.div
+        ref={ref}
+        className={cls('dialog', side && 'dialog-side', wide && 'dialog-wide')}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        initial={side ? { x: 28, opacity: 0.7 } : { y: 10, scale: 0.98, opacity: 0 }}
+        animate={side ? { x: 0, opacity: 1 } : { y: 0, scale: 1, opacity: 1 }}
+        transition={SURAASA_SPRING}
+      >
         <div className="dialog-head">
           <div><h2 id={titleId}>{title}</h2>{description && <p className="page-description">{description}</p>}</div>
           <IconButton icon="x" label="Close" onClick={onClose} />
         </div>
         <div className="dialog-body">{children}</div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }
 
 // ---------------------------------------------------------------------------
 // Toasts and confirmations, shared through one provider in the app layout.
 // ---------------------------------------------------------------------------
-interface Toast { id: number; tone: 'success' | 'danger' | 'info'; text: string }
+interface Toast { id: number; tone: 'success' | 'danger' | 'warning' | 'info'; text: string }
 interface ConfirmAsk { title: string; body?: ReactNode; confirm: string; danger?: boolean; resolve: (ok: boolean) => void }
 interface Feedback { toast: (text: string, tone?: Toast['tone']) => void; confirm: (o: Omit<ConfirmAsk, 'resolve'>) => Promise<boolean> }
 const Ctx = createContext<Feedback>({ toast: () => {}, confirm: async () => false });
@@ -169,13 +187,24 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
     <Ctx.Provider value={{ toast, confirm }}>
       {children}
       <div className="toasts" aria-live="polite" aria-atomic="false">
-        {toasts.map((t) => (
-          <div key={t.id} className={`toast toast-${t.tone}`} role={t.tone === 'danger' ? 'alert' : 'status'}>
-            <Icon name={t.tone === 'danger' ? 'alert' : t.tone === 'info' ? 'info' : 'check'} />
-            <span>{t.text}</span>
-            <IconButton icon="x" size="sm" label="Dismiss" onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))} />
-          </div>
-        ))}
+        <AnimatePresence initial={false}>
+          {toasts.map((t) => (
+            <motion.div
+              key={t.id}
+              layout
+              initial={{ opacity: 0, y: 12, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.96 }}
+              transition={{ duration: 0.18, ease: SURAASA_EASE }}
+              className={`toast toast-${t.tone}`}
+              role={t.tone === 'danger' ? 'alert' : 'status'}
+            >
+              <Icon name={t.tone === 'danger' || t.tone === 'warning' ? 'alert' : t.tone === 'info' ? 'info' : 'check'} />
+              <span>{t.text}</span>
+              <IconButton icon="x" size="sm" label="Dismiss" onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))} />
+            </motion.div>
+          ))}
+        </AnimatePresence>
       </div>
       {ask && (
         <Dialog title={ask.title} onClose={() => close(false)}>

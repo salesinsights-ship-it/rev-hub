@@ -4,7 +4,9 @@ import {
   AdvancedFilterBuilder, FilterSummaryChips, QuickFilterStrip, countFilterConditions, encodeAdvancedFilter,
   type FilterGroup,
 } from '@/components/advanced-filter-builder';
+import { Icon } from '@/components/icons';
 import { useFilterFields, useLookups } from '@/components/lookups';
+import { AnimatedBar, CountUp, StaggerGrid, StaggerItem } from '@/components/motion';
 import { Alert, Badge, Button, ButtonLink, Card, EmptyState, PageHeader, Skeleton, toneFor } from '@/components/ui';
 import { api, qs } from '@/lib/client';
 import { money } from '@/lib/objects';
@@ -90,7 +92,7 @@ export default function DealForecastPage() {
         }
       />
 
-      <div className="card card-flush" style={{ marginBottom: 12 }}>
+      <div className="card card-flush mb-3">
         <QuickFilterStrip moduleKey="deal" value={advFilter} onChange={setAdvFilter} />
         {filterFields && <FilterSummaryChips fields={filterFields} value={advFilter} onChange={setAdvFilter} />}
       </div>
@@ -119,30 +121,38 @@ export default function DealForecastPage() {
 
       {data && s && s.dealCount > 0 && (
         <>
-          <div className="stat-row">
-            <div className="stat">
-              <span className="label">Open pipeline</span>
-              <span className="value">{money(s.openAmountInr) || '₹0'}</span>
-              <span className="sub">{s.openCount} open deal{s.openCount === 1 ? '' : 's'}</span>
-            </div>
-            <div className="stat">
-              <span className="label">Weighted forecast</span>
-              <span className="value">{money(s.weightedForecastInr) || '₹0'}</span>
-              <span className="sub">Sum of amount × stage probability</span>
-            </div>
-            <div className="stat">
-              <span className="label">Closed won</span>
-              <span className="value">{money(s.wonAmountInr) || '₹0'}</span>
-              <span className="sub">{s.wonCount} won · {s.lostCount} lost ({money(s.lostAmountInr) || '₹0'})</span>
-            </div>
-            <div className="stat">
-              <span className="label">Forecast completeness</span>
-              <span className={`value${s.missingAmountCount || s.missingCloseDateCount ? ' alert' : ''}`}>
-                {s.missingAmountCount + s.missingCloseDateCount === 0 ? 'Complete' : `${s.missingAmountCount + s.missingCloseDateCount} gaps`}
-              </span>
-              <span className="sub">{s.missingAmountCount} without amount · {s.missingCloseDateCount} open without close date</span>
-            </div>
-          </div>
+          <StaggerGrid className="stat-row">
+            <StaggerItem>
+              <div className="stat">
+                <div className="stat-top"><span className="label">Open pipeline</span><span className="stat-icon" aria-hidden><Icon name="deal" size={14} /></span></div>
+                <span className="value"><CountUp value={s.openAmountInr} format={(n) => money(n) || '₹0'} /></span>
+                <span className="sub">{s.openCount} open deal{s.openCount === 1 ? '' : 's'}</span>
+              </div>
+            </StaggerItem>
+            <StaggerItem>
+              <div className="stat">
+                <div className="stat-top"><span className="label">Weighted forecast</span><span className="stat-icon" aria-hidden><Icon name="pipeline" size={14} /></span></div>
+                <span className="value"><CountUp value={s.weightedForecastInr} format={(n) => money(n) || '₹0'} /></span>
+                <span className="sub">Sum of amount × stage probability</span>
+              </div>
+            </StaggerItem>
+            <StaggerItem>
+              <div className="stat">
+                <div className="stat-top"><span className="label">Closed won</span><span className="stat-icon" aria-hidden><Icon name="check" size={14} /></span></div>
+                <span className="value"><CountUp value={s.wonAmountInr} format={(n) => money(n) || '₹0'} /></span>
+                <span className="sub">{s.wonCount} won · {s.lostCount} lost ({money(s.lostAmountInr) || '₹0'})</span>
+              </div>
+            </StaggerItem>
+            <StaggerItem>
+              <div className="stat">
+                <div className="stat-top"><span className="label">Forecast completeness</span><span className="stat-icon" aria-hidden><Icon name="info" size={14} /></span></div>
+                <span className={`value${s.missingAmountCount || s.missingCloseDateCount ? ' alert' : ''}`}>
+                  {s.missingAmountCount + s.missingCloseDateCount === 0 ? 'Complete' : `${s.missingAmountCount + s.missingCloseDateCount} gaps`}
+                </span>
+                <span className="sub">{s.missingAmountCount} without amount · {s.missingCloseDateCount} open without close date</span>
+              </div>
+            </StaggerItem>
+          </StaggerGrid>
 
           <div className="home-grid">
             <Card title={`By expected close ${period}`}>
@@ -164,7 +174,7 @@ export default function DealForecastPage() {
                         <tr key={r.key}>
                           <td>
                             <strong>{r.label}</strong>
-                            <div className="fc-bar"><span style={{ width: `${pct}%` }} /></div>
+                            <div className="fc-bar"><AnimatedBar percent={pct} /></div>
                           </td>
                           <td className="num">{r.openCount}</td>
                           <td className="num">{money(r.openAmountInr) || '₹0'}</td>

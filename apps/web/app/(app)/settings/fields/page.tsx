@@ -126,7 +126,7 @@ export default function CustomFieldsSettings() {
             </button>
           </div>
           {archivedAll.length > 0 && (
-            <button type="button" className="link-btn small" style={{ marginLeft: 'auto' }} onClick={() => setShowArchived((v) => !v)}>
+            <button type="button" className="link-btn small ml-auto" onClick={() => setShowArchived((v) => !v)}>
               {showArchived ? 'Hide hidden properties' : `Show ${archivedAll.length} hidden`}
             </button>
           )}

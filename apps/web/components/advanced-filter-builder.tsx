@@ -471,7 +471,7 @@ function GroupEditor({
   return (
     <div className={`af-group${depth > 1 ? ' nested' : ''}`}>
       <div className="af-group-head">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div className="row">
           <span className="af-logic-badge">{depth === 1 ? 'Match records satisfying' : 'Nested group'}</span>
           <div className="segmented" role="group" aria-label="Condition match logic">
             <button type="button" aria-pressed={group.op === 'and'} onClick={() => onChange({ ...group, op: 'and' })}>ALL (AND)</button>
@@ -673,11 +673,11 @@ export function AdvancedFilterBuilder({
 
             {error && <p className="af-error" role="alert">{error}</p>}
 
-            <div className="form-actions" style={{ justifyContent: 'space-between' }}>
+            <div className="form-actions flex-between">
               <Button type="button" variant="ghost" onClick={() => { setDraft({ op: 'and', conditions: [] }); setError(''); }}>
                 Clear all
               </Button>
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div className="row">
                 <Button type="button" onClick={() => setOpen(false)}>Cancel</Button>
                 <Button type="button" variant="primary" icon="check" onClick={applyDraft}>Apply filters</Button>
               </div>

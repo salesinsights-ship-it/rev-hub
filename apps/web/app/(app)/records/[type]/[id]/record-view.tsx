@@ -274,7 +274,7 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
           <div className="segmented timeline-filter" role="group" aria-label="Show in timeline">
             {FILTERS.map(([k, label]) => <button key={k} type="button" aria-pressed={filter === k} onClick={() => setFilter(k)}>{label}</button>)}
           </div>
-          <div className="toolbar" style={{ marginTop: 8, marginBottom: 8 }}>
+          <div className="toolbar my-2">
             <input
               className="input compact grow"
               type="search"

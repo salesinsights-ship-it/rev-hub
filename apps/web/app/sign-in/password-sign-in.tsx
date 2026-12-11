@@ -1,5 +1,6 @@
 'use client';
-import { useState } from 'react';
+import { useId, useState } from 'react';
+import { Icon } from '@/components/icons';
 import { authClient } from '@/lib/auth-client';
 import { safeNext } from '@/lib/client';
 
@@ -20,6 +21,10 @@ function explain(error: { status?: number; code?: string; message?: string }): s
 export function PasswordSignIn() {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
+  const [showPwd, setShowPwd] = useState(false);
+  const emailId = useId();
+  const pwdId = useId();
+
   return (
     <form
       className="form"
@@ -35,13 +40,46 @@ export function PasswordSignIn() {
       }}
     >
       {problem && <div className="alert alert-danger" role="alert"><span>{problem}</span></div>}
-      <label className="field"><span>Work email</span>
-        <input className="input" name="email" type="email" autoComplete="username" placeholder="name@suraasa.com" required />
-      </label>
-      <label className="field"><span>Password</span>
-        <input className="input" name="password" type="password" autoComplete="current-password" required />
-      </label>
-      <button type="submit" className="btn btn-primary" disabled={busy} aria-busy={busy || undefined}>{busy ? 'Signing in…' : 'Sign in with email'}</button>
+      <div className="field">
+        <label htmlFor={emailId}>Work email</label>
+        <input
+          id={emailId}
+          className="input"
+          name="email"
+          type="email"
+          autoComplete="username"
+          placeholder="name@suraasa.com"
+          required
+          autoFocus
+        />
+      </div>
+      <div className="field">
+        <label htmlFor={pwdId}>Password</label>
+        <div className="pwd-wrap">
+          <input
+            id={pwdId}
+            className="input"
+            name="password"
+            type={showPwd ? 'text' : 'password'}
+            autoComplete="current-password"
+            placeholder="Enter your password"
+            required
+          />
+          <button
+            type="button"
+            className="pwd-toggle"
+            aria-label={showPwd ? 'Hide password' : 'Show password'}
+            aria-pressed={showPwd}
+            onClick={() => setShowPwd((v) => !v)}
+          >
+            <Icon name={showPwd ? 'eyeOff' : 'eye'} size={15} />
+          </button>
+        </div>
+      </div>
+      <button type="submit" className="btn btn-primary" disabled={busy} aria-busy={busy || undefined}>
+        {busy && <span className="spinner" aria-hidden />}
+        <span>{busy ? 'Signing in…' : 'Sign in with email'}</span>
+      </button>
     </form>
   );
 }

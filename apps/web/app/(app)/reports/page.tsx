@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { isMoney, slugOf, TEMPLATES, type SavedReport } from '@/components/reports/builder';
 import { ReportChart, type ReportResult } from '@/components/reports/chart';
+import { StaggerGrid, StaggerItem } from '@/components/motion';
 import { Alert, Badge, ButtonLink, Card, PageHeader, Skeleton } from '@/components/ui';
 import { api } from '@/lib/client';
 import { OBJECTS } from '@/lib/objects';
@@ -46,7 +47,7 @@ function Section({ title, reports }: { title: string; reports: SavedReport[] }) 
   return (
     <section className="stack-sm" aria-label={title}>
       <h2>{title}</h2>
-      <div className="rp-grid">{reports.map((r) => <ReportCard key={r.id} report={r} />)}</div>
+      <StaggerGrid className="rp-grid">{reports.map((r) => <StaggerItem key={r.id}><ReportCard report={r} /></StaggerItem>)}</StaggerGrid>
     </section>
   );
 }
