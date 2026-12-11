@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { schema } from '@crm/db';
 import { freshDatabase } from '@crm/db/src/test-db';
@@ -17,8 +18,9 @@ const TDC = '00000000-0000-7000-8000-000000000301';
 const TDC_PRODUCT = '00000000-0000-7000-8000-000000000201';
 const S = { new: '00000000-0000-7000-8000-000000030101', qualified: '00000000-0000-7000-8000-000000030102', won: '00000000-0000-7000-8000-000000030106', lost: '00000000-0000-7000-8000-000000030107' };
 
-const U = { lead: 'a0000000-0000-7000-8000-000000000001', rep1: 'a0000000-0000-7000-8000-000000000002', rep2: 'a0000000-0000-7000-8000-000000000003', rep3: 'a0000000-0000-7000-8000-000000000004', mgr: 'a0000000-0000-7000-8000-000000000005', ro: 'a0000000-0000-7000-8000-000000000006', outsider: 'a0000000-0000-7000-8000-000000000007' };
+const U = { lead: 'a0000000-0000-7000-8000-000000000001', rep1: 'a0000000-0000-7000-8000-000000000002', rep2: 'a0000000-0000-7000-8000-000000000003', rep3: 'a0000000-0000-7000-8000-000000000004', mgr: 'a0000000-0000-7000-8000-000000000005', ro: 'a0000000-0000-7000-8000-000000000006', outsider: 'a0000000-0000-7000-8000-000000000007', restricted: 'a0000000-0000-7000-8000-000000000008' };
 const TEAM = 'b0000000-0000-7000-8000-000000000001';
+const RESTRICTED_ROLE = '00000000-0000-7000-8000-000000000407';
 
 const fakeSessions: SessionReader = {
   async read(h) {
@@ -46,6 +48,15 @@ beforeAll(async () => {
   await add(U.rep3, 'rep3', ROLE.rep);
   await add(U.mgr, 'manager', ROLE.manager);
   await add(U.ro, 'readonly', ROLE.readOnly);
+  await env.db.insert(schema.roles).values({ id: RESTRICTED_ROLE, orgId: ORG, name: 'Restricted', isSystem: false });
+  await env.db.insert(schema.rolePermissions).values([
+    'school_group', 'school_branch', 'contact', 'lead',
+  ].map((objectKey) => ({ orgId: ORG, roleId: RESTRICTED_ROLE, objectKey, action: 'view' as const, scope: 'own' as const })));
+  await env.db.insert(schema.rolePermissions).values([
+    'school_group', 'school_branch', 'contact',
+  ].map((objectKey) => ({ orgId: ORG, roleId: RESTRICTED_ROLE, objectKey, action: 'create' as const, scope: 'own' as const })));
+  await env.db.insert(schema.rolePermissions).values({ orgId: ORG, roleId: RESTRICTED_ROLE, objectKey: 'deal', action: 'view', scope: 'team' });
+  await add(U.restricted, 'restricted', RESTRICTED_ROLE);
   await env.db.insert(schema.teams).values({ id: TEAM, orgId: ORG, name: 'North' });
   await env.db.insert(schema.teamMembers).values([U.lead, U.rep1, U.rep2].map((userId) => ({ orgId: ORG, teamId: TEAM, userId })));
   await env.db.insert(schema.organizations).values({ id: OTHER, name: 'Other Org', allowedEmailDomains: ['other.example'], settings: {}, timezone: 'UTC', baseCurrency: 'USD', createdAt: new Date(), updatedAt: new Date() });
@@ -236,12 +247,50 @@ describe('Stage 7: records and role scopes', () => {
     expect((await api().get(`/api/records/school-groups/${group}`).set(as(ANISHA)).expect(200)).body.record.branchCount).toBe(1);
   });
   it('switching off a leaver hands their records to someone else', async () => {
+    const integrationId = '00000000-0000-7000-8000-000000000a01';
+    await env.db.insert(schema.customIntegrations).values({
+      id: integrationId, orgId: ORG, kind: 'webhook_out', name: 'Leaver webhook', status: 'active',
+      config: {}, secretHints: {}, createdBy: U.rep1, updatedBy: U.rep1,
+    });
+    await env.db.insert(schema.integrationJobs).values({
+      orgId: ORG, integrationId, kind: 'webhook.deliver', payload: {}, status: 'pending',
+    });
     const r = await api().post(`/api/users/${U.rep1}/deactivate`).set(as(ANISHA)).send({ reassignTo: U.rep2 }).expect(200);
     expect(r.body.moved).toMatchObject({ contacts: 1, deals: 2, leads: 1 });
+    expect(r.body.integrationsPaused).toBe(1);
+    const [integration] = await env.db.select().from(schema.customIntegrations).where(eq(schema.customIntegrations.id, integrationId));
+    expect(integration.status).toBe('paused');
+    const [job] = await env.db.select().from(schema.integrationJobs).where(eq(schema.integrationJobs.integrationId, integrationId));
+    expect(job.status).toBe('cancelled');
     const c = await api().get(`/api/records/contacts/${rep1Contact}`).set(as(U.rep2)).expect(200);
     expect(c.body.record.ownerId).toBe(U.rep2);
     await api().get('/api/me').set(as(U.rep1)).expect(401);
     await api().post(`/api/users/${U.rep1}/reactivate`).set(as(ANISHA)).expect(200, { status: 'invited' }); // never signed in, so back to invited
+  });
+  it('related records and linked timelines respect each record type’s view scope', async () => {
+    const ownGroup = (await api().post('/api/records/school-groups').set(as(U.restricted)).send({ name: 'Restricted Group' }).expect(201)).body.id;
+    const ownBranch = (await api().post('/api/records/school-branches').set(as(U.restricted)).send({ schoolName: 'Restricted School', schoolGroupId: ownGroup }).expect(201)).body.id;
+    const ownContact = (await api().post('/api/records/contacts').set(as(U.restricted)).send({ firstName: 'Restricted Contact', primaryBranchId: ownBranch }).expect(201)).body.id;
+    const hiddenBranch = (await api().post('/api/records/school-branches').set(as(ANISHA)).send({ schoolName: 'Hidden School', schoolGroupId: ownGroup }).expect(201)).body.id;
+    const hiddenContact = (await api().post('/api/records/contacts').set(as(ANISHA)).send({ firstName: 'Hidden Contact', primaryBranchId: hiddenBranch }).expect(201)).body.id;
+    const hiddenLead = (await api().post('/api/records/leads').set(as(ANISHA)).send({ title: 'Hidden Lead', contactId: ownContact }).expect(201)).body.id;
+    const hiddenDeal = (await api().post('/api/records/deals').set(as(ANISHA)).send({ name: 'Hidden Deal', pipelineId: TDC, contactIds: [ownContact] }).expect(201)).body.id;
+
+    await api().post('/api/activities').set(as(ANISHA)).send({ recordType: 'leads', recordId: hiddenLead, type: 'note', body: 'Hidden lead activity' }).expect(201);
+    await api().post('/api/activities').set(as(ANISHA)).send({ recordType: 'deals', recordId: hiddenDeal, type: 'note', body: 'Hidden deal activity' }).expect(201);
+
+    const group = await api().get(`/api/records/school-groups/${ownGroup}`).set(as(U.restricted)).expect(200);
+    expect(group.body.related.branches.map((b: { id: string }) => b.id)).toEqual([ownBranch]);
+    expect(group.body.related.contacts.map((c: { id: string }) => c.id)).toEqual([ownContact]);
+    expect(group.body.related.branches).not.toContainEqual(expect.objectContaining({ id: hiddenBranch }));
+    expect(group.body.related.contacts).not.toContainEqual(expect.objectContaining({ id: hiddenContact }));
+
+    const contact = await api().get(`/api/records/contacts/${ownContact}`).set(as(U.restricted)).expect(200);
+    expect(contact.body.related.leads).toEqual([]);
+    expect(contact.body.related.deals).toEqual([]);
+
+    const timeline = await api().get(`/api/activities?recordType=contacts&recordId=${ownContact}&includeLinked=1`).set(as(U.restricted)).expect(200);
+    expect(timeline.body).toEqual([]);
   });
   it('another org sees none of it', async () => {
     await api().get(`/api/records/contacts/${contact}`).set(as(U.outsider, OTHER)).expect(403); // no role there, and the record is not in that org

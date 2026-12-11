@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS deal_line_items (
   CONSTRAINT fk_dli_deal FOREIGN KEY (org_id, deal_id) REFERENCES deals (org_id, id) ON DELETE CASCADE,
   CONSTRAINT fk_dli_product FOREIGN KEY (org_id, product_id) REFERENCES products (org_id, id)
 );
+ALTER TABLE deal_line_items ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ(3) NULL;
 CREATE INDEX IF NOT EXISTS ix_dli_deal ON deal_line_items (org_id, deal_id) WHERE deleted_at IS NULL;
 CREATE OR REPLACE TRIGGER trg_deal_line_items_updated_at
   BEFORE UPDATE ON deal_line_items FOR EACH ROW EXECUTE FUNCTION crm_touch_updated_at();

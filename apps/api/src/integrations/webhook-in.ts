@@ -229,6 +229,8 @@ export interface Outcome { action: 'created' | 'updated' | 'unchanged' | 'skippe
 export async function actorFor(t: TenantDb, integ: IntegrationRow) {
   const userId = integ.updatedBy ?? integ.createdBy;
   if (!userId) throw invalid('The integration has no owner; save it again');
+  const [owner] = await t.select(schema.users, eq(schema.users.id, userId)).limit(1);
+  if (!owner || owner.status === 'deactivated') throw invalid('The integration owner is no longer active');
   return actorOf(t, userId);
 }
 

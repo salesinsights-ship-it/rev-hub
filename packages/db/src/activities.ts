@@ -7,7 +7,7 @@
 // - Log: anyone who can see the record and whose role can add follow-ups (task create). Manager and Read Only cannot.
 // - Change or delete: the person who logged it, or an admin.
 import { and, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
-import { forbidden, invalid, notFound, scopeFor, type Actor } from './access';
+import { forbidden, invalid, notFound, ownerWhere, scopeFor, type Actor } from './access';
 import { newId } from './ids';
 import { loadVisible, objectDef } from './records';
 import { activities, activityLinks, associations, contacts, deals, leads, outboxEvents, users } from './schema';
@@ -130,14 +130,18 @@ export async function listActivities(t: TenantDb, actor: Actor, opts: { objectTy
   const recordId = String(opts.recordId);
   const targets: { objectType: string; recordId: string; label?: string }[] = [{ objectType: key, recordId }];
   if (opts.includeLinked && key === 'contact') {
+    const [leadScope, dealScope] = await Promise.all([
+      scopeFor(t, actor, 'lead', 'view'),
+      scopeFor(t, actor, 'deal', 'view'),
+    ]);
     const [contactLeads, dealAssocs] = await Promise.all([
-      t.select(leads, and(eq(leads.contactId, recordId), isNull(leads.deletedAt)) as SQL),
+      leadScope === 'none' ? [] : t.select(leads, and(eq(leads.contactId, recordId), isNull(leads.deletedAt), await ownerWhere(t, actor, leadScope, leads.ownerId)) as SQL),
       t.select(associations, and(eq(associations.fromType, 'deal'), eq(associations.toType, 'contact'), eq(associations.toId, recordId), isNull(associations.deletedAt)) as SQL),
     ]);
     for (const l of contactLeads) targets.push({ objectType: 'lead', recordId: l.id, label: l.title });
     const dealIds = dealAssocs.map((a) => a.fromId);
     if (dealIds.length) {
-      const ds = await t.select(deals, and(inArray(deals.id, dealIds), isNull(deals.deletedAt)) as SQL);
+      const ds = dealScope === 'none' ? [] : await t.select(deals, and(inArray(deals.id, dealIds), isNull(deals.deletedAt), await ownerWhere(t, actor, dealScope, deals.ownerId)) as SQL);
       for (const d of ds) targets.push({ objectType: 'deal', recordId: d.id, label: d.name });
     }
   }

@@ -1,12 +1,12 @@
 // Stage 6 user administration (FR-AU-2): invite, change role and teams, deactivate with
 // reassignment of the leaver's records, reactivate, teams, and the audit log view.
 // Every change writes an audit_log entry.
-import { and, desc, eq, inArray, lt, ne } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, lt, ne, or, type SQL } from 'drizzle-orm';
 import { conflict, forbidden, invalid, notFound } from './access';
 import { newId } from './ids';
 import type { TenantDb } from './tenant';
 import {
-  auditLog, authSessions, contacts, deals, leads, roles, schoolBranches, schoolGroups,
+  auditLog, authSessions, contacts, customIntegrations, deals, integrationJobs, leads, roles, schoolBranches, schoolGroups,
   teamMembers, teams, userRoles, users,
 } from './schema';
 import { writeAudit } from './users';
@@ -174,9 +174,22 @@ export async function deactivateUser(t: TenantDb, actorId: string, id: string, r
     if (heir.status === 'deactivated') throw invalid('The person taking over is switched off');
   }
   const moved: Record<string, number> = {};
+  let integrationIds: string[] = [];
   await t.transaction(async (tx) => {
     await tx.update(users, { status: 'deactivated', updatedAt: new Date() }, eq(users.id, id));
     await tx.delete(authSessions, eq(authSessions.userId, id));
+    const ownedIntegrations = await tx.select(customIntegrations, and(
+      eq(customIntegrations.status, 'active'),
+      or(eq(customIntegrations.updatedBy, id), and(isNull(customIntegrations.updatedBy), eq(customIntegrations.createdBy, id))) as SQL,
+    ));
+    integrationIds = ownedIntegrations.map((integration) => integration.id);
+    if (integrationIds.length) {
+      await tx.update(customIntegrations, { status: 'paused', updatedAt: new Date() }, inArray(customIntegrations.id, integrationIds));
+      await tx.update(integrationJobs, { status: 'cancelled', lockedUntil: null }, and(
+        inArray(integrationJobs.integrationId, integrationIds),
+        inArray(integrationJobs.status, ['pending', 'retrying']),
+      ) as SQL);
+    }
     if (reassignTo) {
       for (const table of OWNED) {
         const n = await tx.count(table, eq(table.ownerId, id));
@@ -184,9 +197,9 @@ export async function deactivateUser(t: TenantDb, actorId: string, id: string, r
         moved[tableName(table)] = n;
       }
     }
-    await writeAudit(tx, { actorType: 'user', actorId, action: 'user.deactivate', objectType: 'user', recordId: id, details: { reassignTo: reassignTo ?? null, moved } });
+    await writeAudit(tx, { actorType: 'user', actorId, action: 'user.deactivate', objectType: 'user', recordId: id, details: { reassignTo: reassignTo ?? null, moved, integrationsPaused: integrationIds.length } });
   });
-  return { moved };
+  return { moved, integrationsPaused: integrationIds.length };
 }
 
 export async function reactivateUser(t: TenantDb, actorId: string, id: string) {

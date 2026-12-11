@@ -448,41 +448,42 @@ export async function refsFor(t: TenantDb, rows: Row[]) {
 /** Linked records shown on the right of a record page. Deals are limited to what the actor may see. */
 async function relatedFor(t: TenantDb, actor: Actor, key: ObjectKey, row: Row): Promise<Record<string, unknown>> {
   const id = row.id as string;
-  const visibleDeals = async (ids: string[]) => {
-    if (ids.length === 0) return [];
-    const scope = await scopeFor(t, actor, 'deal', 'view');
-    if (scope === 'none') return [];
-    return (await t.select(deals, and(inArray(deals.id, ids), isNull(deals.deletedAt), await ownerWhere(t, actor, scope, deals.ownerId))).orderBy(desc(deals.updatedAt)).limit(50)).map((d) => publicRow(d as Row));
-  };
   const links = async (where: SQL) => t.select(associations, and(where, isNull(associations.deletedAt)));
-  const live = <T extends OrgTable>(tb: T, where: SQL) => t.select(tb, and(where, isNull(cols(tb).deletedAt))).limit(50);
+  const live = async <T extends OrgTable>(tb: T, objectKey: ObjectKey, where: SQL) => {
+    const scope = await scopeFor(t, actor, objectKey, 'view');
+    if (scope === 'none') return [];
+    return t.select(tb, and(where, isNull(cols(tb).deletedAt), await ownerWhere(t, actor, scope, cols(tb).ownerId))).limit(50);
+  };
+  const visibleDeals = async (ids: string[]) => ids.length
+    ? ((await live(deals, 'deal', inArray(deals.id, ids))) as Row[]).sort((a, b) => (b.updatedAt as Date).getTime() - (a.updatedAt as Date).getTime()).map((d) => publicRow(d))
+    : [];
   const types = await t.select(associationTypes);
   const label = (typeId: string) => types.find((x) => x.id === typeId)?.label ?? '';
 
   if (key === 'school_group') {
-    const branches = (await live(schoolBranches, eq(schoolBranches.schoolGroupId, id))) as Row[];
+    const branches = (await live(schoolBranches, 'school_branch', eq(schoolBranches.schoolGroupId, id))) as Row[];
     const branchIds = branches.map((b) => b.id as string);
     const dealLinks = await links(or(and(eq(associations.toType, 'school_group'), eq(associations.toId, id)), branchIds.length ? and(eq(associations.toType, 'school_branch'), inArray(associations.toId, branchIds)) : undefined) as SQL);
-    const branchContacts = branchIds.length ? ((await live(contacts, inArray(contacts.primaryBranchId, branchIds))) as Row[]) : [];
+    const branchContacts = branchIds.length ? ((await live(contacts, 'contact', inArray(contacts.primaryBranchId, branchIds))) as Row[]) : [];
     return { branches: branches.map(publicRow), contacts: branchContacts.map(publicRow), deals: await visibleDeals([...new Set(dealLinks.filter((l) => l.fromType === 'deal').map((l) => l.fromId))]) };
   }
   if (key === 'school_branch') {
     const dealLinks = await links(and(eq(associations.fromType, 'deal'), eq(associations.toType, 'school_branch'), eq(associations.toId, id)) as SQL);
     const otherContacts = await links(and(eq(associations.fromType, 'contact'), eq(associations.toType, 'school_branch'), eq(associations.toId, id)) as SQL);
-    const cs = (await live(contacts, or(eq(contacts.primaryBranchId, id), otherContacts.length ? inArray(contacts.id, otherContacts.map((l) => l.fromId)) : undefined) as SQL)) as Row[];
+    const cs = (await live(contacts, 'contact', or(eq(contacts.primaryBranchId, id), otherContacts.length ? inArray(contacts.id, otherContacts.map((l) => l.fromId)) : undefined) as SQL)) as Row[];
     return {
       contacts: cs.map((c) => ({ ...publicRow(c), linkLabel: c.primaryBranchId === id ? 'Primary' : label(otherContacts.find((l) => l.fromId === c.id)?.associationTypeId ?? '') })),
-      leads: ((await live(leads, eq(leads.branchId, id))) as Row[]).map(publicRow),
+      leads: ((await live(leads, 'lead', eq(leads.branchId, id))) as Row[]).map(publicRow),
       deals: await visibleDeals(dealLinks.map((l) => l.fromId)),
     };
   }
   if (key === 'contact') {
     const dealLinks = await links(and(eq(associations.fromType, 'deal'), eq(associations.toType, 'contact'), eq(associations.toId, id)) as SQL);
     const branchLinks = await links(and(eq(associations.fromType, 'contact'), eq(associations.fromId, id)) as SQL);
-    const otherBranches = branchLinks.length ? ((await live(schoolBranches, inArray(schoolBranches.id, branchLinks.map((l) => l.toId)))) as Row[]) : [];
+    const otherBranches = branchLinks.length ? ((await live(schoolBranches, 'school_branch', inArray(schoolBranches.id, branchLinks.map((l) => l.toId)))) as Row[]) : [];
     return {
       branches: otherBranches.map((b) => ({ ...publicRow(b), linkId: branchLinks.find((l) => l.toId === b.id)?.id, linkLabel: label(branchLinks.find((l) => l.toId === b.id)?.associationTypeId ?? '') })),
-      leads: ((await live(leads, eq(leads.contactId, id))) as Row[]).map(publicRow),
+      leads: ((await live(leads, 'lead', eq(leads.contactId, id))) as Row[]).map(publicRow),
       deals: (await visibleDeals(dealLinks.map((l) => l.fromId))).map((d) => ({ ...d, linkLabel: label(dealLinks.find((l) => l.fromId === d.id)?.associationTypeId ?? '') })),
     };
   }
@@ -496,9 +497,9 @@ async function relatedFor(t: TenantDb, actor: Actor, key: ObjectKey, row: Row): 
   const gIds = out.filter((l) => l.toType === 'school_group').map((l) => l.toId);
   const withLink = (r: Row) => { const l = out.find((x) => x.toId === r.id); return { ...publicRow(r), linkId: l?.id, linkLabel: label(l?.associationTypeId ?? ''), isPrimary: l?.isPrimary ?? false }; };
   return {
-    branches: bIds.length ? ((await live(schoolBranches, inArray(schoolBranches.id, bIds))) as Row[]).map(withLink) : [],
-    contacts: cIds.length ? ((await live(contacts, inArray(contacts.id, cIds))) as Row[]).map(withLink) : [],
-    groups: gIds.length ? ((await live(schoolGroups, inArray(schoolGroups.id, gIds))) as Row[]).map(withLink) : [],
+    branches: bIds.length ? ((await live(schoolBranches, 'school_branch', inArray(schoolBranches.id, bIds))) as Row[]).map(withLink) : [],
+    contacts: cIds.length ? ((await live(contacts, 'contact', inArray(contacts.id, cIds))) as Row[]).map(withLink) : [],
+    groups: gIds.length ? ((await live(schoolGroups, 'school_group', inArray(schoolGroups.id, gIds))) as Row[]).map(withLink) : [],
     stageHistory: await t.select(dealStageHistory, eq(dealStageHistory.dealId, id)).orderBy(asc(dealStageHistory.enteredAt)),
   };
 }
