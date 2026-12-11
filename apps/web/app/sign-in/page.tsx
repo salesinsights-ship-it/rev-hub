@@ -16,17 +16,29 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
   const message = error ? REASONS[error] ?? 'Sign-in did not work. Please try again or ask a CRM admin.' : null;
   return (
     <main className="signin">
-      <div className="card signin-card">
-        <div className="brand"><img className="brand-mark" src="/icon.png" alt="" width={28} height={28} /><span>Rev Hub</span></div>
-        <div className="stack-sm">
-          <h1>Sign in</h1>
-          <p className="muted">Use your Suraasa Google account, or the email and password a CRM admin gave you. Only people a CRM admin has added can get in.</p>
+      <section className="signin-hero" aria-hidden>
+        <div className="brand"><img className="brand-mark" src="/icon.png" alt="" width={36} height={36} /><span className="brand-name"><b>Rev Hub</b><small>by <em>Suraasa</em></small></span></div>
+        <div>
+          <h2>Every school, teacher and deal in <span>one place</span>.</h2>
+          <p>The revenue workspace for Suraasa&apos;s sales team: leads, follow-ups, pipeline and reports.</p>
         </div>
-        {message && <div className="alert alert-danger" role="alert"><span>{message}</span></div>}
-        <SignInButton />
-        <div className="or-divider" role="separator"><span>or</span></div>
-        <PasswordSignIn />
-        <p className="muted small">Internal tool for the Suraasa team. Your activity in the CRM is logged.</p>
+        <ul className="signin-points">
+          <li>Leads and contacts</li><li>Deal pipeline</li><li>Follow-ups</li><li>Reports</li>
+        </ul>
+      </section>
+      <div className="signin-panel">
+        <div className="card signin-card">
+          <div className="brand mobile-brand"><img className="brand-mark" src="/icon.png" alt="" width={28} height={28} /><span className="brand-name"><b>Rev Hub</b><small>by <em>Suraasa</em></small></span></div>
+          <div className="stack-sm">
+            <h1>Sign in</h1>
+            <p className="muted">Use your Suraasa Google account, or the email and password a CRM admin gave you. Only people a CRM admin has added can get in.</p>
+          </div>
+          {message && <div className="alert alert-danger" role="alert"><span>{message}</span></div>}
+          <SignInButton />
+          <div className="or-divider" role="separator"><span>or</span></div>
+          <PasswordSignIn />
+          <p className="muted small">Internal tool for the Suraasa team. Your activity in the CRM is logged.</p>
+        </div>
       </div>
     </main>
   );

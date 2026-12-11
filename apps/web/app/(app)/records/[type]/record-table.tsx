@@ -382,7 +382,7 @@ export function RecordTable({ slug }: { slug: string }) {
             })}
           </div>
         ) : (
-          <div className="table-wrap">
+          <div className="table-wrap" tabIndex={0} aria-label={`${o.plural} table, scroll horizontally to see all columns`}>
             <table>
               <thead>
                 <tr>

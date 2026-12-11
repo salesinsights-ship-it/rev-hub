@@ -9,9 +9,10 @@ export default async function ChangePasswordPage() {
   const me = await apiGet<Me>('/me');
   if (!me) redirect('/sign-in');
   return (
-    <main className="signin">
+    <main className="signin single">
+      <div className="signin-panel">
       <div className="card signin-card">
-        <div className="brand"><img className="brand-mark" src="/icon.png" alt="" width={28} height={28} /><span>Rev Hub</span></div>
+        <div className="brand"><img className="brand-mark" src="/icon.png" alt="" width={28} height={28} /><span className="brand-name"><b>Rev Hub</b><small>by <em>Suraasa</em></small></span></div>
         <div className="stack-sm">
           <h1>{me.mustChangePassword ? 'Choose your password' : me.hasPassword ? 'Change your password' : 'Set a password'}</h1>
           <p className="muted">
@@ -22,6 +23,7 @@ export default async function ChangePasswordPage() {
           <p className="muted small">Signed in as {me.email}</p>
         </div>
         <ChangePasswordForm needsCurrent={me.hasPassword} mustChange={me.mustChangePassword} />
+      </div>
       </div>
     </main>
   );

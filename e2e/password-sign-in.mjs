@@ -68,7 +68,9 @@ await check('4. Choosing a password opens the CRM', async () => {
   await p.locator('input[name=confirm]').fill(adminPassword);
   await p.getByRole('button', { name: 'Save password' }).click();
   await p.waitForURL(`${BASE}/`);
-  await p.getByRole('link', { name: 'Users and teams' }).waitFor();
+  await p.getByRole('button', { name: 'More' }).click();
+  await p.getByRole('menuitem', { name: 'Users and teams' }).waitFor();
+  await p.keyboard.press('Escape');
   await shot('4-home');
 });
 
@@ -101,7 +103,8 @@ await check('6. The rep signs in with it and chooses their own', async () => {
 });
 
 await check('7. The admin signs out and back in with the password they chose', async () => {
-  await p.getByRole('button', { name: 'Sign out' }).click();
+  await p.getByRole('button', { name: 'Your account' }).click();
+  await p.getByRole('menuitem', { name: 'Sign out' }).click();
   await p.waitForURL(/\/sign-in/);
   await shot('7-sign-in-page');
   await signIn(p, ADMIN, adminPassword);

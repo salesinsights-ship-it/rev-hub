@@ -1,9 +1,10 @@
 'use client';
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useLookups, useMe } from '@/components/lookups';
 import { NewTask, TaskRow, type Task } from '@/components/tasks';
-import { Alert, Badge, ButtonLink, Card, EmptyState, PageHeader, Skeleton, toneFor } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
+import { Alert, Badge, ButtonLink, Card, EmptyState, Skeleton, toneFor } from '@/components/ui';
 import { api, qs } from '@/lib/client';
 import { LEAD_STATUS, money, when, type Row } from '@/lib/objects';
 
@@ -14,6 +15,13 @@ interface Summary {
   stages: { name: string; count: number; total: number }[];
   openValue: number; openCount: number;
 }
+
+const METRICS: { label: string; icon: IconName; href: (meId?: string) => string; value: (s: Summary | null) => ReactNode; sub: (s: Summary | null) => string; alert?: (s: Summary | null) => boolean }[] = [
+  { label: 'Overdue tasks', icon: 'alert', href: () => '/tasks', value: (s) => s ? s.overdue.length : <Skeleton width={40} height={28} />, sub: () => 'Assigned to you', alert: (s) => !!s?.overdue.length },
+  { label: 'Due today', icon: 'calendar', href: () => '/tasks', value: (s) => s ? s.today.length : <Skeleton width={40} height={28} />, sub: () => 'India time' },
+  { label: 'New leads', icon: 'lead', href: (id) => id ? `/records/leads?status=new&ownerId=${id}` : '/records/leads', value: (s) => s ? s.leads.total.toLocaleString('en-IN') : <Skeleton width={40} height={28} />, sub: () => 'Not contacted yet' },
+  { label: 'Open pipeline', icon: 'deal', href: () => '/deals/board', value: (s) => s ? money(s.openValue) || '₹0' : <Skeleton width={90} height={28} />, sub: (s) => s ? `${s.openCount} open deal${s.openCount === 1 ? '' : 's'}` : ' ' },
+];
 
 const greeting = () => {
   const h = Number(new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false }));
@@ -56,15 +64,27 @@ export function Home({ firstName }: { firstName: string }) {
   const followUps = s ? [...s.overdue, ...s.today] : [];
   return (
     <>
-      <PageHeader title={`${greeting()}, ${firstName}`} description={new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long' })}
-        actions={<><ButtonLink href="/records/leads?new=1" icon="plus">New lead</ButtonLink><ButtonLink href="/deals/board" variant="primary" icon="deal">Deal board</ButtonLink></>} />
+      <section className="home-hero">
+        <div className="home-hero-text">
+          <span className="home-hero-eyebrow">{new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long' })}</span>
+          <h1>{greeting()}, {firstName}</h1>
+          <p>Here is what needs you today: follow-ups, new leads and your open pipeline.</p>
+        </div>
+        <div className="home-hero-actions">
+          <ButtonLink href="/records/leads?new=1" icon="plus" className="btn-accent">New lead</ButtonLink>
+          <ButtonLink href="/deals/board" icon="deal" className="btn-on-dark">Deal board</ButtonLink>
+        </div>
+      </section>
       {error && <Alert onRetry={load}>Could not load your summary: {error}</Alert>}
 
-      <div className="stat-row">
-        <Link className="stat" href="/tasks"><span className="label">Overdue tasks</span><span className={`value${s?.overdue.length ? ' alert' : ''}`}>{s ? s.overdue.length : <Skeleton width={40} height={28} />}</span><span className="sub">Assigned to you</span></Link>
-        <Link className="stat" href="/tasks"><span className="label">Due today</span><span className="value">{s ? s.today.length : <Skeleton width={40} height={28} />}</span><span className="sub">India time</span></Link>
-        <Link className="stat" href={me ? `/records/leads?status=new&ownerId=${me.id}` : '/records/leads'}><span className="label">New leads for you</span><span className="value">{s ? s.leads.total.toLocaleString('en-IN') : <Skeleton width={40} height={28} />}</span><span className="sub">Not contacted yet</span></Link>
-        <Link className="stat" href="/deals/board"><span className="label">Your open pipeline</span><span className="value">{s ? money(s.openValue) || '₹0' : <Skeleton width={90} height={28} />}</span><span className="sub">{s ? `${s.openCount} open deal${s.openCount === 1 ? '' : 's'}` : ' '}</span></Link>
+      <div className="stat-row home-stats">
+        {METRICS.map((metric) => (
+          <Link className="stat" href={metric.href(me?.id)} key={metric.label}>
+            <span className="stat-top"><span className="label">{metric.label}</span><span className="stat-icon"><Icon name={metric.icon} size={17} /></span></span>
+            <span className={`value${metric.alert?.(s) ? ' alert' : ''}`}>{metric.value(s)}</span>
+            <span className="sub">{metric.sub(s)}</span>
+          </Link>
+        ))}
       </div>
 
       <div className="home-grid">
