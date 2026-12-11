@@ -1,9 +1,11 @@
 'use client';
+import { motion } from 'framer-motion';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, qs } from '@/lib/client';
 import { OBJECTS, type Row } from '@/lib/objects';
 import { Icon, type IconName } from './icons';
+import { SURAASA_SPRING } from './motion';
 import { Dialog, Kbd, Skeleton } from './ui';
 
 export const OBJECT_ICON: Record<string, IconName> = { contact: 'contact', school_branch: 'branch', school_group: 'group', lead: 'lead', deal: 'deal' };
@@ -92,8 +94,22 @@ export function CommandPalette({ onClose, isAdmin }: { onClose: () => void; isAd
 
   let lastGroup = '';
   return (
-    <div className="overlay palette-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="dialog palette" role="dialog" aria-modal="true" aria-label="Search and commands">
+    <motion.div
+      className="overlay palette-overlay"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.14 }}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <motion.div
+        className="dialog palette"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Search and commands"
+        initial={{ opacity: 0, y: -12, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={SURAASA_SPRING}
+      >
         <div className="palette-input">
           <Icon name="search" size={18} />
           <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search contacts, schools, leads, deals… or type a command"
@@ -119,8 +135,8 @@ export function CommandPalette({ onClose, isAdmin }: { onClose: () => void; isAd
           {loading && <li className="palette-loading" role="presentation"><span className="sr-only">Searching…</span>{[70, 55, 62].map((w) => <span key={w} className="palette-skeleton"><Skeleton width={16} height={16} /><Skeleton width={`${w}%`} height={14} /></span>)}</li>}
         </ul>
         <div className="palette-foot"><span><Kbd>↑</Kbd> <Kbd>↓</Kbd> move</span><span><Kbd>Enter</Kbd> open</span><span><Kbd>Esc</Kbd> close</span></div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }
 

@@ -164,7 +164,7 @@ export function ReportBuilder({ report, template }: { report: SavedReport | null
 
       <div className="rp-builder">
         <Card className="rp-settings" label="Report settings">
-          <fieldset disabled={readOnly} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+          <fieldset className="rp-fieldset" disabled={readOnly}>
             <div className="rp-section">
               <h3>Records</h3>
               <select className="input" aria-label="Record type" value={slug} onChange={(e) => { setSlug(e.target.value); upd({ measure: { fn: 'count' }, groupBy: null, dateField: null, range: { preset: 'all' }, filters: [] }); }}>

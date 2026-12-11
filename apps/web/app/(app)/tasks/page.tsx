@@ -98,7 +98,7 @@ function Tasks() {
         </div>} />
       {canAdd && <Card><NewTask onCreated={() => void load()} autoFocus={sp.get('new') === '1'} /></Card>}
 
-      <div className="card card-flush" style={{ marginBottom: 12 }}>
+      <div className="card card-flush mb-3">
         <div className="filter-bar">
           <input
             className="input input-search"
@@ -138,7 +138,7 @@ function Tasks() {
           <button type="button" className="af-quick-pill" aria-pressed={priority === 'high'} onClick={() => setPriority((p) => (p === 'high' ? '' : 'high'))}>High priority</button>
           <button type="button" className="af-quick-pill" aria-pressed={taskType === 'call'} onClick={() => setTaskType((t) => (t === 'call' ? '' : 'call'))}>Calls</button>
           <button type="button" className="af-quick-pill" aria-pressed={taskType === 'whatsapp'} onClick={() => setTaskType((t) => (t === 'whatsapp' ? '' : 'whatsapp'))}>WhatsApp</button>
-          {tasks && <span className="small muted" style={{ marginLeft: 'auto' }}>{tasks.length} matching</span>}
+          {tasks && <span className="small muted ml-auto">{tasks.length} matching</span>}
         </div>
       </div>
 

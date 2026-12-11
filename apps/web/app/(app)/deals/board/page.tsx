@@ -82,7 +82,7 @@ export default function DealBoard() {
           <ButtonLink href="/deals/forecast" icon="deal">Forecast</ButtonLink>
           {board?.canEdit && <ButtonLink href="/records/deals?new=1" variant="primary" icon="plus">New deal</ButtonLink>}
         </>} />
-      <div className="card card-flush" style={{ marginBottom: 12 }}>
+      <div className="card card-flush mb-3">
         <QuickFilterStrip moduleKey="deal" value={advFilter} onChange={setAdvFilter} />
         {filterFields && <FilterSummaryChips fields={filterFields} value={advFilter} onChange={setAdvFilter} />}
       </div>
@@ -113,9 +113,11 @@ export default function DealBoard() {
                   <span className="meta"><span>{d.ownerId ? users[d.ownerId] ?? '' : 'No owner'}</span><span>{d.daysInStage}d in stage</span></span>
                   {d.closeDate && <span className="meta"><span>Close {when(d.closeDate)}</span></span>}
                   {board.canEdit && (
-                    <select className="input compact" aria-label={`Move ${d.name} to stage`} value={s.id} onChange={(e) => { const to = board.stages.find((x) => x.id === e.target.value); if (to) move(d, to); }}>
-                      {board.stages.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-                    </select>
+                    <div className="deal-stage-pick">
+                      <select className="input compact" aria-label={`Move ${d.name} to stage`} value={s.id} onChange={(e) => { const to = board.stages.find((x) => x.id === e.target.value); if (to) move(d, to); }}>
+                        {board.stages.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+                      </select>
+                    </div>
                   )}
                 </article>
               ))}

@@ -176,14 +176,14 @@ export function ViewsMenu({
           </form>
 
           {views.length > 0 && (
-            <div className="stack-sm" style={{ marginTop: 12 }}>
+            <div className="stack-sm mt-3">
               <h3>Saved views</h3>
               <ul className="links">
                 {views.map((v) => (
-                  <li key={v.id} style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                  <li key={v.id} className="flex-between">
                     {renamingId === v.id ? (
                       <form
-                        style={{ display: 'flex', gap: 6, flex: 1 }}
+                        className="row grow"
                         onSubmit={async (e) => {
                           e.preventDefault();
                           if (!renameText.trim()) return;
@@ -205,7 +205,7 @@ export function ViewsMenu({
                           {v.isDefault ? '★ ' : ''}<strong>{v.name}</strong>{' '}
                           <span className="small muted">{v.visibility !== 'private' ? `(${v.visibility})` : ''}</span>
                         </span>
-                        <span className="row-actions" style={{ marginLeft: 'auto' }}>
+                        <span className="row-actions ml-auto">
                           <button type="button" className="link-btn" onClick={() => { onApply(v); setSaving(false); }}>Open</button>
                           <button type="button" className="link-btn" onClick={async () => {
                             try { await api('POST', `/views/${v.id}/duplicate`); toast(`Duplicated “${v.name}”.`); await load(); }

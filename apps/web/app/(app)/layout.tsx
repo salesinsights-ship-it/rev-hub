@@ -9,8 +9,9 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   // Someone signed in with a temporary password must choose their own before using the CRM.
   if (me.mustChangePassword) redirect('/change-password');
   const isAdmin = me.role === 'Super Admin' || me.role === 'Org Admin';
+  const canCreate = me.role !== 'Read Only' && me.role !== 'Manager';
   return (
-    <AppShell isAdmin={isAdmin} name={me.name} role={me.role} canImport={isAdmin || me.role === 'Sales Manager'}>
+    <AppShell isAdmin={isAdmin} name={me.name} role={me.role} canImport={isAdmin || me.role === 'Sales Manager'} canCreate={canCreate}>
       {children}
     </AppShell>
   );
