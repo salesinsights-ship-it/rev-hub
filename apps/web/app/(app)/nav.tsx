@@ -9,29 +9,33 @@ import { FeedbackProvider, IconButton, Kbd } from '@/components/ui';
 import { authClient } from '@/lib/auth-client';
 
 type Item = [href: string, label: string, icon: IconName];
-const WORK: Item[] = [['/', 'Home', 'home'], ['/tasks', 'Tasks', 'tasks']];
-const SCHOOLS: Item[] = [['/records/school-branches', 'School branches', 'branch'], ['/records/school-groups', 'School groups', 'group']];
-const RECORDS: Item[] = [
-  ['/records/contacts', 'Contacts', 'contact'], ...SCHOOLS,
-  ['/records/leads', 'Leads', 'lead'], ['/deals/board', 'Deals', 'deal'], ['/deals/forecast', 'Forecast', 'pipeline'],
-];
+interface Group { id: string; label: string; items: Item[]; collapsible?: boolean }
+
 const CREATE: Item[] = [
   ['/records/leads?new=1', 'New lead', 'lead'], ['/records/contacts?new=1', 'New contact', 'contact'],
   ['/records/deals?new=1', 'New deal', 'deal'], ['/records/school-branches?new=1', 'New school branch', 'branch'], ['/tasks?new=1', 'New task', 'tasks'],
 ];
 const SETTINGS: Item[] = [
   ['/settings/users', 'Users and teams', 'users'], ['/settings/pipelines', 'Pipelines', 'pipeline'], ['/settings/fields', 'Custom fields', 'table'],
-  ['/settings/integrations', 'Custom integrations', 'link'], ['/settings/email', 'Email sending', 'mail'], ['/settings/hygiene', 'Database & hygiene', 'shield'],
+  ['/settings/integrations', 'Integrations', 'link'], ['/settings/email', 'Email sending', 'mail'], ['/settings/hygiene', 'Database & hygiene', 'shield'],
 ];
 // Arrive in later stages; listed so people see where things will be.
 const LATER: [string, IconName][] = [['Segments', 'pipeline']];
 
+const TITLES: [string, string][] = [
+  ['/tasks', 'Tasks'], ['/deals/board', 'Deal board'], ['/deals/forecast', 'Forecast'], ['/records/contacts', 'Contacts'],
+  ['/records/school-branches', 'School branches'], ['/records/school-groups', 'School groups'], ['/records/leads', 'Leads'],
+  ['/records/deals', 'Deals'], ['/reports', 'Reports'], ['/import', 'Import'], ['/email/sent', 'Sent emails'],
+  ['/email/templates', 'Email templates'], ['/email/send', 'Send email'], ['/change-password', 'Change password'],
+  ...SETTINGS.map(([h, l]) => [h, l] as [string, string]),
+];
+const SECTION: [string, string][] = [['/records', 'CRM'], ['/deals', 'CRM'], ['/tasks', 'Workspace'], ['/reports', 'Insights'], ['/email', 'Outreach'], ['/import', 'Outreach'], ['/settings', 'Settings']];
+const pageTitle = (path: string) => (path === '/' ? 'Home' : TITLES.find(([h]) => path.startsWith(h))?.[1] ?? 'Rev Hub');
+const sectionOf = (path: string) => (path === '/' ? 'Workspace' : SECTION.find(([h]) => path.startsWith(h))?.[1] ?? 'Rev Hub');
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
 
-/** A button that opens a small list of links under it. Closes on a click outside, Escape, or moving to another page. */
-function Menu({ label, icon, active, align = 'start', className, children, trigger }: {
-  label: string; icon?: IconName; active?: boolean; align?: 'start' | 'end'; className?: string; children: ReactNode; trigger?: ReactNode;
-}) {
+/** A button that opens a small list under it. Closes on a click outside, Escape, or moving to another page. */
+function Menu({ label, align = 'start', className, children, trigger }: { label: string; align?: 'start' | 'end'; className?: string; children: ReactNode; trigger: ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const path = usePathname();
@@ -45,26 +49,32 @@ function Menu({ label, icon, active, align = 'start', className, children, trigg
   }, [open]);
   return (
     <div className={`dd${open ? ' open' : ''}`} ref={ref}>
-      <button type="button" className={className ?? 'app-tab'} aria-haspopup="true" aria-label={trigger ? label : undefined} aria-expanded={open} aria-current={active ? 'page' : undefined} onClick={() => setOpen(!open)}>
-        {trigger ?? <>{icon && <Icon name={icon} size={16} />}<span>{label}</span><Icon name="chevronDown" size={14} className="caret" /></>}
-      </button>
-      {open && <div className={`menu-pop menu-${align}`} role="menu" onClick={(e) => { if ((e.target as HTMLElement).closest('a')) setOpen(false); }}>{children}</div>}
+      <button type="button" className={className} aria-haspopup="true" aria-label={label} aria-expanded={open} onClick={() => setOpen(!open)}>{trigger}</button>
+      {open && <div className={`menu-pop menu-${align}`} role="menu" onClick={(e) => { if ((e.target as HTMLElement).closest('a,button')) setOpen(false); }}>{children}</div>}
     </div>
   );
 }
 
+const readSet = (key: string): Set<string> => { try { return new Set(JSON.parse(localStorage.getItem(key) ?? '[]') as string[]); } catch { return new Set(); } };
+
 /**
- * The app frame, in Suraasa's style: a navy bar across the top with the main tabs, search, a "Create" menu and the
- * person's menu. Below 1100px wide the tabs fold into a menu that slides in from the left.
+ * The app frame in Suraasa's style: a navy sidebar (groups that fold, an icon rail with tooltips when collapsed, a
+ * slide-in drawer on narrow screens) and a slim top bar with where you are, search, Create and your account.
  */
 export function AppShell({ isAdmin, name, role, canImport, children }: { isAdmin: boolean; name: string; role: string | null; canImport: boolean; children: ReactNode }) {
   const path = usePathname();
   const router = useRouter();
   const [navOpen, setNavOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [closedGroups, setClosedGroups] = useState<Set<string>>(new Set());
   const [palette, setPalette] = useState(false);
   const [help, setHelp] = useState(false);
 
   useEffect(() => { setNavOpen(false); }, [path]);
+  useEffect(() => {
+    try { setCollapsed(localStorage.getItem('crm.sidebar') === 'collapsed'); } catch { /* storage off */ }
+    setClosedGroups(readSet('crm.nav.closed'));
+  }, []);
   useEffect(() => {
     const close = (e: KeyboardEvent) => { if (e.key === 'Escape') setNavOpen(false); };
     window.addEventListener('keydown', close);
@@ -73,96 +83,108 @@ export function AppShell({ isAdmin, name, role, canImport, children }: { isAdmin
   useEffect(() => { document.body.classList.toggle('no-scroll', navOpen); }, [navOpen]);
   useShortcuts({ openPalette: () => setPalette(true), openHelp: () => setHelp(true) });
 
+  const toggleCollapsed = () => {
+    const next = !collapsed;
+    setCollapsed(next);
+    try { localStorage.setItem('crm.sidebar', next ? 'collapsed' : 'expanded'); } catch { /* storage off */ }
+  };
+  const toggleGroup = (id: string) => {
+    const next = new Set(closedGroups);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    setClosedGroups(next);
+    try { localStorage.setItem('crm.nav.closed', JSON.stringify([...next])); } catch { /* storage off */ }
+  };
+
   const active = (href: string) => (href === '/' ? path === '/' : href === '/deals/board' ? path.startsWith('/deals/board') || path.startsWith('/records/deals') : path.startsWith(href.split('?')[0]!));
   const signOut = async () => { await authClient.signOut(); router.replace('/sign-in'); };
 
-  const tab = ([href, label, icon]: Item) => (
-    <Link key={href} href={href} className="app-tab" aria-current={active(href) ? 'page' : undefined}><Icon name={icon} size={16} /><span>{label}</span></Link>
-  );
-  const item = ([href, label, icon]: Item) => (
-    <Link key={href} href={href} className="menu-item" role="menuitem" aria-current={active(href) ? 'page' : undefined}><Icon name={icon} size={16} /><span>{label}</span></Link>
-  );
-  const link = ([href, label, icon]: Item) => (
-    <Link key={href} href={href} className="nav-link" aria-current={active(href) ? 'page' : undefined}><Icon name={icon} size={18} /><span>{label}</span></Link>
-  );
-  const tools: Item[] = [
-    ['/deals/forecast', 'Forecast', 'pipeline'], ...(canImport ? [['/import', 'Import', 'upload'] as Item] : []),
-    ['/email/sent', 'Sent emails', 'mail'], ['/email/templates', 'Email templates', 'edit'],
+  const groups: Group[] = [
+    { id: 'work', label: 'Workspace', items: [['/', 'Home', 'home'], ['/tasks', 'Tasks', 'tasks']] },
+    { id: 'crm', label: 'CRM', items: [['/records/contacts', 'Contacts', 'contact'], ['/records/leads', 'Leads', 'lead'], ['/deals/board', 'Deals', 'deal'], ['/deals/forecast', 'Forecast', 'pipeline']] },
+    { id: 'schools', label: 'Schools', collapsible: true, items: [['/records/school-branches', 'School branches', 'branch'], ['/records/school-groups', 'School groups', 'group']] },
+    { id: 'insights', label: 'Insights', items: [['/reports', 'Reports', 'board']] },
+    { id: 'outreach', label: 'Outreach', collapsible: true, items: [['/email/sent', 'Sent emails', 'mail'], ['/email/templates', 'Email templates', 'edit'], ...(canImport ? [['/import', 'Import', 'upload'] as Item] : [])] },
+    ...(isAdmin ? [{ id: 'settings', label: 'Settings', collapsible: true, items: SETTINGS }] : []),
   ];
-  const moreActive = tools.some(([h]) => active(h)) || SETTINGS.some(([h]) => active(h));
+
+  const link = ([href, label, icon]: Item) => (
+    <Link key={href} href={href} className="nav-link" aria-current={active(href) ? 'page' : undefined} data-tip={label}>
+      <Icon name={icon} size={18} /><span className="nav-text">{label}</span>
+    </Link>
+  );
+  const menuItem = ([href, label, icon]: Item) => (
+    <Link key={href} href={href} className="menu-item" role="menuitem"><Icon name={icon} size={16} /><span>{label}</span></Link>
+  );
 
   return (
     <FeedbackProvider>
       <a className="skip-link" href="#main">Skip to content</a>
-      <div className={`shell${navOpen ? ' nav-open' : ''}`}>
-        <header className="appbar">
-          <div className="appbar-inner">
-            <IconButton className="appbar-menu" icon="menu" label="Open menu" aria-expanded={navOpen} onClick={() => setNavOpen(true)} />
-            <Link href="/" className="brand appbar-brand" aria-label="Rev Hub home">
+      <div className={`shell${navOpen ? ' nav-open' : ''}${collapsed ? ' collapsed' : ''}`}>
+        <nav className="sidebar" aria-label="Main">
+          <div className="side-brand">
+            <Link href="/" className="brand brand-link" aria-label="Rev Hub home" data-tip="Rev Hub by Suraasa">
               <img className="brand-mark" src="/icon.png" alt="" width={30} height={30} />
               <span className="brand-name"><b>Rev Hub</b><small>by <em>Suraasa</em></small></span>
             </Link>
-
-            <nav className="app-tabs" aria-label="Main">
-              {WORK.map(tab)}
-              {tab(['/records/contacts', 'Contacts', 'contact'])}
-              <Menu label="Schools" icon="branch" active={SCHOOLS.some(([h]) => active(h))}>{SCHOOLS.map(item)}</Menu>
-              {tab(['/records/leads', 'Leads', 'lead'])}
-              {tab(['/deals/board', 'Deals', 'deal'])}
-              {tab(['/reports', 'Reports', 'board'])}
-              <Menu label="More" active={moreActive}>
-                <div className="menu-label">Tools</div>
-                {tools.map(item)}
-                {LATER.map(([l, icon]) => <span key={l} className="menu-item soon"><Icon name={icon} size={16} /><span>{l}</span><span className="nav-meta">Soon</span></span>)}
-                {isAdmin && <><div className="menu-label">Settings</div>{SETTINGS.map(item)}</>}
-              </Menu>
-            </nav>
-
-            <span className="appbar-spacer" />
-            <button type="button" className="search-trigger" onClick={() => setPalette(true)} aria-label="Search records (Ctrl+K)">
-              <Icon name="search" /><span>Search or jump to…</span><Kbd>Ctrl K</Kbd>
-            </button>
-            <Menu label="Create" align="end" className="btn btn-accent appbar-create" trigger={<><Icon name="plus" /><span>Create</span></>}>
-              {CREATE.map(item)}
-            </Menu>
-            <ThemeToggle className="appbar-icon" />
-            <Menu label="Your account" align="end" className="avatar-btn" trigger={<span className="avatar" aria-hidden>{initials(name)}</span>}>
-              <div className="menu-who"><strong>{name}</strong><small>{role ?? 'No role yet'}</small></div>
-              {item(['/change-password', 'Change password', 'key'])}
-              <button type="button" className="menu-item" role="menuitem" onClick={() => setHelp(true)}><Icon name="keyboard" size={16} /><span>Keyboard shortcuts</span></button>
-              <button type="button" className="menu-item" role="menuitem" onClick={signOut}><Icon name="logout" size={16} /><span>Sign out</span></button>
-            </Menu>
+            <IconButton className="sidebar-close mobile-only" icon="x" label="Close menu" onClick={() => setNavOpen(false)} />
           </div>
-        </header>
 
-        {/* Narrow screens: every page in one list that slides in from the left. */}
-        <nav className="sidebar" aria-label="Menu" aria-hidden={!navOpen || undefined}>
-          <div className="brand">
-            <img className="brand-mark" src="/icon.png" alt="" width={28} height={28} />
-            <span className="brand-name"><b>Rev Hub</b><small>by <em>Suraasa</em></small></span>
-            <IconButton className="sidebar-close" icon="x" label="Close menu" onClick={() => setNavOpen(false)} />
+          <div className="side-scroll">
+            {groups.map((g) => {
+              const open = !g.collapsible || !closedGroups.has(g.id) || g.items.some(([h]) => active(h));
+              return (
+                <div key={g.id} className={`nav-group${open ? ' open' : ''}`}>
+                  {g.collapsible ? (
+                    <button type="button" className="nav-label nav-toggle" aria-expanded={open} onClick={() => toggleGroup(g.id)}>
+                      <span>{g.label}</span><Icon name="chevronDown" size={13} />
+                    </button>
+                  ) : <div className="nav-label"><span>{g.label}</span></div>}
+                  {open && <div className="nav-items">{g.items.map(link)}</div>}
+                </div>
+              );
+            })}
+            {LATER.map(([l, icon]) => <span key={l} className="nav-link soon" data-tip={`${l} (soon)`}><Icon name={icon} size={18} /><span className="nav-text">{l}</span><span className="nav-meta">Soon</span></span>)}
           </div>
-          {WORK.map(link)}
-          <div className="nav-label">Records</div>
-          {RECORDS.map(link)}
-          {canImport && link(['/import', 'Import', 'upload'])}
-          {link(['/reports', 'Reports', 'board'])}
-          {link(['/email/sent', 'Sent emails', 'mail'])}
-          {link(['/email/templates', 'Email templates', 'edit'])}
-          {LATER.map(([l, icon]) => <span key={l} className="nav-link soon"><Icon name={icon} size={18} /><span>{l}</span><span className="nav-meta">Soon</span></span>)}
-          {isAdmin && <><div className="nav-label">Settings</div>{SETTINGS.map(link)}</>}
+
           <div className="sidebar-foot">
-            <div className="user-chip">
+            <div className="user-chip mobile-flex">
               <span className="avatar" aria-hidden>{initials(name)}</span>
               <span className="who"><span>{name}</span><small>{role ?? 'No role yet'}</small></span>
             </div>
-            {link(['/change-password', 'Change password', 'key'])}
-            <button type="button" className="nav-link nav-button" onClick={signOut}><Icon name="logout" size={18} /><span>Sign out</span></button>
+            <Link href="/change-password" className="nav-link mobile-flex"><Icon name="key" size={18} /><span className="nav-text">Change password</span></Link>
+            <button type="button" className="nav-link nav-button mobile-flex" onClick={signOut}><Icon name="logout" size={18} /><span className="nav-text">Sign out</span></button>
+            <button type="button" className="nav-link nav-button collapse-btn desktop-only" onClick={toggleCollapsed} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'} data-tip={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}>
+              <Icon name={collapsed ? 'chevronRight' : 'chevronLeft'} size={18} /><span className="nav-text">Collapse sidebar</span>
+            </button>
           </div>
         </nav>
         {navOpen && <button type="button" className="nav-scrim" onClick={() => setNavOpen(false)} aria-label="Close menu" />}
 
-        <main id="main" className="main" tabIndex={-1}>{children}</main>
+        <div className="workspace">
+          <header className="topbar">
+            <IconButton className="mobile-only" icon="menu" label="Open menu" aria-expanded={navOpen} onClick={() => setNavOpen(true)} />
+            <div className="crumbs" aria-label="You are here">
+              <span className="crumb-section">{sectionOf(path)}</span><Icon name="chevronRight" size={13} /><strong>{pageTitle(path)}</strong>
+            </div>
+            <span className="topbar-spacer" />
+            <button type="button" className="search-trigger" onClick={() => setPalette(true)} aria-label="Search records (Ctrl+K)">
+              <Icon name="search" /><span>Search or jump to…</span><Kbd>Ctrl K</Kbd>
+            </button>
+            <Menu label="Create" align="end" className="btn btn-primary topbar-create" trigger={<><Icon name="plus" /><span>Create</span></>}>
+              <div className="menu-label">Create new</div>
+              {CREATE.map(menuItem)}
+            </Menu>
+            <ThemeToggle />
+            <Menu label="Your account" align="end" className="avatar-btn" trigger={<span className="avatar" aria-hidden>{initials(name)}</span>}>
+              <div className="menu-who"><span className="avatar" aria-hidden>{initials(name)}</span><span><strong>{name}</strong><small>{role ?? 'No role yet'}</small></span></div>
+              {menuItem(['/change-password', 'Change password', 'key'])}
+              <button type="button" className="menu-item" role="menuitem" onClick={() => setHelp(true)}><Icon name="keyboard" size={16} /><span>Keyboard shortcuts</span></button>
+              <div className="menu-sep" />
+              <button type="button" className="menu-item danger" role="menuitem" onClick={signOut}><Icon name="logout" size={16} /><span>Sign out</span></button>
+            </Menu>
+          </header>
+          <main id="main" className="main" tabIndex={-1}>{children}</main>
+        </div>
       </div>
       {palette && <CommandPalette onClose={() => setPalette(false)} isAdmin={isAdmin} />}
       {help && <ShortcutHelp onClose={() => setHelp(false)} />}

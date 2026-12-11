@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { isAdminRole, resetLookups, useMe, type Pipeline } from '@/components/lookups';
+import { Icon } from '@/components/icons';
 import { api } from '@/lib/client';
 import { Badge, Button, Card, Dialog, EmptyState, IconButton, PageHeader, Skeleton, useFeedback } from '@/components/ui';
 
@@ -14,6 +15,17 @@ export default function PipelinesSettings() {
   const { toast, confirm } = useFeedback();
   const load = async () => { setPipelines(await api<Pipeline[]>('GET', '/pipelines')); resetLookups(); };
   useEffect(() => { load(); api<typeof products>('GET', '/products').then(setProducts); }, []);
+  const [drag, setDrag] = useState<{ pipelineId: string; id: string } | null>(null);
+  const [over, setOver] = useState('');
+  // Drag a stage by its grip onto another open stage. The new order shows at once and goes back if saving fails.
+  const reorder = async (p: Pipeline, fromId: string, toId: string) => {
+    const ids = p.stages.filter((s) => s.state === 'open').map((s) => s.id);
+    const next = ids.filter((x) => x !== fromId); next.splice(next.indexOf(toId), 0, fromId);
+    const before = pipelines;
+    setPipelines((all) => all?.map((x) => x.id !== p.id ? x : { ...x, stages: [...next.map((id) => x.stages.find((s) => s.id === id)!), ...x.stages.filter((s) => s.state !== 'open')] }) ?? all);
+    try { await api('PUT', `/pipelines/${p.id}/stage-order`, { stageIds: next }); toast('Stage order saved.', 'success'); await load(); }
+    catch (e) { setPipelines(before); toast(`Not saved: ${(e as Error).message}`, 'danger'); }
+  };
   const run = async (fn: () => Promise<unknown>, done?: string) => { setError(''); try { await fn(); await load(); if (done) toast(done); } catch (e) { toast((e as Error).message, 'danger'); } };
 
   if (me && !isAdminRole(me.role)) return <Card><EmptyState icon="pipeline" title="Only CRM admins can change pipelines" /></Card>;
@@ -28,12 +40,20 @@ export default function PipelinesSettings() {
         return (
           <Card key={p.id} flush label={`${p.name} pipeline`} title={<>{p.name} <span className="muted small">· {p.product}</span></>} actions={<Button size="sm" icon="edit" onClick={() => setRenaming(p)}>Rename</Button>}>
             <div className="table-wrap"><table>
-              <thead><tr><th>Stage</th><th>Win probability</th><th>Type</th><th /></tr></thead>
+              <thead><tr><th className="grip-col" aria-label="Drag to reorder" /><th>Stage</th><th>Win probability</th><th>Type</th><th /></tr></thead>
               <tbody>
                 {p.stages.map((s) => {
                   const i = open.findIndex((x) => x.id === s.id);
                   return (
-                    <tr key={s.id}>
+                    <tr key={s.id} className={drag?.id === s.id ? 'row-dragging' : over === s.id && drag && drag.id !== s.id ? 'row-over' : undefined}
+                      onDragOver={(e) => { if (drag && drag.pipelineId === p.id && s.state === 'open') { e.preventDefault(); setOver(s.id); } }}
+                      onDragLeave={() => setOver((o) => (o === s.id ? '' : o))}
+                      onDrop={(e) => { e.preventDefault(); if (drag && drag.id !== s.id) reorder(p, drag.id, s.id); setDrag(null); setOver(''); }}>
+                      <td className="grip-col">{s.state === 'open' && open.length > 1 && (
+                        <span className="row-grip big" draggable title="Drag to reorder" aria-hidden
+                          onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', s.id); const row = (e.currentTarget as HTMLElement).closest('tr'); if (row) e.dataTransfer.setDragImage(row, 20, 20); setDrag({ pipelineId: p.id, id: s.id }); }}
+                          onDragEnd={() => { setDrag(null); setOver(''); }}><Icon name="grid" size={13} /></span>
+                      )}</td>
                       <td><input className="input compact w-full" aria-label="Stage name" defaultValue={s.name} onBlur={(e) => { if (e.target.value !== s.name) run(() => api('PATCH', `/stages/${s.id}`, { name: e.target.value }), 'Stage renamed.'); }} /></td>
                       <td className="nowrap"><input className="input compact w-prob" aria-label={`${s.name} probability`} type="number" min={0} max={100} defaultValue={s.probability} onBlur={(e) => { if (Number(e.target.value) !== s.probability) run(() => api('PATCH', `/stages/${s.id}`, { probability: Number(e.target.value) }), 'Probability saved.'); }} /> %</td>
                       <td>{s.state === 'open' ? <Badge>Open</Badge> : s.state === 'won' ? <Badge tone="success">Closed won</Badge> : <Badge tone="danger">Closed lost</Badge>}</td>

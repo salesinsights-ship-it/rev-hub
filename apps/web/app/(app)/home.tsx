@@ -1,133 +1,282 @@
 'use client';
 import Link from 'next/link';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { useLookups, useMe } from '@/components/lookups';
+import { useCallback, useEffect, useMemo, useState, type DragEvent, type ReactNode } from 'react';
+import { BarList, ColumnChart, Delta, Metric, shortMoney, SplitBar, Sparkline } from '@/components/dashboard';
+import { Icon } from '@/components/icons';
+import { useLookups, useMe, type Stage } from '@/components/lookups';
 import { NewTask, TaskRow, type Task } from '@/components/tasks';
-import { Icon, type IconName } from '@/components/icons';
-import { Alert, Badge, ButtonLink, Card, EmptyState, Skeleton, toneFor } from '@/components/ui';
+import { Alert, Badge, ButtonLink, EmptyState, Skeleton, toneFor, useFeedback } from '@/components/ui';
 import { api, qs } from '@/lib/client';
 import { LEAD_STATUS, money, when, type Row } from '@/lib/objects';
 
-interface BoardStage { id: string; name: string; state: 'open' | 'won' | 'lost'; total: number; deals: unknown[] }
-interface Summary {
+// Everything on this page is live CRM data, counted by the same report engine as Reports, so each person only ever
+// sees numbers for the records their role may view. Nothing is estimated or invented.
+
+interface ReportRow { key: string | null; label: string; value: number; count: number }
+interface ReportResult { rows: ReportRow[]; total: { value: number | null; count: number } }
+interface Listed { rows: Row[]; total: number; refs: Record<string, Record<string, string>> }
+interface Data {
   overdue: Task[]; today: Task[];
-  leads: { rows: Row[]; total: number; refs: Record<string, Record<string, string>> };
-  stages: { name: string; count: number; total: number }[];
-  openValue: number; openCount: number;
+  weekly: { key: string; label: string; value: number }[];
+  leads30: number; leadsPrev30: number;
+  status: ReportRow[];
+  stages: ReportRow[];
+  wonMonth: { value: number; count: number };
+  teamLeads: ReportRow[]; teamOpen: ReportRow[]; teamWon: ReportRow[];
+  recentLeads: Listed; recentDeals: Listed;
 }
 
-const METRICS: { label: string; icon: IconName; href: (meId?: string) => string; value: (s: Summary | null) => ReactNode; sub: (s: Summary | null) => string; alert?: (s: Summary | null) => boolean }[] = [
-  { label: 'Overdue tasks', icon: 'alert', href: () => '/tasks', value: (s) => s ? s.overdue.length : <Skeleton width={40} height={28} />, sub: () => 'Assigned to you', alert: (s) => !!s?.overdue.length },
-  { label: 'Due today', icon: 'calendar', href: () => '/tasks', value: (s) => s ? s.today.length : <Skeleton width={40} height={28} />, sub: () => 'India time' },
-  { label: 'New leads', icon: 'lead', href: (id) => id ? `/records/leads?status=new&ownerId=${id}` : '/records/leads', value: (s) => s ? s.leads.total.toLocaleString('en-IN') : <Skeleton width={40} height={28} />, sub: () => 'Not contacted yet' },
-  { label: 'Open pipeline', icon: 'deal', href: () => '/deals/board', value: (s) => s ? money(s.openValue) || '₹0' : <Skeleton width={90} height={28} />, sub: (s) => s ? `${s.openCount} open deal${s.openCount === 1 ? '' : 's'}` : ' ' },
-];
+const WIDGETS = ['leads', 'pipeline', 'team', 'tasks', 'status', 'recent'] as const;
+type WidgetId = (typeof WIDGETS)[number];
+const LAYOUT_KEY = 'crm.home.layout.v2';
 
 const greeting = () => {
   const h = Number(new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false }));
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 };
+const isoDay = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+const daysAgo = (n: number) => isoDay(new Date(Date.now() - n * 864e5));
+const run = (objectType: string, definition: unknown) => api<ReportResult>('POST', '/reports/run', { objectType, definition });
 
-/** Home: what needs me today. Everything here is live data for the signed-in person. */
+/** Twelve Monday-starting weeks ending this week, with empty weeks filled in as zero. */
+function lastWeeks(rows: ReportRow[], n = 12) {
+  const byKey = new Map(rows.map((r) => [r.key, r.value]));
+  const now = new Date();
+  const monday = new Date(now); monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+  return Array.from({ length: n }, (_, i) => {
+    const d = new Date(monday); d.setDate(monday.getDate() - (n - 1 - i) * 7);
+    const key = isoDay(d);
+    return { key, label: d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }), value: byKey.get(key) ?? 0 };
+  });
+}
+
 export function Home({ firstName }: { firstName: string }) {
   const me = useMe();
   const lk = useLookups();
-  const [s, setS] = useState<Summary | null>(null);
+  const { toast } = useFeedback();
+  const [d, setD] = useState<Data | null>(null);
   const [error, setError] = useState('');
+  const [order, setOrder] = useState<WidgetId[]>([...WIDGETS]);
+  const [dragId, setDragId] = useState<WidgetId | null>(null);
+  const [overId, setOverId] = useState<WidgetId | null>(null);
   const canAdd = !!me && me.role !== 'Read Only' && me.role !== 'Manager';
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? '[]') as string[];
+      const valid = saved.filter((x): x is WidgetId => (WIDGETS as readonly string[]).includes(x));
+      if (valid.length) setOrder([...valid, ...WIDGETS.filter((w) => !valid.includes(w))]);
+    } catch { /* storage off: default order */ }
+  }, []);
+
+  const stageById = useMemo(() => {
+    const m = new Map<string, Stage & { pipeline: string }>();
+    for (const p of lk?.pipelines ?? []) for (const s of p.stages) m.set(s.id, { ...s, pipeline: p.name });
+    return m;
+  }, [lk]);
 
   const load = useCallback(async () => {
     if (!me || !lk) return;
     setError('');
     try {
+      const allStages = lk.pipelines.flatMap((p) => p.stages);
+      const won = allStages.filter((s) => s.state === 'won').map((s) => s.id);
+      const closed = allStages.filter((s) => s.state !== 'open').map((s) => s.id);
       const mine = { ownerId: me.id, status: 'open' };
-      const [overdue, today, leads, boards] = await Promise.all([
+      const [overdue, today, weekly, leads30, leadsPrev30, status, stages, wonMonth, teamLeads, teamOpen, teamWon, recentLeads, recentDeals] = await Promise.all([
         api<Task[]>('GET', `/tasks?${qs({ ...mine, due: 'overdue' })}`),
         api<Task[]>('GET', `/tasks?${qs({ ...mine, due: 'today' })}`),
-        api<Summary['leads']>('GET', `/records/leads?${qs({ ownerId: me.id, status: 'new', limit: 6, sort: 'createdAt', dir: 'desc' })}`),
-        Promise.all(lk.pipelines.map((p) => api<{ stages: BoardStage[] }>('GET', `/pipelines/${p.id}/board?${qs({ ownerId: me.id })}`).catch(() => ({ stages: [] as BoardStage[] })))),
+        run('leads', { measure: { fn: 'count' }, groupBy: 'createdAt', bucket: 'week', dateField: 'createdAt', range: { preset: 'last_90_days' } }),
+        run('leads', { measure: { fn: 'count' }, dateField: 'createdAt', range: { preset: 'last_30_days' } }),
+        run('leads', { measure: { fn: 'count' }, dateField: 'createdAt', range: { preset: 'custom', from: daysAgo(59), to: daysAgo(30) } }),
+        run('leads', { measure: { fn: 'count' }, groupBy: 'status', dateField: 'createdAt', range: { preset: 'last_90_days' }, limit: 20 }),
+        run('deals', { measure: { fn: 'sum', field: 'amountInr' }, groupBy: 'stageId', limit: 200 }),
+        won.length ? run('deals', { measure: { fn: 'sum', field: 'amountInr' }, dateField: 'closedAt', range: { preset: 'this_month' }, filters: [{ field: 'stageId', op: 'is', value: won }] }) : Promise.resolve({ rows: [], total: { value: 0, count: 0 } }),
+        run('leads', { measure: { fn: 'count' }, groupBy: 'ownerId', dateField: 'createdAt', range: { preset: 'last_30_days' }, limit: 50 }),
+        run('deals', { measure: { fn: 'sum', field: 'amountInr' }, groupBy: 'ownerId', limit: 50, ...(closed.length ? { filters: [{ field: 'stageId', op: 'is_not', value: closed }] } : {}) }),
+        won.length ? run('deals', { measure: { fn: 'sum', field: 'amountInr' }, groupBy: 'ownerId', dateField: 'closedAt', range: { preset: 'this_month' }, limit: 50, filters: [{ field: 'stageId', op: 'is', value: won }] }) : Promise.resolve({ rows: [], total: { value: 0, count: 0 } }),
+        api<Listed>('GET', `/records/leads?${qs({ sort: 'updatedAt', dir: 'desc', limit: 5 })}`),
+        api<Listed>('GET', `/records/deals?${qs({ sort: 'updatedAt', dir: 'desc', limit: 5 })}`),
       ]);
-      // Pipelines share the starter stage names, so open deals are summed by stage name in board order.
-      const order: string[] = []; const by = new Map<string, { count: number; total: number }>();
-      for (const b of boards) for (const st of b.stages) {
-        if (st.state !== 'open') continue;
-        if (!by.has(st.name)) { by.set(st.name, { count: 0, total: 0 }); order.push(st.name); }
-        const v = by.get(st.name)!; v.count += st.deals.length; v.total += Number(st.total || 0);
-      }
-      const stages = order.map((name) => ({ name, ...by.get(name)! }));
-      setS({ overdue, today, leads, stages, openValue: stages.reduce((a, x) => a + x.total, 0), openCount: stages.reduce((a, x) => a + x.count, 0) });
+      setD({
+        overdue, today, weekly: lastWeeks(weekly.rows), leads30: leads30.total.count, leadsPrev30: leadsPrev30.total.count,
+        status: status.rows, stages: stages.rows, wonMonth: { value: wonMonth.total.value ?? 0, count: wonMonth.total.count },
+        teamLeads: teamLeads.rows, teamOpen: teamOpen.rows, teamWon: teamWon.rows, recentLeads, recentDeals,
+      });
     } catch (e) { setError((e as Error).message); }
   }, [me, lk]);
   useEffect(() => { load(); }, [load]);
 
-  const maxStage = Math.max(1, ...(s?.stages.map((x) => x.count) ?? [1]));
-  const followUps = s ? [...s.overdue, ...s.today] : [];
+  // Pipeline: open stages only, in board order, across pipelines (stages that share a name are added together).
+  const pipeline = useMemo(() => {
+    if (!d || !lk) return null;
+    const byName = new Map<string, { value: number; count: number; pos: number }>();
+    for (const r of d.stages) {
+      const s = r.key ? stageById.get(r.key) : undefined;
+      if (!s || s.state !== 'open') continue;
+      const cur = byName.get(s.name) ?? { value: 0, count: 0, pos: s.position };
+      byName.set(s.name, { value: cur.value + r.value, count: cur.count + r.count, pos: Math.min(cur.pos, s.position) });
+    }
+    const rows = [...byName.entries()].sort((a, b) => a[1].pos - b[1].pos).map(([name, v]) => ({ name, ...v }));
+    return { rows, value: rows.reduce((a, r) => a + r.value, 0), count: rows.reduce((a, r) => a + r.count, 0) };
+  }, [d, lk, stageById]);
+
+  const team = useMemo(() => {
+    if (!d) return [];
+    const people = new Map<string, { id: string; name: string; leads: number; open: number; openCount: number; won: number }>();
+    const get = (r: ReportRow) => {
+      const id = r.key ?? 'none';
+      if (!people.has(id)) people.set(id, { id, name: r.key ? r.label : 'No owner', leads: 0, open: 0, openCount: 0, won: 0 });
+      return people.get(id)!;
+    };
+    for (const r of d.teamLeads) get(r).leads = r.count;
+    for (const r of d.teamOpen) { const p = get(r); p.open = r.value; p.openCount = r.count; }
+    for (const r of d.teamWon) get(r).won = r.value;
+    return [...people.values()].filter((p) => p.id !== 'none').sort((a, b) => b.won - a.won || b.open - a.open || b.leads - a.leads).slice(0, 8);
+  }, [d]);
+
+  const qualified = d?.status.find((r) => r.key === 'qualified')?.count ?? 0;
+  const statusTotal = d?.status.reduce((a, r) => a + r.count, 0) ?? 0;
+  const followUps = d ? [...d.overdue, ...d.today] : [];
+
+  // Widget order: drag a card by its handle; the order is kept for you in this browser.
+  const saveOrder = (next: WidgetId[]) => {
+    setOrder(next);
+    try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(next)); } catch { /* storage off */ }
+  };
+  const onDrop = (target: WidgetId) => {
+    if (!dragId || dragId === target) return;
+    const next = order.filter((x) => x !== dragId);
+    next.splice(next.indexOf(target), 0, dragId);
+    saveOrder(next);
+    toast('Dashboard layout saved on this browser.', 'success');
+  };
+  const reset = () => { saveOrder([...WIDGETS]); toast('Dashboard layout reset.', 'info'); };
+
+  const loading = <div className="stack-sm">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} height={14} width={`${90 - i * 12}%`} />)}</div>;
+
+  const widgets: Record<WidgetId, { title: string; wide?: boolean; action?: ReactNode; body: ReactNode }> = {
+    leads: {
+      title: 'New leads per week', wide: true, action: <Link className="small" href="/reports">Reports</Link>,
+      body: d ? (d.weekly.some((w) => w.value) ? <ColumnChart data={d.weekly} label="New leads per week, last 12 weeks" /> : <EmptyState icon="lead" title="No leads in the last 12 weeks">New leads appear here week by week.</EmptyState>) : <Skeleton height={180} />,
+    },
+    pipeline: {
+      title: 'Open pipeline by stage', action: <Link className="small" href="/deals/board">Board</Link>,
+      body: pipeline ? (pipeline.rows.length ? <BarList rows={pipeline.rows.map((r) => ({ key: r.name, label: r.name, value: r.value, note: `${r.count} deal${r.count === 1 ? '' : 's'}`, href: '/deals/board' }))} format={shortMoney} /> : <EmptyState icon="deal" title="No open deals">Deals in open stages show up here.</EmptyState>) : loading,
+    },
+    tasks: {
+      title: 'Your follow-ups', action: <Link className="small" href="/tasks">All tasks</Link>,
+      body: (
+        <>
+          {canAdd && <NewTask onCreated={load} />}
+          {!d && loading}
+          {d && followUps.length === 0 && <EmptyState icon="tasks" title="You're clear for today">Nothing overdue and nothing due today.</EmptyState>}
+          {followUps.length > 0 && <ul className="task-list">{followUps.map((t) => <TaskRow key={t.id} task={t} onChange={load} />)}</ul>}
+        </>
+      ),
+    },
+    team: {
+      title: 'Team performance', wide: true, action: <span className="muted small">Leads: last 30 days · Won: this month</span>,
+      body: !d ? loading : team.length === 0 ? <EmptyState icon="users" title="No owner activity yet">Leads and deals assigned to people show up here.</EmptyState> : (
+        <div className="table-wrap team-table">
+          <table>
+            <thead><tr><th>Owner</th><th className="num">New leads</th><th className="num">Open pipeline</th><th className="num">Won this month</th><th aria-label="Share of won value" /></tr></thead>
+            <tbody>
+              {team.map((p) => {
+                const topWon = Math.max(1, ...team.map((x) => x.won));
+                return (
+                  <tr key={p.id}>
+                    <td><span className="who-cell"><span className="avatar sm" aria-hidden>{p.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase()}</span>{p.name}</span></td>
+                    <td className="num"><Link href={`/records/leads?${qs({ ownerId: p.id })}`}>{p.leads.toLocaleString('en-IN')}</Link></td>
+                    <td className="num">{p.open ? money(p.open) : '—'}<small className="muted"> {p.openCount ? `· ${p.openCount}` : ''}</small></td>
+                    <td className="num strong">{p.won ? money(p.won) : '—'}</td>
+                    <td className="meter-cell"><span className="meter"><span style={{ width: `${(p.won / topWon) * 100}%` }} /></span></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ),
+    },
+    status: {
+      title: 'Where new leads stand', action: <span className="muted small">Last 90 days</span>,
+      body: !d ? loading : statusTotal === 0 ? <EmptyState icon="lead" title="No leads in the last 90 days" /> : (
+        <SplitBar parts={['new', 'attempting', 'connected', 'qualified', 'disqualified'].map((k, i) => ({
+          key: k, label: LEAD_STATUS[k] ?? k, value: d.status.find((r) => r.key === k)?.count ?? 0,
+          color: ['var(--c6)', 'var(--c4)', 'var(--c3)', 'var(--c2)', 'var(--danger)'][i]!,
+        }))} />
+      ),
+    },
+    recent: {
+      title: 'Recently updated', wide: true, action: <Link className="small" href="/records/leads?sort=updatedAt&dir=desc">Leads</Link>,
+      body: !d ? loading : (d.recentLeads.rows.length + d.recentDeals.rows.length === 0) ? <EmptyState icon="refresh" title="Nothing updated yet" /> : (
+        <ul className="feed">
+          {[...d.recentLeads.rows.map((r) => ({ r, kind: 'lead' as const })), ...d.recentDeals.rows.map((r) => ({ r, kind: 'deal' as const }))]
+            .sort((a, b) => String(b.r.updatedAt).localeCompare(String(a.r.updatedAt))).slice(0, 7)
+            .map(({ r, kind }) => (
+              <li key={`${kind}${r.id}`}>
+                <span className={`feed-dot ${kind}`}><Icon name={kind} size={13} /></span>
+                <span className="feed-main">
+                  <Link href={`/records/${kind}s/${r.id}`}>{String(kind === 'lead' ? r.title || 'Untitled lead' : r.name || 'Untitled deal')}</Link>
+                  <small>{kind === 'lead' ? <Badge tone={toneFor(String(r.status))}>{LEAD_STATUS[String(r.status)] ?? String(r.status)}</Badge> : <span>{stageById.get(String(r.stageId))?.name ?? 'Deal'}{r.amount ? ` · ${money(r.amount, String(r.currency || 'INR'))}` : ''}</span>}</small>
+                </span>
+                <time className="feed-time" dateTime={String(r.updatedAt)}>{when(r.updatedAt)}</time>
+              </li>
+            ))}
+        </ul>
+      ),
+    },
+  };
+
+  const weeklyValues = d?.weekly.map((w) => w.value) ?? [];
   return (
     <>
       <section className="home-hero">
         <div className="home-hero-text">
           <span className="home-hero-eyebrow">{new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long' })}</span>
           <h1>{greeting()}, {firstName}</h1>
-          <p>Here is what needs you today: follow-ups, new leads and your open pipeline.</p>
+          <p>{d ? `${followUps.length ? `${followUps.length} follow-up${followUps.length === 1 ? '' : 's'} need${followUps.length === 1 ? 's' : ''} you today` : 'No follow-ups due today'} · ${d.leads30.toLocaleString('en-IN')} new lead${d.leads30 === 1 ? '' : 's'} in the last 30 days.` : 'Pulling together your day…'}</p>
         </div>
         <div className="home-hero-actions">
           <ButtonLink href="/records/leads?new=1" icon="plus" className="btn-accent">New lead</ButtonLink>
+          <ButtonLink href="/tasks?new=1" icon="tasks" className="btn-on-dark">Add task</ButtonLink>
           <ButtonLink href="/deals/board" icon="deal" className="btn-on-dark">Deal board</ButtonLink>
         </div>
       </section>
-      {error && <Alert onRetry={load}>Could not load your summary: {error}</Alert>}
+      {error && <Alert onRetry={load}>Could not load the dashboard: {error}</Alert>}
 
-      <div className="stat-row home-stats">
-        {METRICS.map((metric) => (
-          <Link className="stat" href={metric.href(me?.id)} key={metric.label}>
-            <span className="stat-top"><span className="label">{metric.label}</span><span className="stat-icon"><Icon name={metric.icon} size={17} /></span></span>
-            <span className={`value${metric.alert?.(s) ? ' alert' : ''}`}>{metric.value(s)}</span>
-            <span className="sub">{metric.sub(s)}</span>
-          </Link>
-        ))}
+      <div className="metrics home-stats">
+        <Metric label="New leads" icon="lead" href="/records/leads?sort=createdAt&dir=desc" value={d ? d.leads30.toLocaleString('en-IN') : <Skeleton width={60} height={30} />} sub={d ? <Delta now={d.leads30} before={d.leadsPrev30} /> : 'Last 30 days'}>
+          <Sparkline values={weeklyValues} label="New leads per week, last 12 weeks" />
+        </Metric>
+        <Metric label="Open pipeline" icon="deal" href="/deals/board" value={pipeline ? shortMoney(pipeline.value) : <Skeleton width={90} height={30} />} sub={pipeline ? `${pipeline.count.toLocaleString('en-IN')} open deal${pipeline.count === 1 ? '' : 's'}` : ' '} />
+        <Metric label="Won this month" icon="star" href="/records/deals?sort=updatedAt&dir=desc" value={d ? shortMoney(d.wonMonth.value) : <Skeleton width={90} height={30} />} sub={d ? `${d.wonMonth.count} deal${d.wonMonth.count === 1 ? '' : 's'} closed won` : ' '} />
+        <Metric label="Qualified" icon="check" href="/records/leads?status=qualified" value={d ? `${statusTotal ? Math.round((qualified / statusTotal) * 100) : 0}%` : <Skeleton width={60} height={30} />} sub={d ? `${qualified.toLocaleString('en-IN')} of ${statusTotal.toLocaleString('en-IN')} leads, last 90 days` : ' '} />
+        <Metric label="Your follow-ups" icon="tasks" href="/tasks" tone={d?.overdue.length ? 'alert' : undefined} value={d ? followUps.length : <Skeleton width={40} height={30} />} sub={d ? (d.overdue.length ? `${d.overdue.length} overdue` : 'Nothing overdue') : ' '} />
       </div>
 
-      <div className="home-grid">
-        <Card title="Your follow-ups" actions={<Link href="/tasks" className="small">All tasks</Link>}>
-          {canAdd && <NewTask onCreated={load} />}
-          {!s && <div className="stack-sm">{Array.from({ length: 3 }, (_, i) => <Skeleton key={i} height={18} />)}</div>}
-          {s && followUps.length === 0 && <EmptyState icon="tasks" title="You're clear for today">Nothing overdue and nothing due today.</EmptyState>}
-          {followUps.length > 0 && <ul className="task-list">{followUps.map((t) => <TaskRow key={t.id} task={t} onChange={load} />)}</ul>}
-        </Card>
-
-        <div className="stack">
-          <Card title="Your open deals by stage" actions={<Link href="/deals/board" className="small">Board</Link>}>
-            {!s && <div className="stack-sm">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} height={14} />)}</div>}
-            {s && s.openCount === 0 && <EmptyState icon="deal" title="No open deals">Deals you own show up here by stage.</EmptyState>}
-            {s && s.openCount > 0 && (
-              <ul className="stage-bars">
-                {s.stages.map((x) => (
-                  <li key={x.name}>
-                    <span>{x.name}</span>
-                    <span className="bar" role="img" aria-label={`${x.count} deals`}><span style={{ width: `${(x.count / maxStage) * 100}%` }} /></span>
-                    <span className="val">{x.count} · {money(x.total) || '₹0'}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
-
-          <Card title="New leads for you" actions={me && <Link href={`/records/leads?status=new&ownerId=${me.id}`} className="small">All</Link>}>
-            {!s && <div className="stack-sm">{Array.from({ length: 3 }, (_, i) => <Skeleton key={i} height={16} />)}</div>}
-            {s && s.leads.rows.length === 0 && <EmptyState icon="lead" title="No new leads">Leads assigned to you that nobody has contacted yet appear here.</EmptyState>}
-            {s && s.leads.rows.length > 0 && (
-              <ul className="links">
-                {s.leads.rows.map((l) => (
-                  <li key={l.id}>
-                    <Link href={`/records/leads/${l.id}`}>{String(l.title || 'Untitled lead')}</Link>
-                    <Badge tone={toneFor(String(l.status))}>{LEAD_STATUS[String(l.status)]}</Badge>
-                    <span className="sub">{when(l.createdAt)}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
-        </div>
+      <div className="widgets-head">
+        <h2>Overview</h2>
+        <span className="muted small">Drag a card by <Icon name="grid" size={12} /> to rearrange.</span>
+        {order.join() !== WIDGETS.join() && <button type="button" className="link-btn small" onClick={reset}>Reset layout</button>}
+      </div>
+      <div className="widgets">
+        {order.map((id) => {
+          const w = widgets[id];
+          return (
+            <section key={id} className={`widget card${w.wide ? ' wide' : ''}${dragId === id ? ' dragging' : ''}${overId === id && dragId !== id ? ' drop-target' : ''}`} aria-label={w.title}
+              onDragOver={(e: DragEvent) => { if (dragId) { e.preventDefault(); setOverId(id); } }}
+              onDragLeave={() => setOverId((o) => (o === id ? null : o))}
+              onDrop={(e) => { e.preventDefault(); onDrop(id); setOverId(null); setDragId(null); }}>
+              <div className="card-head">
+                <span className="drag-handle" draggable aria-hidden title="Drag to move" onDragStart={(e) => { setDragId(id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); }} onDragEnd={() => { setDragId(null); setOverId(null); }}><Icon name="grid" size={13} /></span>
+                <h2>{w.title}</h2>{w.action}
+              </div>
+              {w.body}
+            </section>
+          );
+        })}
       </div>
     </>
   );

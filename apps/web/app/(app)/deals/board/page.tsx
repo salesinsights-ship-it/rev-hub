@@ -28,6 +28,7 @@ export default function DealBoard() {
   const [pending, setPending] = useState<Pending | null>(null);
   const [error, setError] = useState('');
   const [over, setOver] = useState('');
+  const [justMoved, setJustMoved] = useState('');
   const seqRef = useRef(0);
   const { toast } = useFeedback();
 
@@ -48,17 +49,25 @@ export default function DealBoard() {
     return () => ctrl.abort();
   }, [load]);
 
+  // Moves show at once (optimistic) and are saved through the normal record update; if the save fails, the card goes
+  // back where it was. Closing a deal as won or lost may need more details, which the dialog below asks for.
   async function move(card: Card, to: Column, extra: Record<string, unknown> = {}) {
     setError('');
+    const before = board;
+    if (before) setBoard(moveLocally(before, card.id, to.id));
+    setJustMoved(card.id);
     try {
       await api('PATCH', `/records/deals/${card.id}`, { stageId: to.id, ...extra });
       setPending(null);
-      toast(`“${card.name}” moved to ${to.name}.`);
+      toast(`“${card.name}” moved to ${to.name}.`, 'success');
       await load();
     } catch (e) {
+      if (before) setBoard(before);
       const msg = (e as Error).message;
       if (/lost reason|amount and close date/.test(msg) && Object.keys(extra).length === 0) setPending({ card, to });
-      else toast(msg, 'danger');
+      else toast(`Not moved: ${msg}`, 'danger');
+    } finally {
+      setTimeout(() => setJustMoved((id) => (id === card.id ? '' : id)), 900);
     }
   }
 
@@ -97,7 +106,7 @@ export default function DealBoard() {
       {board && board.stages.some((s) => s.count > 0) && (
         <div className="board" aria-label={`${board.pipeline.name} pipeline`}>
           {board.stages.map((s) => (
-            <section key={s.id} className={`lane ${s.state}${over === s.id ? ' drop' : ''}`} aria-label={`${s.name}, ${s.count} deals`}
+            <section key={s.id} className={`lane ${s.state}${over === s.id ? ' drop' : ''}${dragging ? ' armed' : ''}`} aria-label={`${s.name}, ${s.count} deals`}
               onDragOver={(e) => { if (dragging && board.canEdit) { e.preventDefault(); setOver(s.id); } }}
               onDragLeave={() => setOver((o) => (o === s.id ? '' : o))}
               onDrop={(e) => { e.preventDefault(); setOver(''); if (dragging && s.deals.every((d) => d.id !== dragging.id)) move(dragging, s); setDragging(null); }}>
@@ -105,9 +114,11 @@ export default function DealBoard() {
                 <span className="lane-name">{s.name}<span className="lane-count">{s.count}</span></span>
                 <span className="lane-sum">{money(s.total) || '₹0'} · {s.probability}%</span>
               </header>
-              {s.deals.length === 0 && <div className="lane-empty">No deals</div>}
+              {over === s.id && dragging && s.deals.every((d) => d.id !== dragging.id) && <div className="drop-slot" aria-hidden>Drop to move here</div>}
+              {s.deals.length === 0 && !(over === s.id && dragging) && <div className="lane-empty">No deals</div>}
               {s.deals.map((d) => (
-                <article key={d.id} className={`deal-card${dragging?.id === d.id ? ' dragging' : ''}`} draggable={board.canEdit} onDragStart={() => setDragging(d)} onDragEnd={() => { setDragging(null); setOver(''); }}>
+                <article key={d.id} className={`deal-card${dragging?.id === d.id ? ' dragging' : ''}${justMoved === d.id ? ' moved' : ''}`} draggable={board.canEdit}
+                  onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', d.id); setDragging(d); }} onDragEnd={() => { setDragging(null); setOver(''); }}>
                   <Link href={`/records/deals/${d.id}`}>{d.name}</Link>
                   <span className="amount">{d.amount !== null ? money(d.amount, d.currency) : <span className="muted">No amount</span>}</span>
                   <span className="meta"><span>{d.ownerId ? users[d.ownerId] ?? '' : 'No owner'}</span><span>{d.daysInStage}d in stage</span></span>
@@ -155,4 +166,17 @@ function CloseDialog({ pending, onCancel, onSave }: { pending: Pending; onCancel
       </form>
     </Dialog>
   );
+}
+
+/** The board with one card taken out of its lane and put at the top of another, counts and INR totals adjusted. */
+function moveLocally(b: Board, cardId: string, toId: string): Board {
+  const from = b.stages.find((s) => s.deals.some((d) => d.id === cardId));
+  const card = from?.deals.find((d) => d.id === cardId);
+  if (!from || !card || from.id === toId) return b;
+  const inr = card.currency === 'INR' && card.amount !== null ? Number(card.amount) : 0;
+  return {
+    ...b,
+    stages: b.stages.map((s) => s.id === from.id ? { ...s, deals: s.deals.filter((d) => d.id !== cardId), count: s.count - 1, total: Number(s.total || 0) - inr }
+      : s.id === toId ? { ...s, deals: [{ ...card, daysInStage: 0 }, ...s.deals], count: s.count + 1, total: Number(s.total || 0) + inr } : s),
+  };
 }

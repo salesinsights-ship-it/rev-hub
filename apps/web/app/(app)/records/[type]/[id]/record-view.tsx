@@ -11,7 +11,7 @@ import { ActivityItem, LogActivity, type Activity, type ActivityType } from '@/c
 import { OBJECT_ICON } from '@/components/command-palette';
 import { Icon } from '@/components/icons';
 import { Alert, Badge, Button, ButtonLink, Card, Dialog, EmptyState, PageHeader, Skeleton, toneFor, useFeedback } from '@/components/ui';
-import { isAdminRole, useFields, useMe, type Field } from '@/components/lookups';
+import { isAdminRole, useFields, useLookups, useMe, type Field } from '@/components/lookups';
 import { api, ApiError } from '@/lib/client';
 import { customDisplay, valueOf } from '@/lib/custom';
 import { byKey, bySlug, cell, CONTACT_DISPOSITIONS, LEAD_STATUS, money, when, type Refs, type Row } from '@/lib/objects';
@@ -223,6 +223,7 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
           }}>Delete</Button>}
         </div>
       </div>
+      {o.key === 'deal' && <StagePath pipelineId={String(r.pipelineId ?? '')} stageId={String(r.stageId ?? '')} />}
       {error && <Alert onRetry={load}>{error}</Alert>}
       {isDisqualified && (
         <Alert tone="warning">
@@ -471,5 +472,29 @@ function AddLink({ fromKey, onAdd }: { fromKey: string; onAdd: (typeId: string, 
       {err && <p role="alert" className="error">{err}</p>}
       <div><Button size="sm" icon="link" disabled={!typeId || !toId}>Link</Button></div>
     </form>
+  );
+}
+
+/** Where a deal sits in its pipeline: the open stages as a path, with the outcome at the end. */
+function StagePath({ pipelineId, stageId }: { pipelineId: string; stageId: string }) {
+  const lk = useLookups();
+  const p = lk?.pipelines.find((x) => x.id === pipelineId);
+  if (!p) return null;
+  const stages = [...p.stages].sort((a, b) => a.position - b.position);
+  const open = stages.filter((s) => s.state === 'open');
+  const current = stages.find((s) => s.id === stageId);
+  const idx = current?.state === 'open' ? open.findIndex((s) => s.id === stageId) : current ? open.length : -1;
+  return (
+    <ol className="stage-path" aria-label={`${p.name} pipeline: ${current?.name ?? 'no stage'}`}>
+      {open.map((s, i) => (
+        <li key={s.id} className={i < idx ? 'done' : i === idx ? 'current' : undefined} aria-current={i === idx ? 'step' : undefined}>
+          <span className="sp-dot" aria-hidden>{i < idx ? <Icon name="check" size={11} /> : i + 1}</span><span className="sp-name">{s.name}</span><span className="sp-prob">{s.probability}%</span>
+        </li>
+      ))}
+      <li className={`outcome${current?.state === 'won' ? ' won' : current?.state === 'lost' ? ' lost' : ''}`} aria-current={current && current.state !== 'open' ? 'step' : undefined}>
+        <span className="sp-dot" aria-hidden><Icon name={current?.state === 'lost' ? 'x' : 'star'} size={11} /></span>
+        <span className="sp-name">{current && current.state !== 'open' ? current.name : 'Won or lost'}</span>
+      </li>
+    </ol>
   );
 }

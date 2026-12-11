@@ -68,9 +68,7 @@ await check('4. Choosing a password opens the CRM', async () => {
   await p.locator('input[name=confirm]').fill(adminPassword);
   await p.getByRole('button', { name: 'Save password' }).click();
   await p.waitForURL(`${BASE}/`);
-  await p.getByRole('button', { name: 'More' }).click();
-  await p.getByRole('menuitem', { name: 'Users and teams' }).waitFor();
-  await p.keyboard.press('Escape');
+  await p.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Users and teams' }).waitFor();
   await shot('4-home');
 });
 

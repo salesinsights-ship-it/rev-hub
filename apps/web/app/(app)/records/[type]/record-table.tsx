@@ -1,4 +1,5 @@
 'use client';
+import type React from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
@@ -104,6 +105,44 @@ export function RecordTable({ slug }: { slug: string }) {
     saveColumns(slug, next);
     api('PUT', `/records/${slug}/columns`, { columns: next }).catch((e) => toast((e as Error).message, 'danger'));
   };
+  // Lead board: drag a card to another status. Shown at once, saved as a normal update, put back if saving fails.
+  const [leadDrag, setLeadDrag] = useState<{ id: string; status: string; title: string } | null>(null);
+  const [leadOver, setLeadOver] = useState('');
+  const [justMovedLead, setJustMovedLead] = useState('');
+  const moveLead = async (card: { id: string; status: string; title: string }, status: string, label: string) => {
+    const before = page;
+    setPage((p) => p && { ...p, rows: p.rows.map((x) => (x.id === card.id ? { ...x, status } : x)) });
+    setJustMovedLead(card.id);
+    try {
+      await api('PATCH', `/records/${slug}/${card.id}`, { status });
+      toast(`“${card.title || o.singular}” marked ${label.toLowerCase()}.`, 'success');
+    } catch (e) {
+      setPage(before);
+      toast(`Not moved: ${(e as Error).message}`, 'danger');
+    } finally { setTimeout(() => setJustMovedLead((x) => (x === card.id ? '' : x)), 900); }
+  };
+
+  // Column headers can be dragged onto each other to reorder; the order is saved to your account (as in Columns).
+  const [headDrag, setHeadDrag] = useState<string | null>(null);
+  const [headOver, setHeadOver] = useState<string | null>(null);
+  const headDnd = (k: string) => ({
+    draggable: true,
+    onDragStart: (e: React.DragEvent) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', k); setHeadDrag(k); },
+    onDragOver: (e: React.DragEvent) => { if (headDrag && headDrag !== k) { e.preventDefault(); setHeadOver(k); } },
+    onDragLeave: () => setHeadOver((o) => (o === k ? null : o)),
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault();
+      if (headDrag && headDrag !== k) {
+        const next = visibleColKeys.filter((x) => x !== headDrag);
+        next.splice(next.indexOf(k), 0, headDrag);
+        setCols(next);
+        toast('Column order saved.', 'success');
+      }
+      setHeadDrag(null); setHeadOver(null);
+    },
+    onDragEnd: () => { setHeadDrag(null); setHeadOver(null); },
+    'data-drag': headDrag === k ? 'source' : headOver === k ? 'over' : undefined,
+  });
   const resetCols = () => {
     setUserCols(null);
     saveColumns(slug, []);
@@ -371,12 +410,27 @@ export function RecordTable({ slug }: { slug: string }) {
           <div className="board record-board" aria-busy={!page || undefined}>
             {Object.entries(LEAD_STATUS).map(([status, label]) => {
               const rows = page?.rows.filter((r) => r.status === status) ?? [];
+              const dropOk = !!leadDrag && leadDrag.status !== status && status !== 'disqualified';
               return (
-                <section key={status} className="lane" aria-label={label}>
-                  <header><span className="lane-name"><Badge tone={toneFor(status)}>{label}</Badge><span className="lane-count">{page ? rows.length : '…'}</span></span></header>
+                <section key={status} className={`lane${leadOver === status && dropOk ? ' drop' : ''}${leadDrag ? ' armed' : ''}${leadDrag && status === 'disqualified' ? ' no-drop' : ''}`} aria-label={label}
+                  onDragOver={(e) => { if (dropOk) { e.preventDefault(); setLeadOver(status); } }}
+                  onDragLeave={() => setLeadOver((o) => (o === status ? '' : o))}
+                  onDrop={(e) => { e.preventDefault(); if (leadDrag && dropOk) moveLead(leadDrag, status, label); setLeadDrag(null); setLeadOver(''); }}>
+                  <header><span className="lane-name"><Badge tone={toneFor(status)}>{label}</Badge><span className="lane-count">{page ? rows.length : '…'}</span></span>
+                    {leadDrag && status === 'disqualified' && <span className="lane-sum">Open the lead to disqualify it with a reason</span>}</header>
                   {!page && <><Skeleton height={92} /><Skeleton height={92} /></>}
-                  {page && rows.length === 0 && <div className="lane-empty">None on this page</div>}
-                  {page && rows.map((r) => <RecordCard key={r.id} row={r} refs={page.refs} {...cardProps} compact />)}
+                  {leadOver === status && dropOk && <div className="drop-slot" aria-hidden>Drop to mark {label.toLowerCase()}</div>}
+                  {page && rows.length === 0 && !(leadOver === status && dropOk) && <div className="lane-empty">None on this page</div>}
+                  {page && rows.map((r) => {
+                    const editable = !binView && (page.canEdit ? !!page.canEdit[r.id] : canBulk) && r.status !== 'disqualified';
+                    return (
+                      <div key={r.id} className={`drag-wrap${leadDrag?.id === r.id ? ' dragging' : ''}${justMovedLead === r.id ? ' moved' : ''}`} draggable={editable}
+                        onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', r.id); setLeadDrag({ id: r.id, status: String(r.status), title: o.title(r) }); }}
+                        onDragEnd={() => { setLeadDrag(null); setLeadOver(''); }}>
+                        <RecordCard row={r} refs={page.refs} {...cardProps} compact />
+                      </div>
+                    );
+                  })}
                 </section>
               );
             })}
@@ -393,7 +447,7 @@ export function RecordTable({ slug }: { slug: string }) {
                       const s = SORTABLE[c.key] ?? c.key;
                       const active = s && params.sort === s;
                       return (
-                        <th key={c.key} className={c.kind === 'money' || c.key === 'quantity' || c.key === 'probability' ? 'num' : undefined} aria-sort={active ? (params.dir === 'desc' ? 'descending' : 'ascending') : undefined}>
+                        <th key={c.key} {...headDnd(c.key)} className={c.kind === 'money' || c.key === 'quantity' || c.key === 'probability' ? 'num' : undefined} aria-sort={active ? (params.dir === 'desc' ? 'descending' : 'ascending') : undefined}>
                           {s ? <button className="th-btn" onClick={() => sortBy(c.key)}>{c.label}{active ? <Icon name="chevronDown" size={12} className={params.dir === 'desc' ? undefined : 'flip'} /> : null}</button> : c.label}
                         </th>
                       );
@@ -402,7 +456,7 @@ export function RecordTable({ slug }: { slug: string }) {
                     if (!f) return null;
                     const active = params.sort === f.name;
                     return (
-                      <th key={f.name} className={f.type === 'number' ? 'num' : undefined} aria-sort={active ? (params.dir === 'desc' ? 'descending' : 'ascending') : undefined}>
+                      <th key={f.name} {...headDnd(f.name)} className={f.type === 'number' ? 'num' : undefined} aria-sort={active ? (params.dir === 'desc' ? 'descending' : 'ascending') : undefined}>
                         <button className="th-btn" onClick={() => sortBy(f.name)}>{f.label}{active ? <Icon name="chevronDown" size={12} className={params.dir === 'desc' ? undefined : 'flip'} /> : null}</button>
                       </th>
                     );

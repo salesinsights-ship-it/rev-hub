@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '@/lib/client';
 import { CUSTOM_TYPES, customDisplay } from '@/lib/custom';
 import { resetFields, type Field } from './lookups';
+import { Icon } from './icons';
 import { Alert, Button, Dialog, IconButton, useFeedback } from './ui';
 import './custom-fields.css';
 
@@ -85,6 +86,8 @@ export function ColumnsMenu({
 }) {
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [dragKey, setDragKey] = useState<string | null>(null);
+  const [overKey, setOverKey] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -108,6 +111,14 @@ export function ColumnsMenu({
     onChange(next);
   };
 
+  // Drag a visible column onto another to put it there; saved to your account like the arrow buttons.
+  const dropOn = (target: string) => {
+    if (!dragKey || dragKey === target) return;
+    const next = visible.filter((k) => k !== dragKey);
+    next.splice(next.indexOf(target), 0, dragKey);
+    onChange(next);
+  };
+
   const toggle = (key: string, checked: boolean) => {
     if (checked) onChange([...visible, key]);
     else if (visible.length > 1) onChange(visible.filter((k) => k !== key));
@@ -126,7 +137,11 @@ export function ColumnsMenu({
           </div>
           <div className="cf-menu-list">
             {activeCols.map((c, idx) => (
-              <div key={c.key} className="cf-menu-row">
+              <div key={c.key} className={`cf-menu-row draggable-row${dragKey === c.key ? ' dragging' : ''}${overKey === c.key && dragKey !== c.key ? ' over' : ''}`}
+                draggable onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', c.key); setDragKey(c.key); }}
+                onDragOver={(e) => { if (dragKey) { e.preventDefault(); setOverKey(c.key); } }} onDragLeave={() => setOverKey((k) => (k === c.key ? null : k))}
+                onDrop={(e) => { e.preventDefault(); dropOn(c.key); setOverKey(null); setDragKey(null); }} onDragEnd={() => { setDragKey(null); setOverKey(null); }}>
+                <span className="row-grip" aria-hidden title="Drag to reorder"><Icon name="grid" size={12} /></span>
                 <label className="cf-menu-item">
                   <input type="checkbox" checked disabled={visible.length <= 1} onChange={(e) => toggle(c.key, e.target.checked)} />
                   <span>{c.label}</span>

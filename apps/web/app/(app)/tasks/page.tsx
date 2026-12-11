@@ -5,6 +5,7 @@ import { NewTask, TaskRow, type Task } from '@/components/tasks';
 import { useLookups, useMe } from '@/components/lookups';
 import { Alert, Button, Card, EmptyState, PageHeader, Skeleton } from '@/components/ui';
 import { api, qs } from '@/lib/client';
+import '@/components/advanced-filter.css';
 
 const TABS = [['overdue', 'Overdue'], ['today', 'Today'], ['upcoming', 'Upcoming'], ['none', 'No date'], ['done', 'Done']] as const;
 type TabKey = (typeof TABS)[number][0];
