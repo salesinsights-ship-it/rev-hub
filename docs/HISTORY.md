@@ -4,8 +4,10 @@ Every commit on every branch, newest first (`git log --all`), up to and includin
 
 | Date | Commit | Branch tips | Message |
 |---|---|---|---|
-| 2026-12-12 | 810bd9c | claude/audit-2026-12-12 | Add CLAUDE.md (complete project guide), full history, delivered reports and audit tools |
-| 2026-12-12 | 1840e1c | origin/claude/audit-2026-12-12 | Add the 2026-12-12 system audit report |
+| 2026-12-12 | b7ad083 | claude/audit-2026-12-12 | Audit tools: lint clean |
+| 2026-12-12 | d92cbd7 | origin/claude/audit-2026-12-12 | Update docs/HISTORY.md |
+| 2026-12-12 | 810bd9c |  | Add CLAUDE.md (complete project guide), full history, delivered reports and audit tools |
+| 2026-12-12 | 1840e1c |  | Add the 2026-12-12 system audit report |
 | 2026-12-12 | cdc936f |  | System audit 2026-12-12: security upgrades, crash fix, accurate health checks |
 | 2026-12-12 | 4610b6e | origin/main, origin/HEAD, work | REVHUB script: write Dashboard status cells as two rows |
 | 2026-12-12 | 21edc64 |  | REVHUB script: keep the prompt-free setup used in the live Sheet; add turnOnLiveSyncFromEditor |
