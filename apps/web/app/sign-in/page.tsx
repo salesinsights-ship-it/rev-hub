@@ -22,6 +22,22 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
           <h2>Every school, teacher and deal in <span>one place</span>.</h2>
           <p>The revenue workspace for Suraasa&apos;s sales team: leads, follow-ups, pipeline and reports.</p>
         </div>
+        {/* A quiet illustration of the work inside (no real figures), floating in on arrival. */}
+        <div className="signin-preview">
+          <div className="sp-card sp-a">
+            <span className="sp-chip">Follow-up · Today</span>
+            <b>Call the principal about the demo</b>
+            <span className="sp-line" /><span className="sp-line short" />
+          </div>
+          <div className="sp-card sp-b">
+            <span className="sp-chip lime">Pipeline</span>
+            <span className="sp-bars"><i style={{ height: '38%' }} /><i style={{ height: '62%' }} /><i style={{ height: '48%' }} /><i style={{ height: '80%' }} /><i className="hi" style={{ height: '96%' }} /></span>
+          </div>
+          <div className="sp-card sp-c">
+            <span className="sp-dot" />
+            <span><b>Lead qualified</b><small>Deal created in the TDC pipeline</small></span>
+          </div>
+        </div>
         <ul className="signin-points">
           <li>Leads and contacts</li><li>Deal pipeline</li><li>Follow-ups</li><li>Reports</li>
         </ul>

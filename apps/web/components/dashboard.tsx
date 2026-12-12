@@ -2,7 +2,7 @@
 // Small, hand-drawn charts for the home dashboard. Plain SVG and CSS (no chart library): they follow the theme tokens,
 // animate in once, respect reduced motion, and carry text alternatives for screen readers.
 import Link from 'next/link';
-import { useId, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Icon, type IconName } from './icons';
 
 /** A tiny trend line with a soft fill, for metric cards. */
@@ -30,11 +30,37 @@ export function Delta({ now, before, suffix = 'vs prior 30 days' }: { now: numbe
   return <span className={`delta ${dir}`} title={suffix}><span aria-hidden>{dir === 'up' ? '▲' : dir === 'down' ? '▼' : '•'}</span>{Math.abs(pct)}% <span className="delta-sub">{suffix}</span></span>;
 }
 
+/**
+ * Counts a figure up from zero once, keeping what is around the number ("₹3.2Cr", "15%", "1,240").
+ * Screen readers and people who prefer reduced motion get the final value straight away.
+ */
+export function CountUp({ text, ms = 900 }: { text: string; ms?: number }) {
+  const m = /^(.*?)(\d[\d,]*(?:\.\d+)?)(.*)$/.exec(text);
+  const target = m ? Number(m[2]!.replace(/,/g, '')) : NaN;
+  const decimals = m && m[2]!.includes('.') ? m[2]!.split('.')[1]!.length : 0;
+  const [shown, setShown] = useState(text);
+  useEffect(() => {
+    if (!m || !Number.isFinite(target) || target === 0) { setShown(text); return; }
+    if (typeof window === 'undefined' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) { setShown(text); return; }
+    const fmt = (n: number) => `${m[1]}${n.toLocaleString('en-IN', { minimumFractionDigits: decimals, maximumFractionDigits: decimals, useGrouping: m[2]!.includes(',') })}${m[3]}`;
+    let raf = 0; const start = performance.now();
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / ms); const eased = 1 - Math.pow(1 - t, 3);
+      setShown(t < 1 ? fmt(target * eased) : text);
+      if (t < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+    // Only re-run when the figure itself changes.
+  }, [text]);
+  return <><span aria-hidden>{shown}</span><span className="sr-only">{text}</span></>;
+}
+
 export function Metric({ label, icon, value, sub, children, href, tone }: { label: string; icon: IconName; value: ReactNode; sub?: ReactNode; children?: ReactNode; href: string; tone?: 'alert' }) {
   return (
     <Link className={`metric${tone ? ` ${tone}` : ''}`} href={href}>
       <span className="metric-top"><span className="metric-label">{label}</span><span className="metric-icon"><Icon name={icon} size={16} /></span></span>
-      <span className="metric-row"><span className="metric-value">{value}</span>{children}</span>
+      <span className="metric-row"><span className="metric-value">{typeof value === 'string' || typeof value === 'number' ? <CountUp text={String(value)} /> : value}</span>{children}</span>
       <span className="metric-sub">{sub}</span>
     </Link>
   );

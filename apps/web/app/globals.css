@@ -945,3 +945,102 @@ td:hover .inline-edit-btn, .inline-edit-btn:focus-visible { opacity: 1; }
   .spark { display: none; }
   .meter-cell { display: none; }
 }
+
+/* ---------------------------------------------------------------- Suraasa atmosphere and motion layer */
+/* Atmosphere: a faint Suraasa-blue wash at the top of every page, and a thin blue-to-lime brand line under the top bar. */
+.workspace { background: radial-gradient(1100px 420px at 100% -120px, color-mix(in srgb, var(--blue) 9%, transparent), transparent 70%), radial-gradient(800px 360px at -10% -160px, color-mix(in srgb, var(--lime) 10%, transparent), transparent 70%); background-repeat: no-repeat; }
+.topbar::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: linear-gradient(90deg, var(--blue), color-mix(in srgb, var(--blue) 40%, var(--lime)) 55%, var(--lime)); background-size: 200% 100%; opacity: .75; animation: brandLine 1.2s var(--ease) both; pointer-events: none; }
+@keyframes brandLine { from { transform: scaleX(0); transform-origin: left; opacity: 0; } to { transform: scaleX(1); transform-origin: left; } }
+
+/* Arrival: things settle into place in reading order, quickly (the whole page is in within about half a second).
+   'backwards' fill: once an entrance ends it lets go, so hover lifts and drag effects work as before. */
+@keyframes riseIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes fadeUpSm { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.main > * { animation: riseIn 480ms var(--ease) backwards; }
+.main > :nth-child(1) { animation-delay: 0ms; } .main > :nth-child(2) { animation-delay: 60ms; } .main > :nth-child(3) { animation-delay: 120ms; }
+.main > :nth-child(4) { animation-delay: 180ms; } .main > :nth-child(5) { animation-delay: 240ms; } .main > :nth-child(n+6) { animation-delay: 300ms; }
+.main { animation: none; }
+.metrics > *, .widgets > *, .three > *, .three > .stack > *, .stat-row > *, .record-cards > *, .board > .lane { animation: riseIn 520ms var(--ease) backwards; }
+.metrics > :nth-child(1), .widgets > :nth-child(1), .three > :nth-child(1), .three > .stack > :nth-child(1), .record-cards > :nth-child(1), .board > .lane:nth-child(1) { animation-delay: 80ms; }
+.metrics > :nth-child(2), .widgets > :nth-child(2), .three > :nth-child(2), .three > .stack > :nth-child(2), .record-cards > :nth-child(2), .board > .lane:nth-child(2) { animation-delay: 125ms; }
+.metrics > :nth-child(3), .widgets > :nth-child(3), .three > :nth-child(3), .three > .stack > :nth-child(3), .record-cards > :nth-child(3), .board > .lane:nth-child(3) { animation-delay: 170ms; }
+.metrics > :nth-child(4), .widgets > :nth-child(4), .three > .stack > :nth-child(4), .record-cards > :nth-child(4), .board > .lane:nth-child(4) { animation-delay: 215ms; }
+.metrics > :nth-child(5), .widgets > :nth-child(5), .record-cards > :nth-child(5), .board > .lane:nth-child(5) { animation-delay: 260ms; }
+.metrics > :nth-child(n+6), .widgets > :nth-child(n+6), .record-cards > :nth-child(n+6), .board > .lane:nth-child(n+6) { animation-delay: 300ms; }
+/* table rows ripple in (only the first screenful; the rest are simply there) */
+tbody tr { animation: fadeUpSm 360ms var(--ease) backwards; }
+tbody tr:nth-child(1) { animation-delay: 60ms; } tbody tr:nth-child(2) { animation-delay: 85ms; } tbody tr:nth-child(3) { animation-delay: 110ms; }
+tbody tr:nth-child(4) { animation-delay: 135ms; } tbody tr:nth-child(5) { animation-delay: 160ms; } tbody tr:nth-child(6) { animation-delay: 185ms; }
+tbody tr:nth-child(7) { animation-delay: 210ms; } tbody tr:nth-child(8) { animation-delay: 235ms; } tbody tr:nth-child(9) { animation-delay: 260ms; }
+tbody tr:nth-child(10) { animation-delay: 285ms; } tbody tr:nth-child(11) { animation-delay: 310ms; } tbody tr:nth-child(n+12) { animation-delay: 330ms; }
+.deal-card { animation: fadeUpSm 400ms var(--ease) backwards; }
+.lane .deal-card:nth-of-type(2) { animation-delay: 160ms; } .lane .deal-card:nth-of-type(3) { animation-delay: 220ms; } .lane .deal-card:nth-of-type(n+4) { animation-delay: 280ms; }
+.feed li, .barlist li, .task, .timeline li { animation: fadeUpSm 380ms var(--ease) backwards; }
+.feed li:nth-child(2), .barlist li:nth-child(2), .task:nth-child(2), .timeline li:nth-child(2) { animation-delay: 50ms; }
+.feed li:nth-child(3), .barlist li:nth-child(3), .task:nth-child(3), .timeline li:nth-child(3) { animation-delay: 100ms; }
+.feed li:nth-child(n+4), .barlist li:nth-child(n+4), .task:nth-child(n+4), .timeline li:nth-child(n+4) { animation-delay: 150ms; }
+
+/* Sidebar: the lime marker grows in where you are; items lean in a touch on hover. */
+.nav-link[aria-current="page"]::before { animation: markerIn 320ms var(--ease) both; transform-origin: center; }
+@keyframes markerIn { from { transform: scaleY(0); opacity: 0; } }
+.nav-link { transition: background var(--fast) var(--ease), color var(--fast), padding var(--med) var(--ease); }
+.shell:not(.collapsed) .nav-link:not([aria-current="page"]):hover { padding-left: 15px; }
+.nav-link svg { transition: color var(--fast), transform var(--med) var(--ease); }
+.nav-link:hover svg { transform: scale(1.06); }
+
+/* Cards: a soft lift and a brand-tinted edge on hover, where a card is something you can open. */
+a.metric, .record-card, .deal-card[draggable="true"], .stat { will-change: transform; }
+.card.widget { transition: box-shadow var(--med) var(--ease), border-color var(--med) var(--ease), transform var(--med) var(--ease); }
+.card.widget:hover { border-color: var(--blue-line); }
+.metric::after { content: ''; position: absolute; inset: auto 16px 0; height: 2px; border-radius: 2px; background: linear-gradient(90deg, var(--blue), var(--lime)); transform: scaleX(0); transform-origin: left; transition: transform var(--slow) var(--ease); }
+.metric:hover::after { transform: scaleX(1); }
+
+/* Buttons: primary actions catch a soft light sweep on hover. */
+.btn-primary, .btn.btn-accent { overflow: hidden; isolation: isolate; }
+.btn-primary::after, .btn.btn-accent::after { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, .22) 50%, transparent 70%); transform: translateX(-120%); transition: transform 600ms var(--ease); pointer-events: none; }
+.btn-primary:hover:not(:disabled)::after, .btn.btn-accent:hover:not(:disabled)::after { transform: translateX(120%); }
+.btn.btn-accent { position: relative; }
+
+/* Home hero: the Suraasa glow drifts slowly, and the dot grid breathes. */
+.home-hero { background: radial-gradient(600px 320px at 85% 10%, rgba(34, 91, 165, .55), transparent 70%), var(--brand-gradient); background-size: 160% 160%, 100% 100%; animation: heroDrift 18s ease-in-out infinite alternate; }
+@keyframes heroDrift { from { background-position: 0% 0%, 0 0; } to { background-position: 100% 60%, 0 0; } }
+.home-hero::after { animation: glow 9s ease-in-out infinite alternate; }
+@keyframes glow { from { transform: translate(0, 0) scale(1); opacity: .9; } to { transform: translate(-60px, 30px) scale(1.15); opacity: 1; } }
+.home-hero-text > * { animation: riseIn 600ms var(--ease) backwards; }
+.home-hero-text > :nth-child(2) { animation-delay: 80ms; } .home-hero-text > :nth-child(3) { animation-delay: 160ms; }
+.home-hero-actions { animation: riseIn 600ms var(--ease) 220ms backwards; }
+
+/* Sign-in: a living Suraasa panel with the product floating in. */
+.signin-hero { background: radial-gradient(700px 420px at 80% 20%, rgba(34, 91, 165, .55), transparent 70%), var(--brand-gradient); background-size: 170% 170%, 100% 100%; animation: heroDrift 20s ease-in-out infinite alternate; }
+.signin-hero::before { content: ''; position: absolute; inset: 0; pointer-events: none; opacity: .5; background-image: radial-gradient(rgba(255, 255, 255, .08) 1px, transparent 1px); background-size: 22px 22px; mask-image: radial-gradient(ellipse at 70% 40%, #000 20%, transparent 70%); -webkit-mask-image: radial-gradient(ellipse at 70% 40%, #000 20%, transparent 70%); }
+.signin-hero::after { animation: glow 10s ease-in-out infinite alternate; }
+.signin-hero > * { position: relative; z-index: 1; animation: riseIn 700ms var(--ease) backwards; }
+.signin-hero > :nth-child(2) { animation-delay: 100ms; } .signin-hero > :nth-child(3) { animation-delay: 200ms; } .signin-hero > :nth-child(4) { animation-delay: 300ms; }
+.signin-panel .signin-card { animation: riseIn 600ms var(--ease) 120ms backwards; box-shadow: var(--shadow-2); }
+.signin-preview { position: relative; height: 230px; max-width: 520px; }
+.sp-card { position: absolute; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-radius: 14px; background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .14); box-shadow: 0 20px 40px -16px rgba(2, 6, 23, .55); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); color: #E2E8F0; font-size: var(--fs-sm); animation: floatY 7s ease-in-out infinite alternate; }
+.sp-card b { color: #FFFFFF; font-weight: 600; }
+.sp-a { left: 0; top: 8px; width: 290px; animation-delay: -1s; }
+.sp-b { right: 0; top: 0; width: 190px; animation-duration: 8s; animation-delay: -3s; }
+.sp-c { left: 70px; bottom: 0; width: 300px; flex-direction: row; align-items: center; gap: 12px; animation-duration: 9s; animation-delay: -5s; }
+.sp-c small { display: block; color: #94A3B8; font-size: var(--fs-xs); margin-top: 2px; }
+@keyframes floatY { from { transform: translateY(0); } to { transform: translateY(-10px); } }
+.sp-chip { align-self: flex-start; font-size: 11px; font-weight: 600; letter-spacing: .02em; padding: 3px 9px; border-radius: 999px; background: rgba(122, 176, 255, .16); color: #BFDBFE; }
+.sp-chip.lime { background: rgba(194, 235, 138, .16); color: var(--lime); }
+.sp-line { display: block; height: 7px; border-radius: 4px; background: rgba(255, 255, 255, .12); } .sp-line.short { width: 60%; }
+.sp-bars { display: flex; align-items: flex-end; gap: 7px; height: 70px; }
+.sp-bars i { flex: 1; border-radius: 4px 4px 2px 2px; background: rgba(122, 176, 255, .45); transform-origin: bottom; animation: grow 900ms var(--ease) both; }
+.sp-bars i:nth-child(2) { animation-delay: 380ms; } .sp-bars i:nth-child(3) { animation-delay: 460ms; } .sp-bars i:nth-child(4) { animation-delay: 540ms; } .sp-bars i:nth-child(5) { animation-delay: 620ms; }
+.sp-bars i.hi { background: var(--lime); }
+.sp-dot { width: 34px; height: 34px; border-radius: 10px; flex: none; background: var(--lime); position: relative; }
+.sp-dot::after { content: ''; position: absolute; left: 10px; top: 11px; width: 14px; height: 7px; border: solid #0F172A; border-width: 0 0 2.5px 2.5px; transform: rotate(-45deg); }
+@media (max-height: 760px) { .signin-preview { display: none; } }
+
+/* Drawers, menus and dialogs: unchanged timings, but they now share the same ease-out curve as everything else. */
+.menu-pop, .dialog, .dialog-side, .toast { animation-timing-function: var(--ease); }
+
+/* Everything above switches off for people who ask their computer for less motion. */
+@media (prefers-reduced-motion: reduce) {
+  .home-hero, .signin-hero, .sp-card, .home-hero::after, .signin-hero::after { animation: none !important; }
+  .shell:not(.collapsed) .nav-link:not([aria-current="page"]):hover { padding-left: 12px; }
+}
