@@ -88,7 +88,7 @@ const statusLabel = (s: HygieneReport['overallStatus']) =>
   s === 'healthy' ? 'Healthy' : s === 'attention' ? 'Needs attention' : 'Action required';
 
 const targetLabel = (t: HygieneReport['database']['deploymentTarget']) =>
-  t === 'vercel' ? 'Vercel + Cloud Postgres' : t === 'local' ? 'Local Windows Server' : 'Self-Hosted Server';
+  t === 'vercel' ? 'Vercel + Cloud Postgres' : t === 'local' ? 'Local computer' : 'Self-Hosted Server';
 
 /** Admin-only Database Health, Data Integrity, Backup Readiness & CRM Hygiene operational dashboard. */
 export default function HygienePage() {

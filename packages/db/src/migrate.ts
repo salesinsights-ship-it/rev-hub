@@ -9,7 +9,7 @@ import { Client } from 'pg';
  * deal_line_items table predates that column); a database that ran the first text already has the column, so both
  * versions leave the same tables. Do not add to this list: change the schema with a new file instead.
  */
-const EARLIER_VERSIONS: Record<string, string[]> = {
+export const EARLIER_VERSIONS: Readonly<Record<string, readonly string[]>> = {
   '0007_crm_enhancements.sql': ['41604183c1ac9f5fe5171ac4be1bd32c55692152641e2276321aafc633850859'],
 };
 

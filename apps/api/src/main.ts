@@ -21,6 +21,7 @@ import { installHooksParser } from './integrations/hooks.controller';
 import { IntegrationRunner } from './integrations/runner';
 import { betterAuthHasher } from './passwords';
 import type { SessionReader } from './tokens';
+import { stampClientIp } from './client-ip';
 
 async function main() {
   const cfg = loadConfig();
@@ -60,6 +61,8 @@ async function main() {
     if (!res.getHeader('Cache-Control')) res.setHeader('Cache-Control', 'no-store');
     next();
   });
+  // One client address per request for the sign-in rate limit and login log (client-ip.ts).
+  server.use(stampClientIp);
   server.all('/api/auth/*splat', toNodeHandler(auth));
   // CSV imports send the file in the request body (up to 100,000 rows); everything else is small.
   server.use('/api/imports', express.json({ limit: '30mb' }));

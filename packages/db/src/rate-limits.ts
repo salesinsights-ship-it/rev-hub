@@ -9,6 +9,33 @@ export interface RateLimitRow { key: string; count: number; lastRequest: number 
 
 export function rateLimitStore(db: Db) {
   const store = {
+    /**
+     * Better Auth 1.7+: records one request and says whether it is allowed, in a single statement, so requests
+     * arriving at the same moment on different copies of the API cannot all slip past the limit. Same rules as
+     * Better Auth's own storage: the count starts again once a whole window has passed since the last request.
+     */
+    async consume(key: string, rule: { window: number; max: number }): Promise<{ allowed: boolean; retryAfter: number | null }> {
+      const now = Date.now();
+      const windowMs = rule.window * 1000;
+      const t = authRateLimits;
+      const counted = await db.insert(t).values({ key, count: 1, lastRequest: now })
+        .onConflictDoUpdate({
+          target: t.key,
+          set: {
+            count: sql`CASE WHEN ${t.lastRequest} <= ${now - windowMs} THEN 1 ELSE ${t.count} + 1 END`,
+            lastRequest: now,
+          },
+          setWhere: sql`${t.lastRequest} <= ${now - windowMs} OR ${t.count} < ${rule.max}`,
+        })
+        .returning({ count: t.count });
+      if (counted.length) {
+        if (Math.random() < 0.01) await store.prune().catch(() => {});
+        return { allowed: true, retryAfter: null };
+      }
+      const [r] = await db.select({ lastRequest: t.lastRequest }).from(t).where(eq(t.key, key)).limit(1);
+      const last = r ? Number(r.lastRequest) : now;
+      return { allowed: false, retryAfter: Math.max(1, Math.ceil((last + windowMs - now) / 1000)) };
+    },
     async get(key: string): Promise<RateLimitRow | undefined> {
       const [r] = await db.select().from(authRateLimits).where(eq(authRateLimits.key, key)).limit(1);
       return r ? { key: r.key, count: r.count, lastRequest: Number(r.lastRequest) } : undefined;

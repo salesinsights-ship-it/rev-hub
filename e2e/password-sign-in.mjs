@@ -105,6 +105,9 @@ await check('7. The admin signs out and back in with the password they chose', a
   await p.getByRole('menuitem', { name: 'Sign out' }).click();
   await p.waitForURL(/\/sign-in/);
   await shot('7-sign-in-page');
+  // Sign-in allows 3 tries per 10 seconds per address, and every browser in this test shares 127.0.0.1: steps 1, 2
+  // and 6 used them up, so wait for the window to pass (production limits each person's own address).
+  await p.waitForTimeout(11_000);
   await signIn(p, ADMIN, adminPassword);
   await p.waitForURL(`${BASE}/`);
 });

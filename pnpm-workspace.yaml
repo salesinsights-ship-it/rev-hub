@@ -3,3 +3,10 @@ packages:
   - "packages/*"
 onlyBuiltDependencies:
   - "@nestjs/core"
+# Security floors for packages pinned deep inside other packages (audit 2026-12-12):
+# path-to-regexp is in Express's router (request routing); postcss is in Next's CSS build; mysql2 is an unused
+# optional extra of better-auth. All stay within their major version.
+overrides:
+  "path-to-regexp@^8": "^8.4.0"
+  "postcss@^8": "^8.5.35"
+  "mysql2@^3": "^3.23.1"

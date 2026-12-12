@@ -781,6 +781,11 @@ div.metric:hover { transform: none; }
 td:hover .inline-edit-btn, .inline-edit-btn:focus-visible { opacity: 1; }
 .inline-edit-btn:hover { background: var(--hover); color: var(--text); }
 @media (hover: none) { .inline-edit-btn { opacity: .65; } }
+/* Touch screens: bigger targets for row checkboxes and the edit pencil (audit 2026-12-12: 16–18px was hard to tap). */
+@media (pointer: coarse) {
+  .inline-edit-btn { min-width: 32px; min-height: 32px; }
+  td.check input[type="checkbox"], th.check input[type="checkbox"] { width: 22px; height: 22px; }
+}
 .inline-editor { display: flex; align-items: center; gap: 6px; min-width: 140px; }
 .inline-editor .input.compact { width: 100%; min-width: 110px; }
 .inline-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
