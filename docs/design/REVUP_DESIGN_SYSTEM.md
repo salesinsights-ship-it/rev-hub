@@ -12,11 +12,11 @@ A light, white interface in Suraasa royal blue. The exact hex codes are a consid
 | `--blue-hover` | #3550E0 | Hover on blue |
 | `--blue-tint` / `--blue-line` | #EEF1FE / #CDD5FD | Active nav pill, selected rows, info surfaces |
 | `--lime` / `--lime-ink` (soft highlight role) | #DCE3FF / #2E46E0 | Soft highlight chips and icons (old token name kept so every rule follows) |
-| `--brand-gradient` | #2E46E0 → #4666F6 → #7088FF | Home hero and sign-in panel |
+| `--brand-gradient` | #14123B → #262A86 → #4666F6 | Home hero and sign-in panel (Suraasa Indigo) |
 | `--text` / `--text-2` / `--muted` / `--faint` | #050124 / #3B3A55 / #6B6A85 / #A3A2B8 | Onyx text levels |
 | `--page` / `--surface` / `--surface-2` | #F7F8FC / #FFFFFF / #F9FAFE | Page / cards / table heads, toolbars |
 | `--line` / `--line-strong` | #E8EAF3 / #D5D8E6 | Hairlines / control borders |
-| Sidebar (`--side-*`) | White, onyx text, blue-tint active pill with a blue marker | Light shell like the Suraasa platform |
+| Sidebar (`--side-*`) | Deep indigo #14123B, light text, a soft blue active pill with a periwinkle (#A9B6FF) marker | The Suraasa Indigo frame (chosen 12 Dec 2026 from three directions: Light, Indigo, Minimal) |
 | `--success` / `--warning` / `--danger` | #15803D / #B45309 / #B42318 | Status only |
 | `--c1` … `--c6` | blue, green, teal, orange, violet, grey | Chart series |
 

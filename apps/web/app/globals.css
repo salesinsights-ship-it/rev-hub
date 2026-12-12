@@ -1113,36 +1113,20 @@ a.metric, .record-card, .deal-card[draggable="true"], .stat { will-change: trans
 .col.latest .col-bar { background: linear-gradient(180deg, #7088FF, var(--c1)); }
 .avatar-btn .avatar { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--blue-line); }
 
-/* ---------------------------------------------------------------- palette directions (preview) */
-/* Direction B, "Suraasa Indigo": a deep indigo frame around a white workspace; royal blue stays the action colour. */
-:root[data-palette="indigo"] {
+/* ---------------------------------------------------------------- Suraasa Indigo (chosen 12 Dec 2026) */
+/* A deep indigo frame (sidebar, home hero, sign-in panel) around a white workspace; Suraasa royal blue stays the action
+   colour. Light theme only: dark mode keeps its own darker frame. */
+:root:not([data-theme="dark"]) {
   --side-bg: #14123B; --side-bg-2: #1B1850; --side-ink: #CFCDEB; --side-strong: #FFFFFF; --side-muted: #8F8DB8;
   --side-hover: rgba(255, 255, 255, .07); --side-line: rgba(255, 255, 255, .08); --side-active-bg: rgba(141, 160, 255, .18); --side-active-ink: #FFFFFF;
   --brand-gradient: linear-gradient(120deg, #14123B 0%, #262A86 55%, #4666F6 100%);
 }
-:root[data-palette="indigo"] .sidebar { box-shadow: none; }
-:root[data-palette="indigo"] .side-brand .brand-mark { background: rgba(255, 255, 255, .92); }
-:root[data-palette="indigo"] .side-brand .brand-name small em { color: #A9B6FF; }
-:root[data-palette="indigo"] .nav-link[aria-current="page"] svg { color: #A9B6FF; }
-:root[data-palette="indigo"] .nav-link[aria-current="page"]::before { background: #A9B6FF; }
-:root[data-palette="indigo"] .sidebar :focus-visible { box-shadow: 0 0 0 2px #A9B6FF; }
+:root:not([data-theme="dark"]) .sidebar { box-shadow: none; }
+:root:not([data-theme="dark"]) .side-brand .brand-mark { background: rgba(255, 255, 255, .92); }
+:root:not([data-theme="dark"]) .side-brand .brand-name small em { color: #A9B6FF; }
+:root:not([data-theme="dark"]) .nav-link[aria-current="page"] svg { color: #A9B6FF; }
+:root:not([data-theme="dark"]) .nav-link[aria-current="page"]::before { background: #A9B6FF; }
+:root:not([data-theme="dark"]) .sidebar :focus-visible { box-shadow: 0 0 0 2px #A9B6FF; }
 
-/* Direction C, "Suraasa Minimal": quiet white and onyx, buttons in onyx, Suraasa blue only for links and "where you are". */
-:root[data-palette="minimal"] {
-  --primary: #050124; --primary-hover: #26244A; --page: #FAFAFB; --line: #ECECF1; --line-strong: #DADAE3;
-  --brand-gradient: linear-gradient(120deg, #050124 0%, #1C1A3A 60%, #2E3A80 100%);
-}
-:root[data-palette="minimal"] .home-hero { background: var(--surface); color: var(--text); border: 1px solid var(--line); box-shadow: var(--shadow-1); }
-:root[data-palette="minimal"] .home-hero::before { opacity: .9; background-image: radial-gradient(rgba(70, 102, 246, .10) 1px, transparent 1px); }
-:root[data-palette="minimal"] .home-hero::after { background: radial-gradient(circle, rgba(70, 102, 246, .14), transparent 65%); }
-:root[data-palette="minimal"] .home-hero h1 { color: var(--text); }
-:root[data-palette="minimal"] .home-hero p { color: var(--muted); }
-:root[data-palette="minimal"] .home-hero-eyebrow { color: var(--blue); }
-:root[data-palette="minimal"] .btn.btn-accent { background: var(--primary); color: #FFFFFF; }
-:root[data-palette="minimal"] .btn.btn-accent:hover:not(:disabled) { background: var(--primary-hover); color: #FFFFFF; }
-:root[data-palette="minimal"] .btn.btn-on-dark { background: var(--surface); color: var(--text); border-color: var(--line-strong); }
-:root[data-palette="minimal"] .btn.btn-on-dark:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
-:root[data-palette="minimal"] .segmented.on-dark { background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); }
-:root[data-palette="minimal"] .segmented.on-dark button { color: var(--muted); }
-:root[data-palette="minimal"] .segmented.on-dark button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-1); }
-:root[data-palette="minimal"] .home-stats { margin-top: -54px; }
+/* Phones and tablets: the sign-in card sits on the Suraasa Indigo panel instead of plain grey. */
+@media (max-width: 900px) { :root:not([data-theme="dark"]) .signin-panel { background: var(--brand-gradient); } }
