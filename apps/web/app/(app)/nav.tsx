@@ -4,6 +4,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CommandPalette, ShortcutHelp, useShortcuts } from '@/components/command-palette';
 import { Icon, type IconName } from '@/components/icons';
+import { Notifications } from '@/components/notifications';
 import { ThemeToggle } from '@/components/theme';
 import { FeedbackProvider, IconButton, Kbd } from '@/components/ui';
 import { authClient } from '@/lib/auth-client';
@@ -174,6 +175,7 @@ export function AppShell({ isAdmin, name, role, canImport, children }: { isAdmin
               <div className="menu-label">Create new</div>
               {CREATE.map(menuItem)}
             </Menu>
+            <Notifications />
             <ThemeToggle />
             <Menu label="Your account" align="end" className="avatar-btn" trigger={<span className="avatar" aria-hidden>{initials(name)}</span>}>
               <div className="menu-who"><span className="avatar" aria-hidden>{initials(name)}</span><span><strong>{name}</strong><small>{role ?? 'No role yet'}</small></span></div>

@@ -29,6 +29,11 @@ interface Data {
 const WIDGETS = ['leads', 'pipeline', 'team', 'tasks', 'status', 'recent'] as const;
 type WidgetId = (typeof WIDGETS)[number];
 const LAYOUT_KEY = 'crm.home.layout.v2';
+const PERIOD_KEY = 'crm.home.period';
+/** The window for "new leads", "qualified" and team lead counts, compared with the same length of time just before it. */
+const PERIODS = [7, 30, 90] as const;
+type Period = (typeof PERIODS)[number];
+const PRESET: Record<Period, 'last_7_days' | 'last_30_days' | 'last_90_days'> = { 7: 'last_7_days', 30: 'last_30_days', 90: 'last_90_days' };
 
 const greeting = () => {
   const h = Number(new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false }));
@@ -59,6 +64,11 @@ export function Home({ firstName }: { firstName: string }) {
   const [order, setOrder] = useState<WidgetId[]>([...WIDGETS]);
   const [dragId, setDragId] = useState<WidgetId | null>(null);
   const [overId, setOverId] = useState<WidgetId | null>(null);
+  const [period, setPeriod] = useState<Period>(30);
+  useEffect(() => {
+    try { const p = Number(localStorage.getItem(PERIOD_KEY)); if ((PERIODS as readonly number[]).includes(p)) setPeriod(p as Period); } catch { /* storage off: 30 days */ }
+  }, []);
+  const choosePeriod = (p: Period) => { setPeriod(p); try { localStorage.setItem(PERIOD_KEY, String(p)); } catch { /* storage off */ } };
   const canAdd = !!me && me.role !== 'Read Only' && me.role !== 'Manager';
 
   useEffect(() => {
@@ -87,12 +97,12 @@ export function Home({ firstName }: { firstName: string }) {
         api<Task[]>('GET', `/tasks?${qs({ ...mine, due: 'overdue' })}`),
         api<Task[]>('GET', `/tasks?${qs({ ...mine, due: 'today' })}`),
         run('leads', { measure: { fn: 'count' }, groupBy: 'createdAt', bucket: 'week', dateField: 'createdAt', range: { preset: 'last_90_days' } }),
-        run('leads', { measure: { fn: 'count' }, dateField: 'createdAt', range: { preset: 'last_30_days' } }),
-        run('leads', { measure: { fn: 'count' }, dateField: 'createdAt', range: { preset: 'custom', from: daysAgo(59), to: daysAgo(30) } }),
-        run('leads', { measure: { fn: 'count' }, groupBy: 'status', dateField: 'createdAt', range: { preset: 'last_90_days' }, limit: 20 }),
+        run('leads', { measure: { fn: 'count' }, dateField: 'createdAt', range: { preset: PRESET[period] } }),
+        run('leads', { measure: { fn: 'count' }, dateField: 'createdAt', range: { preset: 'custom', from: daysAgo(period * 2 - 1), to: daysAgo(period) } }),
+        run('leads', { measure: { fn: 'count' }, groupBy: 'status', dateField: 'createdAt', range: { preset: PRESET[period] }, limit: 20 }),
         run('deals', { measure: { fn: 'sum', field: 'amountInr' }, groupBy: 'stageId', limit: 200 }),
         won.length ? run('deals', { measure: { fn: 'sum', field: 'amountInr' }, dateField: 'closedAt', range: { preset: 'this_month' }, filters: [{ field: 'stageId', op: 'is', value: won }] }) : Promise.resolve({ rows: [], total: { value: 0, count: 0 } }),
-        run('leads', { measure: { fn: 'count' }, groupBy: 'ownerId', dateField: 'createdAt', range: { preset: 'last_30_days' }, limit: 50 }),
+        run('leads', { measure: { fn: 'count' }, groupBy: 'ownerId', dateField: 'createdAt', range: { preset: PRESET[period] }, limit: 50 }),
         run('deals', { measure: { fn: 'sum', field: 'amountInr' }, groupBy: 'ownerId', limit: 50, ...(closed.length ? { filters: [{ field: 'stageId', op: 'is_not', value: closed }] } : {}) }),
         won.length ? run('deals', { measure: { fn: 'sum', field: 'amountInr' }, groupBy: 'ownerId', dateField: 'closedAt', range: { preset: 'this_month' }, limit: 50, filters: [{ field: 'stageId', op: 'is', value: won }] }) : Promise.resolve({ rows: [], total: { value: 0, count: 0 } }),
         api<Listed>('GET', `/records/leads?${qs({ sort: 'updatedAt', dir: 'desc', limit: 5 })}`),
@@ -104,7 +114,7 @@ export function Home({ firstName }: { firstName: string }) {
         teamLeads: teamLeads.rows, teamOpen: teamOpen.rows, teamWon: teamWon.rows, recentLeads, recentDeals,
       });
     } catch (e) { setError((e as Error).message); }
-  }, [me, lk]);
+  }, [me, lk, period]);
   useEffect(() => { load(); }, [load]);
 
   // Pipeline: open stages only, in board order, across pipelines (stages that share a name are added together).
@@ -176,7 +186,7 @@ export function Home({ firstName }: { firstName: string }) {
       ),
     },
     team: {
-      title: 'Team performance', wide: true, action: <span className="muted small">Leads: last 30 days · Won: this month</span>,
+      title: 'Team performance', wide: true, action: <span className="muted small">Leads: last {period} days · Won: this month</span>,
       body: !d ? loading : team.length === 0 ? <EmptyState icon="users" title="No owner activity yet">Leads and deals assigned to people show up here.</EmptyState> : (
         <div className="table-wrap team-table">
           <table>
@@ -200,8 +210,8 @@ export function Home({ firstName }: { firstName: string }) {
       ),
     },
     status: {
-      title: 'Where new leads stand', action: <span className="muted small">Last 90 days</span>,
-      body: !d ? loading : statusTotal === 0 ? <EmptyState icon="lead" title="No leads in the last 90 days" /> : (
+      title: 'Where new leads stand', action: <span className="muted small">Last {period} days</span>,
+      body: !d ? loading : statusTotal === 0 ? <EmptyState icon="lead" title={`No leads in the last ${period} days`} /> : (
         <SplitBar parts={['new', 'attempting', 'connected', 'qualified', 'disqualified'].map((k, i) => ({
           key: k, label: LEAD_STATUS[k] ?? k, value: d.status.find((r) => r.key === k)?.count ?? 0,
           color: ['var(--c6)', 'var(--c4)', 'var(--c3)', 'var(--c2)', 'var(--danger)'][i]!,
@@ -236,9 +246,12 @@ export function Home({ firstName }: { firstName: string }) {
         <div className="home-hero-text">
           <span className="home-hero-eyebrow">{new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long' })}</span>
           <h1>{greeting()}, {firstName}</h1>
-          <p>{d ? `${followUps.length ? `${followUps.length} follow-up${followUps.length === 1 ? '' : 's'} need${followUps.length === 1 ? 's' : ''} you today` : 'No follow-ups due today'} · ${d.leads30.toLocaleString('en-IN')} new lead${d.leads30 === 1 ? '' : 's'} in the last 30 days.` : 'Pulling together your day…'}</p>
+          <p>{d ? `${followUps.length ? `${followUps.length} follow-up${followUps.length === 1 ? '' : 's'} need${followUps.length === 1 ? 's' : ''} you today` : 'No follow-ups due today'} · ${d.leads30.toLocaleString('en-IN')} new lead${d.leads30 === 1 ? '' : 's'} in the last ${period} days.` : 'Pulling together your day…'}</p>
         </div>
         <div className="home-hero-actions">
+          <div className="segmented on-dark" role="group" aria-label="Period for lead figures">
+            {PERIODS.map((p) => <button key={p} type="button" aria-pressed={period === p} onClick={() => choosePeriod(p)}>{p} days</button>)}
+          </div>
           <ButtonLink href="/records/leads?new=1" icon="plus" className="btn-accent">New lead</ButtonLink>
           <ButtonLink href="/tasks?new=1" icon="tasks" className="btn-on-dark">Add task</ButtonLink>
           <ButtonLink href="/deals/board" icon="deal" className="btn-on-dark">Deal board</ButtonLink>
@@ -247,12 +260,12 @@ export function Home({ firstName }: { firstName: string }) {
       {error && <Alert onRetry={load}>Could not load the dashboard: {error}</Alert>}
 
       <div className="metrics home-stats">
-        <Metric label="New leads" icon="lead" href="/records/leads?sort=createdAt&dir=desc" value={d ? d.leads30.toLocaleString('en-IN') : <Skeleton width={60} height={30} />} sub={d ? <Delta now={d.leads30} before={d.leadsPrev30} /> : 'Last 30 days'}>
+        <Metric label="New leads" icon="lead" href="/records/leads?sort=createdAt&dir=desc" value={d ? d.leads30.toLocaleString('en-IN') : <Skeleton width={60} height={30} />} sub={d ? <Delta now={d.leads30} before={d.leadsPrev30} suffix={`vs prior ${period} days`} /> : `Last ${period} days`}>
           <Sparkline values={weeklyValues} label="New leads per week, last 12 weeks" />
         </Metric>
         <Metric label="Open pipeline" icon="deal" href="/deals/board" value={pipeline ? shortMoney(pipeline.value) : <Skeleton width={90} height={30} />} sub={pipeline ? `${pipeline.count.toLocaleString('en-IN')} open deal${pipeline.count === 1 ? '' : 's'}` : ' '} />
         <Metric label="Won this month" icon="star" href="/records/deals?sort=updatedAt&dir=desc" value={d ? shortMoney(d.wonMonth.value) : <Skeleton width={90} height={30} />} sub={d ? `${d.wonMonth.count} deal${d.wonMonth.count === 1 ? '' : 's'} closed won` : ' '} />
-        <Metric label="Qualified" icon="check" href="/records/leads?status=qualified" value={d ? `${statusTotal ? Math.round((qualified / statusTotal) * 100) : 0}%` : <Skeleton width={60} height={30} />} sub={d ? `${qualified.toLocaleString('en-IN')} of ${statusTotal.toLocaleString('en-IN')} leads, last 90 days` : ' '} />
+        <Metric label="Qualified" icon="check" href="/records/leads?status=qualified" value={d ? `${statusTotal ? Math.round((qualified / statusTotal) * 100) : 0}%` : <Skeleton width={60} height={30} />} sub={d ? `${qualified.toLocaleString('en-IN')} of ${statusTotal.toLocaleString('en-IN')} leads, last ${period} days` : ' '} />
         <Metric label="Your follow-ups" icon="tasks" href="/tasks" tone={d?.overdue.length ? 'alert' : undefined} value={d ? followUps.length : <Skeleton width={40} height={30} />} sub={d ? (d.overdue.length ? `${d.overdue.length} overdue` : 'Nothing overdue') : ' '} />
       </div>
 

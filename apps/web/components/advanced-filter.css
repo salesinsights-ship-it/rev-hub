@@ -1,7 +1,7 @@
 /* Reusable Advanced Filter Builder, Quick Filters Strip, and Active Filter Chips */
-.af-quick-strip { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 8px var(--s4); border-bottom: 1px solid var(--line); background: var(--surface-2); }
-.af-quick-label { font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--faint); margin-right: 4px; }
-.af-quick-pill { font: inherit; font-size: var(--fs-xs); font-weight: 500; height: 26px; padding: 0 10px; border-radius: var(--r-full); border: 1px solid var(--line-strong); background: var(--surface); color: var(--text-2); cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: background var(--fast), border-color var(--fast), color var(--fast); }
+.af-quick-strip { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 10px var(--s4); border-bottom: 1px solid var(--line); background: var(--surface-2); }
+.af-quick-label { font-size: var(--fs-xs); font-weight: 600; letter-spacing: .01em; color: var(--muted); margin-right: 4px; }
+.af-quick-pill { font: inherit; font-size: var(--fs-xs); font-weight: 500; height: 28px; padding: 0 12px; border-radius: var(--r-full); border: 1px solid var(--line); background: var(--surface); color: var(--text-2); cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: background var(--fast), border-color var(--fast), color var(--fast); }
 .af-quick-pill:hover { background: var(--hover); color: var(--text); }
 .af-quick-pill[aria-pressed="true"] { background: var(--blue-tint); border-color: var(--blue-line); color: var(--blue-hover); font-weight: 600; }
 

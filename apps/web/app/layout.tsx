@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 import { THEME_SCRIPT } from '@/components/theme';
+// Inter is served from Rev Hub itself (no Google Fonts request): faster, works offline and behind strict networks.
+import '@fontsource-variable/inter/opsz.css';
 import './globals.css';
 
 // Icons (favicon.ico, icon.png, apple-icon.png) and manifest.ts are picked up from this folder by Next.
@@ -9,7 +11,7 @@ export const metadata = {
   appleWebApp: { title: 'Rev Hub', capable: true, statusBarStyle: 'default' as const },
 };
 export const viewport = {
-  themeColor: [{ media: '(prefers-color-scheme: light)', color: '#F4F7FC' }, { media: '(prefers-color-scheme: dark)', color: '#0A0F1A' }],
+  themeColor: [{ media: '(prefers-color-scheme: light)', color: '#F7F8FC' }, { media: '(prefers-color-scheme: dark)', color: '#0A0F1A' }],
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
@@ -18,8 +20,6 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="en" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
       </head>
       <body>{children}</body>
     </html>
