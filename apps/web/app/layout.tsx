@@ -11,7 +11,7 @@ export const metadata = {
   appleWebApp: { title: 'Rev Hub', capable: true, statusBarStyle: 'default' as const },
 };
 export const viewport = {
-  themeColor: [{ media: '(prefers-color-scheme: light)', color: '#F4F7FC' }, { media: '(prefers-color-scheme: dark)', color: '#0A0F1A' }],
+  themeColor: [{ media: '(prefers-color-scheme: light)', color: '#F7F8FC' }, { media: '(prefers-color-scheme: dark)', color: '#0A0F1A' }],
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

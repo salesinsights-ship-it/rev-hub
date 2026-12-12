@@ -4,25 +4,27 @@ The single source is `apps/web/app/globals.css`: tokens sit at the top and compo
 
 ## Brand and colour
 
+A light, white interface in Suraasa royal blue. The exact hex codes are a considered match to www.suraasa.com: Suraasa has not published a colour specification (brand.suraasa.com says "Coming soon"). Change the tokens and every screen follows.
+
 | Token | Light | Use |
 |---|---|---|
-| `--navy` | #0F172A | Sidebar, hero, primary text |
-| `--blue` / `--primary` | #225BA5 | Actions, links, "where you are" |
-| `--blue-hover` | #1B4A87 | Hover on blue |
-| `--blue-tint` / `--blue-line` | #EEF3FA / #C9D8EE | Selected rows, info surfaces |
-| `--lime` | #C2EB8A | Highlights on navy only: active nav marker, hero eyebrow, the one lime button |
-| `--page` | #F4F7FC | Page background (with a faint blue and lime wash at the top) |
-| `--surface` / `--surface-2` | #FFFFFF / #F8FAFC | Cards / table heads, toolbars |
-| `--text` / `--text-2` / `--muted` / `--faint` | #0F172A / #334155 / #64748B / #94A3B8 | Text levels |
-| `--line` / `--line-strong` | #E2E8F0 / #CBD5E1 | Hairlines / control borders |
-| `--success` / `--warning` / `--danger` / `--info` | #15803D / #B45309 / #B42318 / #225BA5 | Status only (each has `-bg` and `-line`) |
-| `--c1` … `--c6` | blue, green, teal, orange, violet, grey | Chart series, in that order |
+| `--blue` / `--primary` | #4666F6 | Suraasa royal blue: actions, links, "where you are" |
+| `--blue-hover` | #3550E0 | Hover on blue |
+| `--blue-tint` / `--blue-line` | #EEF1FE / #CDD5FD | Active nav pill, selected rows, info surfaces |
+| `--lime` / `--lime-ink` (soft highlight role) | #DCE3FF / #2E46E0 | Soft highlight chips and icons (old token name kept so every rule follows) |
+| `--brand-gradient` | #2E46E0 → #4666F6 → #7088FF | Home hero and sign-in panel |
+| `--text` / `--text-2` / `--muted` / `--faint` | #050124 / #3B3A55 / #6B6A85 / #A3A2B8 | Onyx text levels |
+| `--page` / `--surface` / `--surface-2` | #F7F8FC / #FFFFFF / #F9FAFE | Page / cards / table heads, toolbars |
+| `--line` / `--line-strong` | #E8EAF3 / #D5D8E6 | Hairlines / control borders |
+| Sidebar (`--side-*`) | White, onyx text, blue-tint active pill with a blue marker | Light shell like the Suraasa platform |
+| `--success` / `--warning` / `--danger` | #15803D / #B45309 / #B42318 | Status only |
+| `--c1` … `--c6` | blue, green, teal, orange, violet, grey | Chart series |
 
 **Rules:**
 - Blue means "you can act" or "you are here".
-- Lime appears only on navy.
 - Status colours are used only for status.
-- No other colours.
+- Everything else is white, onyx or grey.
+- Dark mode keeps the same roles with lifted blues (#8DA0FF).
 
 ## Type
 
