@@ -1,5 +1,8 @@
 # Rev Hub
 
+> **Start with [CLAUDE.md](CLAUDE.md)**: the complete, current guide to this project (setup anywhere, architecture,
+> rules, deployment, REVHUB Google Sheet, history and open items). Where this README differs, CLAUDE.md is current.
+
 Suraasa's CRM. The product is called Rev Hub; the repository, packages and database keep the name suraasa-crm.
 
 Internal CRM for Suraasa's sales teams: contacts, school branches and groups, leads, deals for TDC, SURE, HIRE and CPAT,
@@ -33,9 +36,9 @@ Design documents, approvals and decisions are in the project's approval register
 |---|---|---|
 | Website | Next.js (App Router) with React | 15.5 / 19.1 |
 | API | NestJS on Node.js | 11 / 22 |
-| Sign-in | Better Auth with Google (Workspace accounts only) | 1.3 |
-| Database | PostgreSQL through Drizzle ORM and node-postgres | 17 / 0.44 / 8.23 |
-| Hosting | One Windows computer (`Start CRM.bat`); optional server copy with Docker Compose and Caddy | |
+| Sign-in | Better Auth: email + password, optional Google (suraasa.com) | 1.7 |
+| Database | PostgreSQL (Neon in production) through Drizzle ORM and node-postgres | 17 / 0.45 / 8.23 |
+| Hosting | Production: Vercel (projects `web` and `api`) + Neon. Also runs on one Windows computer (`Start CRM.bat`) or a server with Docker Compose and Caddy | |
 | Checks | ESLint, TypeScript, Vitest (database and API), Playwright (browser workflows), GitHub Actions | |
 
 The design system (colours, type, spacing, components) lives in `apps/web/app/globals.css` and
