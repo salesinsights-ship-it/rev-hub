@@ -1,10 +1,11 @@
 # Rev Hub: full commit history
 
-Every commit on every branch, newest first (`git log --all`). Generated 2026-12-12.
+Every commit on every branch, newest first (`git log --all`), up to and including the commit that added this file's latest version.
 
 | Date | Commit | Branch tips | Message |
 |---|---|---|---|
-| 2026-12-12 | 1840e1c | claude/audit-2026-12-12, origin/claude/audit-2026-12-12 | Add the 2026-12-12 system audit report |
+| 2026-12-12 | 810bd9c | claude/audit-2026-12-12 | Add CLAUDE.md (complete project guide), full history, delivered reports and audit tools |
+| 2026-12-12 | 1840e1c | origin/claude/audit-2026-12-12 | Add the 2026-12-12 system audit report |
 | 2026-12-12 | cdc936f |  | System audit 2026-12-12: security upgrades, crash fix, accurate health checks |
 | 2026-12-12 | 4610b6e | origin/main, origin/HEAD, work | REVHUB script: write Dashboard status cells as two rows |
 | 2026-12-12 | 21edc64 |  | REVHUB script: keep the prompt-free setup used in the live Sheet; add turnOnLiveSyncFromEditor |
