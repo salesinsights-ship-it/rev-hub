@@ -69,26 +69,42 @@ function onOpen() {
     .addToUi();
 }
 
-/** First-time setup: asks for the address and key, makes the Drive folder and the nightly schedule, then backs up once. */
+/** First-time setup: asks for the backup key, makes the Drive folder and the nightly schedule, then backs up once. */
 function setUp() {
   var ui = SpreadsheetApp.getUi();
   var props = PropertiesService.getScriptProperties();
-  var address = ui.prompt('Rev Hub backup (1 of 2)', 'Rev Hub address. Leave empty to use ' + DEFAULT_CRM_ADDRESS, ui.ButtonSet.OK_CANCEL);
-  if (address.getSelectedButton() !== ui.Button.OK) return;
-  var url = (address.getResponseText() || DEFAULT_CRM_ADDRESS).trim().replace(/\/+$/, '');
-  if (!/^https:\/\//.test(url)) { ui.alert('The address must start with https://'); return; }
-  if (!askForKey_(ui, props, 'Rev Hub backup (2 of 2)')) return;
-  props.setProperty('CRM_ADDRESS', url);
+  if (!askForKey_(ui, props, 'Rev Hub backup: paste the backup key')) return;
+  var result = finishSetup_();
+  ui.alert(result.ok
+    ? 'Set up. The first backup worked (' + result.total + ' rows). From now on it runs every night around ' + RUN_AT_HOUR + ' AM India time. See the "' + LOG_TAB + '" tab.'
+    : 'Set up, but the first backup failed: ' + result.error + '\n\nCheck the key, then use REVHUB → Back up now.');
+}
+
+/**
+ * Setup without any pop-up box, for when the key box does not appear.
+ * 1. Apps Script editor → Project Settings (gear) → Script Properties → Add script property:
+ *    property BACKUP_KEY, value the key from Vercel → Save script properties.
+ * 2. Editor → choose setUpFromEditor in the function list → Run. The result is in the Execution log and the Backup log tab.
+ */
+function setUpFromEditor() {
+  var key = (PropertiesService.getScriptProperties().getProperty('BACKUP_KEY') || '').trim();
+  if (key.length < 32) throw new Error('No backup key saved yet. Project Settings → Script Properties → add BACKUP_KEY with the key from Vercel, then run this again.');
+  var result = finishSetup_();
+  if (!result.ok) throw new Error('Set up, but the first backup failed: ' + result.error);
+  Logger.log('Set up. The first backup worked (' + result.total + ' rows). It now runs every night around ' + RUN_AT_HOUR + ' AM India time.');
+}
+
+/** Everything setup does after the key is saved: address, folder, log tab, nightly trigger, first backup. */
+function finishSetup_() {
+  // The address is DEFAULT_CRM_ADDRESS above: change it there if Rev Hub moves.
+  PropertiesService.getScriptProperties().setProperty('CRM_ADDRESS', DEFAULT_CRM_ADDRESS.replace(/\/+$/, ''));
   folder_();
   logSheet_();
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === 'nightlyBackup') ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('nightlyBackup').timeBased().everyDays(1).atHour(RUN_AT_HOUR).inTimezone(TIME_ZONE).create();
-  var result = runBackup_('First backup (setup)');
-  ui.alert(result.ok
-    ? 'Set up. The first backup worked (' + result.total + ' rows). From now on it runs every night around ' + RUN_AT_HOUR + ' AM India time. See the "' + LOG_TAB + '" tab.'
-    : 'Set up, but the first backup failed: ' + result.error + '\n\nCheck the address and key, then use REVHUB → Back up now.');
+  return runBackup_('First backup (setup)');
 }
 
 function changeKey() {
@@ -436,17 +452,26 @@ function syncNow() {
 }
 
 function turnOnLiveSync() {
-  var ui = SpreadsheetApp.getUi();
+  var r = switchOnLiveSync_();
+  SpreadsheetApp.getUi().alert(r);
+}
+
+/** The same as REVHUB → Turn on live sync, for running from the Apps Script editor (result in the Execution log). */
+function turnOnLiveSyncFromEditor() {
+  Logger.log(switchOnLiveSync_());
+}
+
+function switchOnLiveSync_() {
   var props = PropertiesService.getScriptProperties();
-  if (!props.getProperty('CRM_ADDRESS') || !props.getProperty('BACKUP_KEY')) { ui.alert('Use REVHUB → Set up (first time) first.'); return; }
+  if (!props.getProperty('CRM_ADDRESS') || !props.getProperty('BACKUP_KEY')) return 'Use REVHUB → Set up (first time) first.';
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'liveSync') ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('liveSync').timeBased().everyMinutes(1).create();
   syncLogSheet_();
   // Rebuild every tab once in the new layout; live sync carries on from that moment.
   var b = runBackup_('Live sync switched on');
-  ui.alert(b.ok
+  return b.ok
     ? 'Live sync is on. Changes in Rev Hub now reach this Sheet within about a minute, ' + SYNC_FROM_HOUR + ':00–' + SYNC_TO_HOUR + ':00 India time, ' + (SYNC_DAYS === 7 ? 'every day' : 'Monday to Saturday') + '. The 2 AM run rebuilds every tab.'
-    : 'Live sync is on, but rebuilding the tabs failed: ' + b.error + '. It will retry by itself.');
+    : 'Live sync is on, but rebuilding the tabs failed: ' + b.error + '. It will retry by itself.';
 }
 
 function turnOffLiveSync() {
