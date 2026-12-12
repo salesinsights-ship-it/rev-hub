@@ -1,6 +1,6 @@
 import { BadRequestException, Controller, Get, Headers, HttpException, HttpStatus, Inject, NotFoundException, Query, UnauthorizedException } from '@nestjs/common';
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { UnknownBackupTable, backupManifest, backupRows, type Db } from '@crm/db';
+import { SyncNotAllowed, UnknownBackupTable, backupManifest, backupRows, syncChanges, syncSummary, type Db } from '@crm/db';
 import { Public } from './session.guard';
 import { DB } from './tokens';
 
@@ -31,6 +31,27 @@ export class BackupController {
       return await backupRows(this.db, table, start);
     } catch (e) {
       if (e instanceof UnknownBackupTable) throw new NotFoundException(e.message);
+      throw e;
+    }
+  }
+
+  /** Newest change per followed table; the Sheet asks this first and only pulls tables that moved. */
+  @Get('changes-summary')
+  async changesSummary(@Headers('authorization') auth?: string) {
+    checkKey(auth);
+    return syncSummary(this.db);
+  }
+
+  /** Rows changed since the cursor, for the REVHUB Sheet's one-minute sync (docs/google-sheet-sync.md). */
+  @Get('changes')
+  async changes(@Headers('authorization') auth?: string, @Query('table') table?: string, @Query('since') since?: string, @Query('after') after?: string) {
+    checkKey(auth);
+    if (!table || !/^[a-z_][a-z0-9_]{0,62}$/.test(table)) throw new BadRequestException('Give a table name');
+    if (!since) throw new BadRequestException('Give since (a date and time)');
+    try {
+      return await syncChanges(this.db, table, { since, after: after ?? '' });
+    } catch (e) {
+      if (e instanceof SyncNotAllowed) throw new BadRequestException(e.message);
       throw e;
     }
   }

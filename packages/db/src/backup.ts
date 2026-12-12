@@ -118,6 +118,72 @@ export async function backupRows(db: Db, table: string, offset: number, maxBytes
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Live sync to the REVHUB Google Sheet (docs/google-sheet-sync.md)
+//
+// The Sheet's script asks every minute for the rows changed since its last cursor and writes them over the same row
+// (matched on the record id), so nothing is duplicated. The database stays the source of truth: if Google or the
+// script is down, the cursor simply does not move and the next run picks up everything it missed.
+
+/** Tables the Sheet may follow live. Each has an `id` primary key and an `updated_at` kept current by a trigger. */
+export const SYNC_TABLES = ['contacts', 'school_branches', 'school_groups', 'leads', 'deals', 'activities', 'users', 'products', 'pipelines'] as const;
+export const SYNC_PAGE_ROWS = 1000;
+
+export interface SyncCursor { since: string; after: string }
+export interface SyncPage {
+  table: string;
+  serverTime: string;
+  rows: Record<string, unknown>[];
+  /** Where the next page starts, or null when nothing more has changed. */
+  next: SyncCursor | null;
+  /** Cursor to store once every page is written: the newest change seen (or the one given, if nothing changed). */
+  cursor: SyncCursor;
+}
+export class SyncNotAllowed extends Error {}
+
+/** Newest change per followed table, so an idle minute costs the Sheet one small request instead of one per table. */
+export async function syncSummary(db: Db, now = new Date()): Promise<{ serverTime: string; tables: Record<string, string | null> }> {
+  const parts = SYNC_TABLES.map((t) => sql`SELECT ${t}::text AS t, to_char(max(updated_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS u FROM ${sql.identifier(t)}`);
+  const got = await rowsOf<{ t: string; u: string | null }>(db, sql.join(parts, sql` UNION ALL `));
+  return { serverTime: now.toISOString(), tables: Object.fromEntries(got.map((g) => [g.t, g.u])) };
+}
+
+/**
+ * Rows of `table` changed after the cursor, oldest change first, ordered by (updated_at, id) so a page boundary
+ * never skips or repeats a row. Soft-deleted rows are included with deleted_at filled in.
+ */
+export async function syncChanges(db: Db, table: string, cursor: SyncCursor, now = new Date(), maxBytes = BACKUP_PAGE_BYTES): Promise<SyncPage> {
+  if (!(SYNC_TABLES as readonly string[]).includes(table)) throw new SyncNotAllowed(`${table} is not followed by the Sheet sync`);
+  const since = new Date(cursor.since);
+  if (Number.isNaN(since.getTime())) throw new SyncNotAllowed('since must be a date and time');
+  const after = String(cursor.after ?? '');
+  const blanked = BACKUP_BLANKED_COLUMNS[table] ?? [];
+  const value = blanked.length
+    ? sql`to_jsonb(x) - ${sql.raw(`ARRAY[${blanked.map((c) => `'${c.replace(/'/g, "''")}'`).join(',')}]::text[]`)}`
+    : sql`to_jsonb(x)`;
+  const t = sql.identifier(table);
+  const got = await rowsOf<{ r: Record<string, unknown>; u: string; id: string }>(db, sql`
+    SELECT ${value} AS r, to_char(x.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS u, x.id::text AS id
+      FROM ${t} AS x
+     WHERE x.updated_at > ${since.toISOString()}::timestamptz
+        OR (x.updated_at = ${since.toISOString()}::timestamptz AND x.id::text > ${after})
+     ORDER BY x.updated_at, x.id::text
+     LIMIT ${SYNC_PAGE_ROWS + 1}`);
+  const rows: Record<string, unknown>[] = [];
+  let bytes = 0;
+  let last: SyncCursor | null = null;
+  for (const g of got.slice(0, SYNC_PAGE_ROWS)) {
+    const size = Buffer.byteLength(JSON.stringify(g.r));
+    if (rows.length > 0 && bytes + size > maxBytes) break;
+    rows.push(g.r);
+    bytes += size;
+    last = { since: g.u, after: g.id };
+  }
+  const more = rows.length < got.length;
+  const position = last ?? { since: since.toISOString(), after };
+  return { table, serverTime: now.toISOString(), rows, next: more ? position : null, cursor: position };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Restore
 
 export interface RestoreResult { tables: Record<string, number>; migrations: string[] }

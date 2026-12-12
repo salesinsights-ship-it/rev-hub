@@ -146,3 +146,65 @@ describe('Google Sheet backup export', () => {
     await expect(restoreBackup(env.url, { format: 'something-else' }, () => {})).rejects.toThrow(/not a Rev Hub backup/);
   }, 60_000);
 });
+
+describe('REVHUB Sheet live sync (changes since a cursor)', () => {
+  type Page = { rows: Record<string, unknown>[]; next: { since: string; after: string } | null; cursor: { since: string; after: string } };
+  /** What the Sheet's minute sync does: page from the cursor until next is null. */
+  async function pull(table: string, from: { since: string; after: string }) {
+    const rows: Record<string, unknown>[] = [];
+    let c: { since: string; after: string } | null = from;
+    let cursor = from;
+    while (c) {
+      const p = (await api().get('/api/backup/changes').query({ table, since: c.since, after: c.after }).set(auth).expect(200)).body as Page;
+      rows.push(...p.rows);
+      cursor = p.cursor;
+      c = p.next;
+    }
+    return { rows, cursor };
+  }
+  const start = { since: '2000-01-01T00:00:00.000Z', after: '' };
+
+  it('needs the backup key and refuses tables it does not follow', async () => {
+    await api().get('/api/backup/changes').query({ table: 'contacts', since: start.since }).expect(401);
+    await api().get('/api/backup/changes').query({ table: 'auth_accounts', since: start.since }).set(auth).expect(400);
+    await api().get('/api/backup/changes').query({ table: 'pipeline_stages', since: start.since }).set(auth).expect(400);
+    await api().get('/api/backup/changes').query({ table: 'contacts', since: 'not a date' }).set(auth).expect(400);
+    await api().get('/api/backup/changes').query({ table: 'contacts' }).set(auth).expect(400);
+  });
+
+  it('pages through every row once, with no gaps or repeats', async () => {
+    const { rows } = await pull('contacts', start);
+    expect(rows).toHaveLength(2500);
+    expect(new Set(rows.map((r) => r.id)).size).toBe(2500);
+  }, 60_000);
+
+  it('after the cursor, returns only what changed, including soft deletes', async () => {
+    const { cursor } = await pull('contacts', start);
+    expect((await pull('contacts', cursor)).rows).toHaveLength(0);
+    const [a, b] = await env.db.select().from(schema.contacts).limit(2);
+    await new Promise((r) => setTimeout(r, 5));
+    await env.db.execute(`UPDATE contacts SET first_name = 'Synced' WHERE id = '${a.id}'`);
+    await env.db.execute(`UPDATE contacts SET deleted_at = now() WHERE id = '${b.id}'`);
+    const next = await pull('contacts', cursor);
+    expect(next.rows.map((r) => r.id).sort()).toEqual([a.id, b.id].sort());
+    expect(next.rows.find((r) => r.id === a.id)?.first_name).toBe('Synced');
+    expect(next.rows.find((r) => r.id === b.id)?.deleted_at).toBeTruthy();
+    // Pulling again from the new cursor gives nothing; pulling again from the old one gives the same two rows (idempotent).
+    expect((await pull('contacts', next.cursor)).rows).toHaveLength(0);
+    expect((await pull('contacts', cursor)).rows).toHaveLength(2);
+  }, 60_000);
+
+  it('summarises the newest change per table in one request', async () => {
+    await api().get('/api/backup/changes-summary').expect(401);
+    const s = (await api().get('/api/backup/changes-summary').set(auth).expect(200)).body as { tables: Record<string, string | null> };
+    expect(Object.keys(s.tables).sort()).toEqual(['activities', 'contacts', 'deals', 'leads', 'pipelines', 'products', 'school_branches', 'school_groups', 'users']);
+    const { cursor } = await pull('contacts', start);
+    expect(s.tables.contacts! >= cursor.since.slice(0, 23)).toBe(true);
+  }, 60_000);
+
+  it('never sends sign-in material', async () => {
+    const { rows } = await pull('users', start);
+    expect(rows.length).toBeGreaterThan(0);
+    expect(JSON.stringify(rows)).not.toMatch(/scrypt-hash-must-not-leave|session-token-must-not-leave/);
+  });
+});

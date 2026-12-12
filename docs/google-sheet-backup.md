@@ -1,5 +1,8 @@
 # Nightly backup to Google Drive and a Google Sheet
 
+> The same Sheet, now named **REVHUB**, also syncs CRM changes every minute in working hours: see
+> [google-sheet-sync.md](google-sheet-sync.md). Its menu is now called **REVHUB**.
+
 Every night at about 2 AM India time, a script inside a Google Sheet you own copies the whole Rev Hub database:
 
 - **Drive folder "Rev Hub Backups"**: one compressed file per night (`rev-hub-backup-YYYY-MM-DD-HHmm.json.gz`).
