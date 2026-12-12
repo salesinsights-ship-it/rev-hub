@@ -956,11 +956,11 @@ td:hover .inline-edit-btn, .inline-edit-btn:focus-visible { opacity: 1; }
    'backwards' fill: once an entrance ends it lets go, so hover lifts and drag effects work as before. */
 @keyframes riseIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 @keyframes fadeUpSm { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-.main > * { animation: riseIn 480ms var(--ease) backwards; }
+.main > * { animation: riseIn 400ms var(--ease) backwards; }
 .main > :nth-child(1) { animation-delay: 0ms; } .main > :nth-child(2) { animation-delay: 60ms; } .main > :nth-child(3) { animation-delay: 120ms; }
 .main > :nth-child(4) { animation-delay: 180ms; } .main > :nth-child(5) { animation-delay: 240ms; } .main > :nth-child(n+6) { animation-delay: 300ms; }
 .main { animation: none; }
-.metrics > *, .widgets > *, .three > *, .three > .stack > *, .stat-row > *, .record-cards > *, .board > .lane { animation: riseIn 520ms var(--ease) backwards; }
+.metrics > *, .widgets > *, .three > *, .three > .stack > *, .stat-row > *, .record-cards > *, .board > .lane { animation: riseIn 420ms var(--ease) backwards; }
 .metrics > :nth-child(1), .widgets > :nth-child(1), .three > :nth-child(1), .three > .stack > :nth-child(1), .record-cards > :nth-child(1), .board > .lane:nth-child(1) { animation-delay: 80ms; }
 .metrics > :nth-child(2), .widgets > :nth-child(2), .three > :nth-child(2), .three > .stack > :nth-child(2), .record-cards > :nth-child(2), .board > .lane:nth-child(2) { animation-delay: 125ms; }
 .metrics > :nth-child(3), .widgets > :nth-child(3), .three > :nth-child(3), .three > .stack > :nth-child(3), .record-cards > :nth-child(3), .board > .lane:nth-child(3) { animation-delay: 170ms; }
@@ -984,9 +984,7 @@ tbody tr:nth-child(10) { animation-delay: 285ms; } tbody tr:nth-child(11) { anim
 .nav-link[aria-current="page"]::before { animation: markerIn 320ms var(--ease) both; transform-origin: center; }
 @keyframes markerIn { from { transform: scaleY(0); opacity: 0; } }
 .nav-link { transition: background var(--fast) var(--ease), color var(--fast), padding var(--med) var(--ease); }
-.shell:not(.collapsed) .nav-link:not([aria-current="page"]):hover { padding-left: 15px; }
 .nav-link svg { transition: color var(--fast), transform var(--med) var(--ease); }
-.nav-link:hover svg { transform: scale(1.06); }
 
 /* Cards: a soft lift and a brand-tinted edge on hover, where a card is something you can open. */
 a.metric, .record-card, .deal-card[draggable="true"], .stat { will-change: transform; }
@@ -995,41 +993,28 @@ a.metric, .record-card, .deal-card[draggable="true"], .stat { will-change: trans
 .metric::after { content: ''; position: absolute; inset: auto 16px 0; height: 2px; border-radius: 2px; background: linear-gradient(90deg, var(--blue), var(--lime)); transform: scaleX(0); transform-origin: left; transition: transform var(--slow) var(--ease); }
 .metric:hover::after { transform: scaleX(1); }
 
-/* Buttons: primary actions catch a soft light sweep on hover. */
-.btn-primary, .btn.btn-accent { overflow: hidden; isolation: isolate; }
-.btn-primary::after, .btn.btn-accent::after { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(110deg, transparent 30%, rgba(255, 255, 255, .22) 50%, transparent 70%); transform: translateX(-120%); transition: transform 600ms var(--ease); pointer-events: none; }
-.btn-primary:hover:not(:disabled)::after, .btn.btn-accent:hover:not(:disabled)::after { transform: translateX(120%); }
-.btn.btn-accent { position: relative; }
-
-/* Home hero: the Suraasa glow drifts slowly, and the dot grid breathes. */
-.home-hero { background: radial-gradient(600px 320px at 85% 10%, rgba(34, 91, 165, .55), transparent 70%), var(--brand-gradient); background-size: 160% 160%, 100% 100%; animation: heroDrift 18s ease-in-out infinite alternate; }
-@keyframes heroDrift { from { background-position: 0% 0%, 0 0; } to { background-position: 100% 60%, 0 0; } }
-.home-hero::after { animation: glow 9s ease-in-out infinite alternate; }
-@keyframes glow { from { transform: translate(0, 0) scale(1); opacity: .9; } to { transform: translate(-60px, 30px) scale(1.15); opacity: 1; } }
+/* Home hero: Suraasa navy with one still glow; only the text arrives. */
 .home-hero-text > * { animation: riseIn 600ms var(--ease) backwards; }
 .home-hero-text > :nth-child(2) { animation-delay: 80ms; } .home-hero-text > :nth-child(3) { animation-delay: 160ms; }
 .home-hero-actions { animation: riseIn 600ms var(--ease) 220ms backwards; }
 
-/* Sign-in: a living Suraasa panel with the product floating in. */
-.signin-hero { background: radial-gradient(700px 420px at 80% 20%, rgba(34, 91, 165, .55), transparent 70%), var(--brand-gradient); background-size: 170% 170%, 100% 100%; animation: heroDrift 20s ease-in-out infinite alternate; }
-.signin-hero::before { content: ''; position: absolute; inset: 0; pointer-events: none; opacity: .5; background-image: radial-gradient(rgba(255, 255, 255, .08) 1px, transparent 1px); background-size: 22px 22px; mask-image: radial-gradient(ellipse at 70% 40%, #000 20%, transparent 70%); -webkit-mask-image: radial-gradient(ellipse at 70% 40%, #000 20%, transparent 70%); }
-.signin-hero::after { animation: glow 10s ease-in-out infinite alternate; }
+/* Sign-in: the Suraasa navy panel, a faint dot grid, and a still picture of the product that arrives once. */
+.signin-hero::before { content: ''; position: absolute; inset: 0; pointer-events: none; opacity: .5; background-image: radial-gradient(rgba(255, 255, 255, .07) 1px, transparent 1px); background-size: 22px 22px; mask-image: radial-gradient(ellipse at 70% 40%, #000 20%, transparent 70%); -webkit-mask-image: radial-gradient(ellipse at 70% 40%, #000 20%, transparent 70%); }
 .signin-hero > * { position: relative; z-index: 1; animation: riseIn 700ms var(--ease) backwards; }
 .signin-hero > :nth-child(2) { animation-delay: 100ms; } .signin-hero > :nth-child(3) { animation-delay: 200ms; } .signin-hero > :nth-child(4) { animation-delay: 300ms; }
 .signin-panel .signin-card { animation: riseIn 600ms var(--ease) 120ms backwards; box-shadow: var(--shadow-2); }
 .signin-preview { position: relative; height: 230px; max-width: 520px; }
-.sp-card { position: absolute; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-radius: 14px; background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .14); box-shadow: 0 20px 40px -16px rgba(2, 6, 23, .55); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); color: #E2E8F0; font-size: var(--fs-sm); animation: floatY 7s ease-in-out infinite alternate; }
+.sp-card { position: absolute; display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-radius: var(--r-lg); background: #16244A; border: 1px solid rgba(255, 255, 255, .10); box-shadow: 0 16px 32px -16px rgba(2, 6, 23, .6); color: #E2E8F0; font-size: var(--fs-sm); animation: riseIn 600ms var(--ease) backwards; }
 .sp-card b { color: #FFFFFF; font-weight: 600; }
-.sp-a { left: 0; top: 8px; width: 290px; animation-delay: -1s; }
-.sp-b { right: 0; top: 0; width: 190px; animation-duration: 8s; animation-delay: -3s; }
-.sp-c { left: 70px; bottom: 0; width: 300px; flex-direction: row; align-items: center; gap: 12px; animation-duration: 9s; animation-delay: -5s; }
+.sp-a { left: 0; top: 8px; width: 290px; animation-delay: 260ms; }
+.sp-b { right: 0; top: 0; width: 190px; animation-delay: 340ms; }
+.sp-c { left: 70px; bottom: 0; width: 300px; flex-direction: row; align-items: center; gap: 12px; animation-delay: 420ms; }
 .sp-c small { display: block; color: #94A3B8; font-size: var(--fs-xs); margin-top: 2px; }
-@keyframes floatY { from { transform: translateY(0); } to { transform: translateY(-10px); } }
 .sp-chip { align-self: flex-start; font-size: 11px; font-weight: 600; letter-spacing: .02em; padding: 3px 9px; border-radius: 999px; background: rgba(122, 176, 255, .16); color: #BFDBFE; }
 .sp-chip.lime { background: rgba(194, 235, 138, .16); color: var(--lime); }
 .sp-line { display: block; height: 7px; border-radius: 4px; background: rgba(255, 255, 255, .12); } .sp-line.short { width: 60%; }
 .sp-bars { display: flex; align-items: flex-end; gap: 7px; height: 70px; }
-.sp-bars i { flex: 1; border-radius: 4px 4px 2px 2px; background: rgba(122, 176, 255, .45); transform-origin: bottom; animation: grow 900ms var(--ease) both; }
+.sp-bars i { flex: 1; border-radius: 4px 4px 2px 2px; background: #3A5FA0; transform-origin: bottom; animation: grow 900ms var(--ease) both; }
 .sp-bars i:nth-child(2) { animation-delay: 380ms; } .sp-bars i:nth-child(3) { animation-delay: 460ms; } .sp-bars i:nth-child(4) { animation-delay: 540ms; } .sp-bars i:nth-child(5) { animation-delay: 620ms; }
 .sp-bars i.hi { background: var(--lime); }
 .sp-dot { width: 34px; height: 34px; border-radius: 10px; flex: none; background: var(--lime); position: relative; }
@@ -1041,6 +1026,30 @@ a.metric, .record-card, .deal-card[draggable="true"], .stat { will-change: trans
 
 /* Everything above switches off for people who ask their computer for less motion. */
 @media (prefers-reduced-motion: reduce) {
-  .home-hero, .signin-hero, .sp-card, .home-hero::after, .signin-hero::after { animation: none !important; }
-  .shell:not(.collapsed) .nav-link:not([aria-current="page"]):hover { padding-left: 12px; }
+  .sp-card { animation: none !important; }
 }
+
+/* Period switch on the navy hero */
+.segmented.on-dark { background: rgba(255, 255, 255, .08); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16); }
+.segmented.on-dark button { color: #CBD5E1; height: 28px; }
+.segmented.on-dark button:hover { color: #FFFFFF; }
+.segmented.on-dark button[aria-pressed="true"] { background: #FFFFFF; color: #0F172A; box-shadow: none; }
+.home-hero-actions { align-items: center; }
+
+/* Follow-ups bell */
+.notif-btn { position: relative; }
+.notif-badge { position: absolute; top: 3px; right: 2px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: var(--r-full); background: var(--primary); color: #fff; font: 700 10px/17px var(--font); text-align: center; box-shadow: 0 0 0 2px var(--surface); animation: pop var(--med) var(--ease); }
+.notif-badge.late { background: var(--danger-solid); }
+.notif-pop { width: min(360px, calc(100vw - 24px)); padding: 0; gap: 0; }
+.notif-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.notif-list { list-style: none; margin: 0; padding: 6px; max-height: 360px; overflow-y: auto; }
+.notif-item { display: flex; gap: 10px; align-items: flex-start; padding: 8px; border-radius: var(--r-sm); color: var(--text-2); }
+.notif-item:hover { background: var(--hover); text-decoration: none; color: var(--text); }
+.notif-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--blue); margin-top: 6px; flex: none; }
+.notif-dot.late { background: var(--danger); }
+.notif-text { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.notif-text strong { font-weight: 550; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notif-text small { color: var(--muted); font-size: var(--fs-xs); }
+.notif-empty { display: flex; align-items: center; gap: 8px; padding: 16px 14px; color: var(--muted); font-size: var(--fs-sm); }
+@media (max-width: 560px) { .home-hero-actions .segmented { width: 100%; } .home-hero-actions .segmented button { flex: 1; justify-content: center; } }
+@media (max-width: 560px) { .metric-sub { white-space: normal; overflow: visible; } .delta { flex-wrap: wrap; } .delta-sub { white-space: normal; } }
