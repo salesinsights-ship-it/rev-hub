@@ -117,9 +117,8 @@ check('Working hours: Saturday 10:00 IST yes, Sunday 10:00 no, Monday 23:00 no',
   S.inSyncHours_(new Date('2026-12-12T04:30:00Z')) && !S.inSyncHours_(new Date('2026-12-13T04:30:00Z')) && !S.inSyncHours_(new Date('2026-12-14T17:30:00Z')));
 
 // Secrets never in the Sheet.
-const all = JSON.stringify([...g.sheets.values()].map((s) => s.cells));
 const leak = [];
-for (const s of g.sheets.values()) s.cells.forEach((row, i) => row && row.forEach((v, j) => { if (typeof v === 'string' && /scrypt|\$2[aby]\$|local-sync-key/.test(v)) leak.push(`${s.name}!${s.cells[0][j]}: ${v.slice(0, 80)}`); }));
+for (const s of g.sheets.values()) s.cells.forEach((row) => row && row.forEach((v, j) => { if (typeof v === 'string' && /scrypt|\$2[aby]\$|local-sync-key/.test(v)) leak.push(`${s.name}!${s.cells[0][j]}: ${v.slice(0, 80)}`); }));
 check('No password hashes or keys anywhere in the Sheet', leak.length === 0, leak.slice(0, 3).join(' | '));
 
 // Dashboard formulas reference real headers.
