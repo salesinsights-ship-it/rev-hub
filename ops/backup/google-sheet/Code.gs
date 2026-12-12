@@ -718,8 +718,8 @@ function dashboardStatus_(props) {
   var last = props.getProperty('LAST_SYNC_OK');
   var on = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'liveSync'; });
   var fails = Number(props.getProperty('SYNC_FAILS') || '0');
-  sh.getRange('B2:B3').setValues([[
-    last ? Utilities.formatDate(new Date(last), TIME_ZONE, 'yyyy-MM-dd HH:mm:ss') : 'not yet',
-    !on ? 'Off (nightly rebuild only)' : fails ? 'Failing (' + fails + ' tries in a row): see Sync log' : 'On · every minute, ' + SYNC_FROM_HOUR + ':00–' + SYNC_TO_HOUR + ':00 India time',
-  ]]);
+  sh.getRange('B2:B3').setValues([
+    [last ? Utilities.formatDate(new Date(last), TIME_ZONE, 'yyyy-MM-dd HH:mm:ss') : 'not yet'],
+    [!on ? 'Off (nightly rebuild only)' : fails ? 'Failing (' + fails + ' tries in a row): see Sync log' : 'On · every minute, ' + SYNC_FROM_HOUR + ':00–' + SYNC_TO_HOUR + ':00 India time'],
+  ]);
 }
