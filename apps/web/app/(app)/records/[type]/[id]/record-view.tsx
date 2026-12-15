@@ -11,6 +11,7 @@ import { ActivityItem, CALL_OUTCOME, LINKEDIN_STATUS, LogActivity, WHATSAPP_STAT
 import { OBJECT_ICON } from '@/components/command-palette';
 import { Icon } from '@/components/icons';
 import { ContactQuality, OutreachPanel } from '@/components/outreach';
+import { CHANNEL_FIELDS, ChannelRow } from '@/components/contact-channels';
 import { Alert, Badge, Button, ButtonLink, Card, Dialog, EmptyState, PageHeader, Skeleton, toneFor, useFeedback } from '@/components/ui';
 import { isAdminRole, useFields, useLookups, useMe, type Field } from '@/components/lookups';
 import { api, ApiError } from '@/lib/client';
@@ -255,7 +256,7 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
               onSubmit={async (changes) => { if (Object.keys(changes).length) { await api('PATCH', `/records/${slug}/${id}`, changes, r.updatedAt ? { 'if-match': String(r.updatedAt) } : undefined); toast('Changes saved.'); } setEditing(false); await load(); }} />
           ) : (
             <dl className="props">
-              {shownFields.map((f) => { const v = show(f, valueOf(r, f.name), data.refs, r); return <div key={f.name}><dt>{f.label}</dt><dd className={v === '—' ? 'empty-value' : undefined}>{v}</dd></div>; })}
+              {shownFields.map((f) => { if (o.key === 'contact' && (CHANNEL_FIELDS as readonly string[]).includes(f.name)) return <ChannelRow key={f.name} field={f.name as (typeof CHANNEL_FIELDS)[number]} contactId={id} record={r} canEdit={data.can.edit} onSaved={load} />; const v = show(f, valueOf(r, f.name), data.refs, r); return <div key={f.name}><dt>{f.label}</dt><dd className={v === '—' ? 'empty-value' : undefined}>{v}</dd></div>; })}
               {o.key === 'contact' && <div><dt>Last activity</dt><dd className={!r.lastActivityAt ? 'empty-value' : undefined}>{r.lastActivityAt ? when(r.lastActivityAt, true) : '—'}</dd></div>}
               {o.key === 'school_group' && <div><dt>Branches</dt><dd>{String(r.branchCount ?? 0)}</dd></div>}
               {o.key === 'deal' && <div><dt>Probability</dt><dd>{r.probability === null ? '—' : `${r.probability}%`}</dd></div>}

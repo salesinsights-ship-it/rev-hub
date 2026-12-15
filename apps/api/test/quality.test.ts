@@ -51,6 +51,24 @@ const full = (over: Record<string, unknown> = {}) => ({
 });
 
 describe('LinkedIn profile and standard dispositions', () => {
+  it('keeps a separate WhatsApp number: saved in standard form, cleared, refused when invalid, owner-only edits', async () => {
+    const id = (await api().post('/api/records/contacts').set(as(U.rep1)).send({ firstName: 'Kavya', mobile: '9876500101', whatsapp: '98765 00202' }).expect(201)).body.id;
+    let r = await api().get(`/api/records/contacts/${id}`).set(as(U.rep1)).expect(200);
+    expect([r.body.record.mobile, r.body.record.whatsapp]).toEqual(['+919876500101', '+919876500202']);
+    await api().patch(`/api/records/contacts/${id}`).set(as(U.rep1)).set('if-match', String(r.body.record.updatedAt)).send({ whatsapp: '+91 98765 00303' }).expect(200);
+    r = await api().get(`/api/records/contacts/${id}`).set(as(U.rep1)).expect(200);
+    expect(r.body.record.whatsapp).toBe('+919876500303');
+    const hist = await api().get(`/api/records/contacts/${id}/history`).set(as(U.rep1)).expect(200);
+    expect(hist.body.rows.some((h: { propertyKey: string }) => h.propertyKey === 'whatsapp')).toBe(true);
+    await api().patch(`/api/records/contacts/${id}`).set(as(U.rep1)).send({ whatsapp: 'not a number' }).expect(400);
+    await api().patch(`/api/records/contacts/${id}`).set(as(U.rep2)).send({ whatsapp: '9876500404' }).expect(403);
+    await api().patch(`/api/records/contacts/${id}`).set(as(U.rep1)).send({ whatsapp: null }).expect(200);
+    r = await api().get(`/api/records/contacts/${id}`).set(as(U.rep1)).expect(200);
+    expect([r.body.record.whatsapp, r.body.record.mobile]).toEqual([null, '+919876500101']);
+    const fields = await api().get('/api/records/contacts/fields').set(as(U.rep1)).expect(200);
+    expect(JSON.stringify(fields.body)).toContain('WhatsApp number');
+  });
+
   it('normalises LinkedIn links and refuses anything else', async () => {
     const id = (await api().post('/api/records/contacts').set(as(U.rep1)).send({ firstName: 'Ravi', linkedinUrl: 'linkedin.com/in/Ravi-Sharma-12/?trk=x' }).expect(201)).body.id;
     const r = await api().get(`/api/records/contacts/${id}`).set(as(U.rep1)).expect(200);

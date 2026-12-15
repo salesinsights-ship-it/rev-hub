@@ -71,7 +71,7 @@ export function ContactQuality({ id, record, users, canEdit, onChange }: { id: s
 
 interface Template { id: string; name: string; body: string }
 /** Digits for wa.me: Indian 10-digit numbers get 91; stored numbers are already +<country><number>. */
-const waNumber = (r: Row) => String(r.mobile ?? r.phone ?? '').replace(/[^\d]/g, '');
+const waNumber = (r: Row) => String(r.whatsapp || r.mobile || r.phone || '').replace(/[^\d]/g, '');
 
 /** Email, WhatsApp and LinkedIn for one contact. No message is sent without the rep pressing send in that app. */
 export function OutreachPanel({ id, record, canLog, onLogged }: { id: string; record: Row; canLog: boolean; onLogged: () => void }) {
