@@ -1,4 +1,5 @@
 import { MAX_PASSWORD, MIN_PASSWORD, checkSignIn, emailOfUser, newId, orgOfUser, rateLimitStore, recordLogin, schema, type Db } from '@crm/db';
+import { CLIENT_IP_HEADER } from './client-ip';
 import type { Config } from './config';
 
 // Better Auth is loaded with import() rather than require(). Its CommonJS build require()s packages that are
@@ -91,6 +92,10 @@ export async function createAuth(db: Db, cfg: Config, opts: { rateLimit?: boolea
     },
     advanced: {
       database: { generateId: () => newId() },
+      // Client IP for the sign-in rate limit and the login log: one address, stamped by main.ts (client-ip.ts) on
+      // every request, overwriting whatever the caller sent. Better Auth 1.7 ignores an x-forwarded-for holding
+      // several addresses and would otherwise put every user in one shared bucket (audit 2026-12-12).
+      ipAddress: { ipAddressHeaders: [CLIENT_IP_HEADER] },
       useSecureCookies: cfg.appUrl.startsWith('https://'),
     },
     // Better Auth also applies its own stricter built-in limit to sign-in (3 tries per 10 seconds per address).

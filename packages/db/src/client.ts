@@ -18,6 +18,10 @@ export function createDb(url: string, max = Number(process.env.PG_POOL_MAX) || 1
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: Number(process.env.PG_CONNECT_TIMEOUT_MS) || 5_000,
   });
+  // A connection the database closes while idle (Neon does this when it suspends or restarts compute) is reported
+  // here. The pool drops it and opens a fresh one on the next query; without a listener Node treats it as an
+  // unhandled error and the whole API process stops (audit 2026-12-12).
+  pool.on('error', (err) => console.error(`[db] an idle database connection was closed and will be replaced: ${err.message}`));
   const db = drizzle(pool, { schema });
   return { db, pool };
 }

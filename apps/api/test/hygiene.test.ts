@@ -129,6 +129,25 @@ describe('Health and CRM Hygiene endpoints', () => {
     await request(app.getHttpServer()).get('/api/hygiene').set(as(REP, SURAASA)).expect(403);
   });
 
+  it('a migration the migrator accepts in its earlier text is not reported as drift; any other change is (audit 2026-12-12)', async () => {
+    const real = (await env.db.execute(`SELECT checksum FROM schema_migrations WHERE name = '0007_crm_enhancements.sql'`)).rows[0] as { checksum: string };
+    const migrations = async () => (await request(app.getHttpServer()).get('/api/hygiene').set(as(ANISHA, SURAASA)).expect(200)).body;
+    try {
+      // Production ran 0007's first text; migrate.ts accepts it (EARLIER_VERSIONS). The health page must agree.
+      await env.db.execute(`UPDATE schema_migrations SET checksum = '41604183c1ac9f5fe5171ac4be1bd32c55692152641e2276321aafc633850859' WHERE name = '0007_crm_enhancements.sql'`);
+      let b = await migrations();
+      expect(b.database.migrations.mismatchCount).toBe(0);
+      expect(b.checks.find((c: { key: string }) => c.key === 'migrations').severity).toBe('ok');
+      // A checksum nobody accepts is still a critical finding.
+      await env.db.execute(`UPDATE schema_migrations SET checksum = '${'0'.repeat(64)}' WHERE name = '0007_crm_enhancements.sql'`);
+      b = await migrations();
+      expect(b.database.migrations.mismatchCount).toBe(1);
+      expect(b.checks.find((c: { key: string }) => c.key === 'migrations').severity).toBe('critical');
+    } finally {
+      await env.db.execute(`UPDATE schema_migrations SET checksum = '${real.checksum}' WHERE name = '0007_crm_enhancements.sql'`);
+    }
+  });
+
   it('returns read-only verified health, integrity counts, and masked org-scoped logs', async () => {
     const beforeContacts = (await env.db.select().from(schema.contacts)).length;
     const r = await request(app.getHttpServer()).get('/api/hygiene').set(as(ANISHA, SURAASA)).expect(200);

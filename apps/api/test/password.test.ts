@@ -6,7 +6,7 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { and, eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { FIRST_ADMIN_REISSUE_MS, ensureFirstAdmins, newId, passwordProblem, schema, temporaryPassword } from '@crm/db';
+import { FIRST_ADMIN_REISSUE_MS, ensureFirstAdmins, newId, passwordProblem, rateLimitStore, schema, temporaryPassword } from '@crm/db';
 import { freshDatabase } from '@crm/db/src/test-db';
 import { AppModule } from '../src/app.module';
 import { createAuth, type Auth } from '../src/auth';
@@ -259,6 +259,25 @@ describe('choosing your own password', () => {
 });
 
 describe('sign-in rate limit shared by every copy of the API (audit finding)', () => {
+  it('counts atomically: 10 attempts at the same moment let exactly the limit through', async () => {
+    const store = rateLimitStore(env.db);
+    const key = `race-${Date.now()}`;
+    const results = await Promise.all(Array.from({ length: 10 }, () => store.consume(key, { window: 10, max: 3 })));
+    expect(results.filter((r) => r.allowed)).toHaveLength(3);
+    const refused = results.find((r) => !r.allowed);
+    expect(refused?.retryAfter).toBeGreaterThanOrEqual(1);
+    expect(refused?.retryAfter).toBeLessThanOrEqual(10);
+  });
+
+  it('a new window starts once the old one has passed', async () => {
+    const store = rateLimitStore(env.db);
+    const key = `window-${Date.now()}`;
+    for (let i = 0; i < 3; i++) expect((await store.consume(key, { window: 1, max: 3 })).allowed).toBe(true);
+    expect((await store.consume(key, { window: 1, max: 3 })).allowed).toBe(false);
+    await new Promise((r) => setTimeout(r, 1100));
+    expect((await store.consume(key, { window: 1, max: 3 })).allowed).toBe(true);
+  });
+
   it('a limit reached on one copy also holds on another, because the count is in the database', async () => {
     const cfg = { databaseUrl: env.url, appUrl: APP, authSecret: 'x'.repeat(40), port: 0 };
     const [copyA, copyB] = [await createAuth(env.db, cfg), await createAuth(env.db, cfg)];
@@ -269,7 +288,8 @@ describe('sign-in rate limit shared by every copy of the API (audit finding)', (
     for (let i = 0; i < 3; i++) statuses.push((await attempt(copyA)).status);
     expect(statuses).not.toContain(429);
     expect((await attempt(copyB)).status, 'the other copy knows about the earlier attempts').toBe(429);
-    const [row] = await env.db.select().from(schema.authRateLimits).where(eq(schema.authRateLimits.key, '127.0.0.1/sign-in/email'));
-    expect(row.count).toBe(3);
+    const rows = await env.db.select().from(schema.authRateLimits);
+    const row = rows.find((r) => r.key.endsWith('sign-in/email'));
+    expect(row?.count).toBe(3);
   });
 });

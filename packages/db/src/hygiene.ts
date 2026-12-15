@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sql } from 'drizzle-orm';
 import type { Db, PoolStats } from './client';
+import { EARLIER_VERSIONS } from './migrate';
 import type { TenantDb } from './tenant';
 
 export interface HygieneOptions {
@@ -153,15 +154,26 @@ export async function getDatabaseHygieneReport(t: TenantDb, _db: Db, opts: Hygie
         (SELECT count(*)::int FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE') AS table_count,
         (SELECT count(*)::int FROM pg_policies WHERE schemaname = 'public') AS rls_policies,
         (
+          -- A foreign key counts as indexed when an index starts with its columns, or with its columns after org_id
+          -- (org_id is one value per organisation, so an index on the record column alone serves the lookup).
+          -- Keys that point only at organizations are left out: an organisation row is never deleted.
           SELECT count(*)::int
           FROM pg_constraint c
           WHERE c.contype = 'f'
             AND c.connamespace = 'public'::regnamespace
+            AND c.confrelid <> 'organizations'::regclass
             AND NOT EXISTS (
               SELECT 1 FROM pg_index i
               WHERE i.indrelid = c.conrelid
                 AND i.indisvalid
-                AND (i.indkey::smallint[])[1:array_length(c.conkey, 1)] = c.conkey
+                AND (
+                  (i.indkey::smallint[])[1:array_length(c.conkey, 1)] = c.conkey
+                  OR (
+                    array_length(c.conkey, 1) > 1
+                    AND c.conkey[1] = (SELECT attnum FROM pg_attribute WHERE attrelid = c.conrelid AND attname = 'org_id')
+                    AND (i.indkey::smallint[])[1:array_length(c.conkey, 1) - 1] = c.conkey[2:array_length(c.conkey, 1)]
+                  )
+                )
             )
         ) AS missing_fk_indexes
     `);
@@ -183,7 +195,8 @@ export async function getDatabaseHygieneReport(t: TenantDb, _db: Db, opts: Hygie
           return {
             name: f.name,
             applied: Boolean(hit),
-            checksumMatch: hit ? hit.checksum === f.checksum : null,
+            // A checksum the migrator itself accepts (EARLIER_VERSIONS in migrate.ts) is a match, not drift.
+            checksumMatch: hit ? hit.checksum === f.checksum || (EARLIER_VERSIONS[f.name] ?? []).includes(hit.checksum) : null,
             appliedAt: hit?.appliedAt ?? null,
           };
         })
