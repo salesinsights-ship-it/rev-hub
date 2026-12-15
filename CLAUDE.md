@@ -10,21 +10,22 @@ Everything needed to understand, run, test, deploy and continue Rev Hub is in th
 - **Repository:** `https://github.com/salesinsights-ship-it/rev-hub` (private). `main` = production.
 - **Live site:** `https://web-rho-one-73.vercel.app` (Vercel). Database: Neon Postgres.
 - **Owner/operator:** Sales Operations, Suraasa (shared "Sales Insights" account, salesinsights@suraasa.com).
-- **Last updated:** 12 December 2026.
+- **Last updated:** 15 December 2026.
 
 ---
 
-## 1. Status right now (12 Dec 2026)
+## 1. Status right now (15 Dec 2026)
 
 | Item | State |
 |---|---|
-| Production (`main`, commit `4610b6e`) | Live and working: verified by a live create/read/update/delete test, health checks and page checks |
-| Branch `claude/audit-2026-12-12` (this folder's checked-out branch) | **Not deployed yet.** Security upgrades, a crash fix, accurate health checks, migration 0010 (indexes only), small UI fixes. Deploy = merge into `main` (needs the owner's approval) |
+| Production (`main`, commit `fc1a490`, Indigo redesign) | Live and working: verified by a live create/read/update/delete test, health checks and page checks |
+| Branch `claude/audit-2026-12-15` (current `main` + the 12 Dec audit fixes + cross-organisation test; supersedes `claude/audit-2026-12-12`) | **Not deployed yet.** Security upgrades, a crash fix, accurate health checks, migration 0010 (indexes only), small UI fixes. Deploy = merge into `main` (needs the owner's approval) |
 | REVHUB Google Sheet | Nightly backup working every night. Live sync code installed in the Sheet, **waiting for the owner to approve Google's authorisation prompt** |
-| Audit report | `docs/audits/REVUP_COMPLETE_SYSTEM_AUDIT.md` (status: operational with warnings) |
+| Audit report | `docs/audits/AUDIT_2026-12-15.md` (latest, score 82/100, owner actions listed); earlier `docs/audits/REVUP_COMPLETE_SYSTEM_AUDIT.md` |
 
 **Open actions (owner):**
-1. Approve deploying `claude/audit-2026-12-12` (merge to `main`). After deploy, check Settings → Database health and that
+0. Make the GitHub repository private and protect `main` (it is public and unprotected as of 15 Dec).
+1. Approve deploying `claude/audit-2026-12-15` (merge to `main`). After deploy, check Settings → Database health and that
    the login log shows people's own IP addresses (not one shared Vercel address).
 2. REVHUB Sheet → Extensions → Apps Script → Review permissions → Allow → run `turnOnLiveSyncFromEditor`.
 3. Neon console: confirm point-in-time restore (history retention) on the production branch.
@@ -156,7 +157,7 @@ E2E_DATABASE_URL=... BETTER_AUTH_SECRET=... node e2e/page-crawl.mjs          # e
 pnpm audit --prod           # dependency vulnerabilities (5 left, test-runner chain only)
 ```
 
-Expected results (12 Dec 2026): 291 API tests + 14 db tests pass (1 skipped), lint/typecheck clean,
+Expected results (15 Dec 2026): 295 API tests + 14 db tests pass (1 skipped), lint/typecheck clean,
 workflows 14/14, sign-in 8/8, page crawl 87/87 clean (3 deliberate 404 checks).
 
 ---
