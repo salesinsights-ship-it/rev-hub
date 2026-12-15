@@ -19,7 +19,7 @@ export const OBJECTS: ObjectUi[] = [
       { key: 'firstName', label: 'First name' }, { key: 'lastName', label: 'Last name' }, { key: 'phone', label: 'Phone' },
       { key: 'whatsappConsent', label: 'WhatsApp consent' }, { key: 'lastActivityAt', label: 'Last activity', kind: 'datetime' },
       { key: 'originalSource', label: 'Original source' }, { key: 'latestSource', label: 'Latest source' }, { key: 'createdAt', label: 'Created', kind: 'datetime' },
-      { key: 'linkedinUrl', label: 'LinkedIn profile' }, { key: 'lastChannel', label: 'Latest channel' }, { key: 'lastDisposition', label: 'Latest outreach status' },
+      { key: 'linkedinUrl', label: 'LinkedIn profile' }, { key: 'whatsapp', label: 'WhatsApp number' }, { key: 'lastChannel', label: 'Latest channel' }, { key: 'lastDisposition', label: 'Latest outreach status' },
       { key: 'verifiedAt', label: 'Verified on', kind: 'datetime' },
     ],
     title: (r) => [r.firstName, r.lastName].filter(Boolean).join(' ') || String(r.email ?? 'Unnamed contact'),

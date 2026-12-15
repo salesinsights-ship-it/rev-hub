@@ -171,7 +171,7 @@ export async function duplicateGroups(t: TenantDb, actor: Actor, opts: { limit?:
   };
 }
 
-const MERGE_FILL = ['firstName', 'lastName', 'email', 'phone', 'mobile', 'designation', 'lifecycleStage', 'leadStatus', 'primaryBranchId', 'ownerId', 'linkedinUrl', 'originalSourceDetail', 'latestSource'] as const;
+const MERGE_FILL = ['firstName', 'lastName', 'email', 'phone', 'mobile', 'whatsapp', 'designation', 'lifecycleStage', 'leadStatus', 'primaryBranchId', 'ownerId', 'linkedinUrl', 'originalSourceDetail', 'latestSource'] as const;
 
 /**
  * Merges `mergeId` into `keepId`: blank fields on the kept contact are filled from the other one, everything linked to

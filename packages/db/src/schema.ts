@@ -231,6 +231,7 @@ export const contacts = pgTable('contacts', {
   email: citext('email'),
   phone: varchar('phone_e164', { length: 20 }),
   mobile: varchar('mobile_e164', { length: 20 }),
+  whatsapp: varchar('whatsapp_e164', { length: 20 }),
   designation: varchar('designation', { length: 80 }),
   lifecycleStage: varchar('lifecycle_stage', { length: 40 }),
   leadStatus: varchar('lead_status', { length: 40 }),
