@@ -373,19 +373,39 @@ export async function saveUserColumns(t: TenantDb, actor: Actor, key: string, co
   for (const raw of columns) {
     const k = String(raw ?? '').trim();
     if (!k) continue;
-    if (!(k in def.fields) && !EXTRA_BUILTINS.has(k) && !custom.has(k)) throw invalid(`Unknown column "${k}"`);
+    if (!(k in def.fields) && !(def.key === 'contact' && k === 'lastActivityAt') && !EXTRA_BUILTINS.has(k) && !custom.has(k)) throw invalid(`Unknown column "${k}"`);
     if (!cleanCols.includes(k)) cleanCols.push(k);
   }
   if (cleanCols.length === 0) throw invalid('Keep at least one column visible');
   if (cleanCols.length > 40) throw invalid('Up to 40 columns can be shown at once');
-  const now = new Date();
-  const [existing] = await t.select(userTablePreferences, and(eq(userTablePreferences.userId, actor.userId), eq(userTablePreferences.objectKey, def.key)) as SQL).limit(1);
-  if (existing) {
-    await t.update(userTablePreferences, { columns: cleanCols, updatedAt: now }, and(eq(userTablePreferences.userId, actor.userId), eq(userTablePreferences.objectKey, def.key)) as SQL);
-  } else {
-    await t.insert(userTablePreferences, { userId: actor.userId, objectKey: def.key, columns: cleanCols, updatedAt: now });
-  }
+  await storePreference(t, actor.userId, def.key, cleanCols);
   return cleanCols;
+}
+
+// Dashboard settings use reserved keys separate from each object's column order.
+async function storePreference(t: TenantDb, userId: string, objectKey: string, columns: string[]) {
+  const p = userTablePreferences;
+  const updatedAt = new Date();
+  await t.insert(p, { userId, objectKey, columns, updatedAt }).onConflictDoUpdate({
+    target: [p.orgId, p.userId, p.objectKey], set: { columns, updatedAt },
+  });
+}
+
+export async function dashboardPreferences(t: TenantDb, actor: Actor) {
+  const p = userTablePreferences;
+  const rows = await t.select(p, and(eq(p.userId, actor.userId), inArray(p.objectKey, ['home.order', 'home.period'])) as SQL);
+  const period = rows.find(r => r.objectKey === 'home.period')?.columns[0];
+  return { period: period ? Number(period) : null, order: rows.find(r => r.objectKey === 'home.order')?.columns ?? null };
+}
+
+export async function saveDashboardPreference(t: TenantDb, actor: Actor, input: { period?: number; order?: string[] }) {
+  const widgets = ['leads', 'pipeline', 'team', 'tasks', 'status', 'recent'];
+  if (input?.order === undefined && [7, 30, 90].includes(input?.period ?? 0)) {
+    await storePreference(t, actor.userId, 'home.period', [String(input.period)]);
+  } else if (input?.period === undefined && Array.isArray(input?.order) && input.order.length === widgets.length &&
+      widgets.every(key => input.order!.includes(key))) {
+    await storePreference(t, actor.userId, 'home.order', input.order);
+  } else throw invalid('Choose a valid dashboard period or widget order');
 }
 
 export async function resetUserColumns(t: TenantDb, actor: Actor, key: string) {

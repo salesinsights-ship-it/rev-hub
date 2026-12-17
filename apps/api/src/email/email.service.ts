@@ -141,6 +141,7 @@ export class EmailService {
       const domain = account.email.split('@')[1] ?? 'revhub.local';
       const messageId = `<rh.${e.id}@${domain}>`;
       await this.mailer.send(this.login(account), {
+        attachments: e.attachments.map(({ filename, contentType, base64 }) => ({ filename, contentType, content: Buffer.from(base64, 'base64') })),
         from: { name: account.displayName, address: account.email }, to: e.toEmail, subject: r.subject, messageId,
         text: r.text + footerText, html: plainTextToHtml(r.text).replace(/<\/div>$/, `${footerHtml}</div>`),
         headers: { 'List-Unsubscribe': `<${oneClick}>, <mailto:${account.email}?subject=unsubscribe>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },

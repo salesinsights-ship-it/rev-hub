@@ -6,6 +6,7 @@ import nodemailer from 'nodemailer';
 
 export interface MailboxLogin { email: string; password: string }
 export interface OutgoingEmail {
+  attachments?: { filename: string; contentType: string; content: Buffer }[];
   from: { name: string; address: string }; to: string; subject: string; text: string; html: string;
   messageId: string; headers: Record<string, string>;
 }
@@ -81,7 +82,7 @@ export class GmailMailer implements Mailer {
   async send(login: MailboxLogin, m: OutgoingEmail) {
     const s = this.smtp(login);
     try {
-      await s.sendMail({ from: m.from, to: m.to, subject: m.subject, text: m.text, html: m.html, messageId: m.messageId, headers: m.headers });
+      await s.sendMail({ attachments: m.attachments, from: m.from, to: m.to, subject: m.subject, text: m.text, html: m.html, messageId: m.messageId, headers: m.headers });
     } finally { s.close(); }
   }
 

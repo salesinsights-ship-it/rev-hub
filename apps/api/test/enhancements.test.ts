@@ -48,6 +48,16 @@ beforeAll(async () => {
 afterAll(async () => { await app?.close(); await env?.drop(); });
 
 describe('Phases 1-6 isolated end-to-end verification', () => {
+  it('keeps dashboard preferences per user across separate reads and concurrent writes', async () => {
+    const http = request(app.getHttpServer());
+    const order = ['pipeline', 'leads', 'team', 'tasks', 'status', 'recent'];
+    await Promise.all([{ period: 90 }, { order }].map(body =>
+      http.patch('/api/me/dashboard').set(as(ANISHA)).send(body).expect(204)));
+    await http.patch('/api/me/dashboard').set(as(ANISHA)).send({ order: ['leads'] }).expect(400);
+    await http.get('/api/me/dashboard').set(as(ANISHA)).expect(200, { period: 90, order });
+    await http.get('/api/me/dashboard').set(as(REP)).expect(200, { period: null, order: null });
+  });
+
   it('Phase 1 & 2: inline optimistic edit + per-user customizable columns', async () => {
     const cf = await request(app.getHttpServer())
       .post('/api/custom-fields')
@@ -88,12 +98,12 @@ describe('Phases 1-6 isolated end-to-end verification', () => {
     const saved = await request(app.getHttpServer())
       .put('/api/records/contacts/columns')
       .set(as(ANISHA))
-      .send({ columns: ['name', 'email', cfName, 'leadStatus'] })
+      .send({ columns: ['name', 'email', cfName, 'leadStatus', 'lastActivityAt'] })
       .expect(200);
-    expect(saved.body.columns).toEqual(['name', 'email', cfName, 'leadStatus']);
+    expect(saved.body.columns).toEqual(['name', 'email', cfName, 'leadStatus', 'lastActivityAt']);
 
     const got = await request(app.getHttpServer()).get('/api/records/contacts/columns').set(as(ANISHA)).expect(200);
-    expect(got.body.columns).toEqual(['name', 'email', cfName, 'leadStatus']);
+    expect(got.body.columns).toEqual(['name', 'email', cfName, 'leadStatus', 'lastActivityAt']);
 
     await request(app.getHttpServer()).delete('/api/records/contacts/columns').set(as(ANISHA)).expect(204);
     const afterReset = await request(app.getHttpServer()).get('/api/records/contacts/columns').set(as(ANISHA)).expect(200);

@@ -34,7 +34,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 }
 
 /** Both Google values, or neither. Placeholders copied from .env.example count as not set. */
-function googleSettings(env: NodeJS.ProcessEnv): Pick<Config, 'googleClientId' | 'googleClientSecret'> {
+export function googleSettings(env: NodeJS.ProcessEnv): Pick<Config, 'googleClientId' | 'googleClientSecret'> {
   const real = (v?: string) => (v && !/CHANGE_ME|NOT_SET_YET/.test(v) ? v : undefined);
   const id = real(env.GOOGLE_CLIENT_ID);
   const secret = real(env.GOOGLE_CLIENT_SECRET);

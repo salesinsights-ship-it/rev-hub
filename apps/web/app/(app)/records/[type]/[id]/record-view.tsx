@@ -10,7 +10,7 @@ import { SendEmailButton } from '@/components/send-email-button';
 import { ActivityItem, CALL_OUTCOME, LINKEDIN_STATUS, LogActivity, WHATSAPP_STATUS, type Activity, type ActivityType } from '@/components/activities';
 import { OBJECT_ICON } from '@/components/command-palette';
 import { Icon } from '@/components/icons';
-import { ContactQuality, OutreachPanel } from '@/components/outreach';
+import { ContactChannels, ContactQuality, OutreachPanel } from '@/components/outreach';
 import { Alert, Badge, Button, ButtonLink, Card, Dialog, EmptyState, PageHeader, Skeleton, toneFor, useFeedback } from '@/components/ui';
 import { isAdminRole, useFields, useLookups, useMe, type Field } from '@/components/lookups';
 import { api, ApiError } from '@/lib/client';
@@ -194,6 +194,7 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
               <h1>{data.title || 'Untitled'}</h1>
               <div className="record-meta">
                 <span>{o.singular}</span>
+                {o.key === 'contact' && <ContactChannels record={r} />}
                 {o.key === 'contact' && r.lifecycleStage ? <Badge tone={toneFor(String(r.lifecycleStage))}>{String(r.lifecycleStage)}</Badge> : null}
                 {o.key === 'contact' && r.leadStatus ? <Badge tone={toneFor(String(r.leadStatus))}>{String(r.leadStatus)}</Badge> : null}
                 {o.key === 'lead' && r.status ? <Badge tone={toneFor(String(r.status))}>{LEAD_STATUS[String(r.status)]}</Badge> : null}

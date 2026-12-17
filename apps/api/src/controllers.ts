@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Header, Headers, HttpCode, Inject, Param
 import { waitUntil } from '@vercel/functions';
 import type { Response } from 'express';
 import {
-  addDealLineItem, addLink, addStage, checkDbReadiness, convertLead, createPipeline, createRecord, createTeam, deactivateUser, dealBoard, deleteDealLineItem, deleteRecord,
+  dashboardPreferences, saveDashboardPreference, addDealLineItem, addLink, addStage, checkDbReadiness, convertLead, createPipeline, createRecord, createTeam, deactivateUser, dealBoard, deleteDealLineItem, deleteRecord,
   disqualifyRecord, duplicateView, filterFieldsFor, findDuplicates, getMe, getRecord, getRevenueForecast, getUserColumns, inviteUser, linkTypes, listAudit, listAutomationExecutions,
   listDealLineItems, listPipelines, listProducts, listRecords, listRoles, listTeams, listUsersAdmin, parseAdvancedFilterParam, ping, reactivateUser, recordHistory, removeLink,
   removeStage, renamePipeline, reorderStages, requalifyRecord, resetUserColumns, restoreRecord, saveUserColumns, setDefaultView, updateDealLineItem, updateRecord,
@@ -18,6 +18,7 @@ import {
 import { EmailService } from './email/email.service';
 import type { Hasher } from './passwords';
 import { Act, Can, Ctx, CurrentMe, PendingPasswordOk, Public, Tenant } from './session.guard';
+import { googleSettings } from './config';
 import { DB, HASHER, type RequestContext } from './tokens';
 
 @Controller('health')
@@ -28,6 +29,13 @@ export class HealthController {
   async health() {
     const db = await ping(this.db).catch(() => false);
     return { ok: db, db };
+  }
+
+  @Public()
+  @Get('sign-in-options')
+  @Header('Cache-Control', 'no-store')
+  signInOptions() {
+    return { google: Boolean(googleSettings(process.env).googleClientId) };
   }
 
   /** App-only liveness check without querying PostgreSQL. */
@@ -54,6 +62,17 @@ export class MeController {
   @PendingPasswordOk() @Get()
   me(@CurrentMe() me: Me) {
     return me;
+  }
+
+  @Get('dashboard')
+  @Header('Cache-Control', 'private, no-store')
+  dashboard(@Tenant() t: TenantDb, @Act() actor: Actor) {
+    return dashboardPreferences(t, actor);
+  }
+
+  @Patch('dashboard') @HttpCode(204)
+  saveDashboard(@Tenant() t: TenantDb, @Act() actor: Actor, @Body() body: { period?: number; order?: string[] }) {
+    return saveDashboardPreference(t, actor, body);
   }
 
   /** Choose or change your own password. The current one is needed if you have one. Other sessions are signed out. */

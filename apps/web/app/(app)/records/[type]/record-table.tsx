@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { OBJECT_ICON } from '@/components/command-palette';
 import { Icon } from '@/components/icons';
+import { ContactChannels } from '@/components/outreach';
 import { InlineCell } from '@/components/inline-cell';
 import { Alert, Badge, Button, ButtonLink, Dialog, EmptyState, PageHeader, Skeleton, SkeletonRows, toneFor, useFeedback } from '@/components/ui';
 import { RecordForm } from '@/components/record-form';
@@ -77,15 +78,23 @@ export function RecordTable({ slug }: { slug: string }) {
 
   // Phase 2: per-user persisted column visibility & order (server-backed with local cache fallback).
   const [userCols, setUserCols] = useState<string[] | null>(null);
+  const columnQueue = useRef(Promise.resolve());
+  const columnRevision = useRef(0);
+  const confirmedColumns = useRef<string[] | null>(null);
   useEffect(() => {
+    const revision = ++columnRevision.current;
     const local = savedColumns(slug);
+    confirmedColumns.current = local.length ? local : null;
     setUserCols(local.length ? local : null);
-    api<{ columns: string[] | null }>('GET', `/records/${slug}/columns`)
+    columnQueue.current.then(() => api<{ columns: string[] | null }>('GET', `/records/${slug}/columns`))
       .then((res) => {
-        if (res.columns?.length) { setUserCols(res.columns); saveColumns(slug, res.columns); }
-        else setUserCols(null);
+        if (columnRevision.current !== revision) return;
+        confirmedColumns.current = res.columns;
+        setUserCols(res.columns);
+        saveColumns(slug, res.columns ?? []);
       })
       .catch(() => { /* keep local */ });
+    return () => { columnRevision.current++; };
   }, [slug]);
 
   const builtinColumns: Column[] = [...o.columns, ...(o.extraColumns ?? [])];
@@ -100,10 +109,26 @@ export function RecordTable({ slug }: { slug: string }) {
   const visibleColKeys = resolvedUserCols.length > 0 ? resolvedUserCols : defaultKeys;
   const isCustomSet = resolvedUserCols.length > 0;
 
-  const setCols = (next: string[]) => {
+  const setCols = (next: string[] | null, notice?: string) => {
+    const revision = ++columnRevision.current;
     setUserCols(next);
-    saveColumns(slug, next);
-    api('PUT', `/records/${slug}/columns`, { columns: next }).catch((e) => toast((e as Error).message, 'danger'));
+    columnQueue.current = columnQueue.current.then(async () => {
+      try {
+        const path = `/records/${slug}/columns`;
+        const saved = next ? (await api<{ columns: string[] }>('PUT', path, { columns: next })).columns : null;
+        if (!next) await api('DELETE', path);
+        saveColumns(slug, saved ?? []);
+        if (columnRevision.current !== revision) return;
+        confirmedColumns.current = saved;
+        setUserCols(saved);
+        if (notice) toast(notice, 'success');
+      } catch (e) {
+        if (columnRevision.current !== revision) return;
+        const previous = savedColumns(slug);
+        setUserCols(previous.length ? previous : confirmedColumns.current);
+        toast((e as Error).message, 'danger');
+      }
+    });
   };
   // Lead board: drag a card to another status. Shown at once, saved as a normal update, put back if saving fails.
   const [leadDrag, setLeadDrag] = useState<{ id: string; status: string; title: string } | null>(null);
@@ -135,20 +160,14 @@ export function RecordTable({ slug }: { slug: string }) {
       if (headDrag && headDrag !== k) {
         const next = visibleColKeys.filter((x) => x !== headDrag);
         next.splice(next.indexOf(k), 0, headDrag);
-        setCols(next);
-        toast('Column order saved.', 'success');
+        setCols(next, 'Column order saved.');
       }
       setHeadDrag(null); setHeadOver(null);
     },
     onDragEnd: () => { setHeadDrag(null); setHeadOver(null); },
     'data-drag': headDrag === k ? 'source' : headOver === k ? 'over' : undefined,
   });
-  const resetCols = () => {
-    setUserCols(null);
-    saveColumns(slug, []);
-    api('DELETE', `/records/${slug}/columns`).catch((e) => toast((e as Error).message, 'danger'));
-    toast('Columns reset to default.', 'info');
-  };
+  const resetCols = () => setCols(null, 'Columns reset to default.');
 
   const builtinByKey = new Map(builtinColumns.map((c) => [c.key, c]));
   const customByName = new Map(customFieldList.map((f) => [f.name, f]));
@@ -495,6 +514,7 @@ export function RecordTable({ slug }: { slug: string }) {
                               ) : (
                                 cell(o, c, r, page.refs) || <span className="muted">—</span>
                               )}
+                              {i === 0 && o.key === 'contact' && !binView && <ContactChannels record={r} />}
                             </td>
                           );
                         }

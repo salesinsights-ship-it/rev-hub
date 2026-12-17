@@ -35,6 +35,8 @@ function Compose({ batch, onStarted }: { batch: Batch; onStarted: () => void }) 
   const [preview, setPreview] = useState<RenderedEmail | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
+  const [fileError, setFileError] = useState('');
   const [round, setRound] = useState(0);
 
   useEffect(() => {
@@ -64,12 +66,13 @@ function Compose({ batch, onStarted }: { batch: Batch; onStarted: () => void }) 
   const tpl = templates?.find((t) => t.id === templateId);
 
   const send = async () => {
-    if (!summary || !acct || !tpl) return;
+    if (busy || fileError || !summary || !acct || !tpl) return;
     const ok = await confirm({
       title: `Send ${plural(willSend, 'email')} from ${acct.email}?`,
       body: (
         <div className="stack-sm">
           <p>Template: <strong>{tpl.name}</strong>. Each email is logged on the contact’s timeline.</p>
+          {files.length > 0 && <p>Every recipient will get these attachments: <strong>{files.map(f => f.name).join(', ')}</strong></p>}
           {days > 0 ? <p>{n(room)} go out today. The rest go out automatically over the next {plural(days, 'day')}, because this address sends at most {n(acct.dailyLimit)} a day.</p> : <p>They start going out now, a few every second.</p>}
           <p>This cannot be undone once an email has gone, but you can stop the rest at any time.</p>
         </div>
@@ -79,7 +82,13 @@ function Compose({ batch, onStarted }: { batch: Batch; onStarted: () => void }) 
     if (!ok) return;
     setBusy(true); setError('');
     try {
-      await api('POST', `/email/batches/${batch.id}/start`, { templateId, accountId, useOtherEmails: useOther, expectedCount: willSend });
+      const attachments = await Promise.all(files.map(file => new Promise<{ filename: string; base64: string }>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve({ filename: file.name, base64: String(reader.result).split(',')[1]! });
+        reader.onerror = () => reject(new ApiError(400, 'Could not read the selected file. Choose it again.'));
+        reader.readAsDataURL(file);
+      })));
+      await api('POST', `/email/batches/${batch.id}/start`, { attachments, templateId, accountId, useOtherEmails: useOther, expectedCount: willSend });
       toast('Sending has started.');
       onStarted();
     } catch (x) {
@@ -108,6 +117,27 @@ function Compose({ batch, onStarted }: { batch: Batch; onStarted: () => void }) 
                 <span className="hint"><Link href="/email/templates" target="_blank">Manage templates</Link> (opens in a new tab)</span>
               </label>
             )}
+            <div className="rh-files">
+              <label className="rh-picker">
+                <strong>＋ Attach files</strong>
+                <span>PDF, PNG or JPG · Up to 5 files, 2 MB combined</span>
+                <input type="file" multiple disabled={busy} accept=".pdf,.jpg,.jpeg,.png" onChange={e => {
+                  const next = [...files, ...Array.from(e.target.files ?? [])];
+                  e.target.value = '';
+                  if (next.length > 5 || next.reduce((n, f) => n + f.size, 0) > 2097152 || next.some(f => !f.size || !/\.(pdf|png|jpe?g)$/i.test(f.name))) {
+                    setFileError('Choose up to 5 non-empty PDFs, PNGs or JPEGs, 2 MB total. Files were not added.');
+                    return;
+                  }
+                  setFileError(''); setFiles(next);
+                }} />
+              </label>
+              {fileError && <div role="alert">{fileError} <button type="button" className="link-btn" onClick={() => setFileError('')}>Dismiss</button></div>}
+              {files.map((file, i) => <div className="rh-file" key={i}>
+                <strong>{file.name}</strong><span>{Math.ceil(file.size / 1024)} KB</span>
+                <button type="button" className="link-btn" disabled={busy} aria-label={`Remove ${file.name}`} onClick={() => { setFiles(files.filter((_, j) => j !== i)); setFileError(''); }}>Remove</button>
+              </div>)}
+              {files.length > 0 && <small>All recipients receive the same files.</small>}
+            </div>
           </Card>
 
           <Card title="2. Send from">
@@ -179,7 +209,7 @@ function Compose({ batch, onStarted }: { batch: Batch; onStarted: () => void }) 
               {preview && <p className="em-footer-note">If you would rather not get these emails, <u>unsubscribe here</u>.</p>}
             </div>
           </div>
-          <Button variant="primary" icon="mail" loading={busy} disabled={!summary || !acct || !tpl || willSend === 0} onClick={send}>
+          <Button variant="primary" icon="mail" loading={busy} disabled={!!fileError || !summary || !acct || !tpl || willSend === 0} onClick={send}>
             {willSend > 0 ? `Send ${plural(willSend, 'email')}` : 'Nobody to send to'}
           </Button>
         </aside>

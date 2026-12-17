@@ -3,7 +3,7 @@ import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { newId, schema } from '@crm/db';
 import { freshDatabase } from '@crm/db/src/test-db';
 import { AppModule } from '../src/app.module';
@@ -93,5 +93,18 @@ describe('sign-in hooks', () => {
   it('refuses a session for a deactivated user', async () => {
     await env.db.update(schema.users).set({ status: 'deactivated' }).where(eq(schema.users.id, REP));
     await expect(hooks().session.create.before({ userId: REP })).rejects.toThrow(/deactivated/);
+  });
+});
+
+describe('sign-in options', () => {
+  it('reports configured Google sign-in without returning credentials', async () => {
+    try {
+      for (const [value, google] of [['', false], ['CHANGE_ME', false], ['test-only', true]] as const) {
+        vi.stubEnv('GOOGLE_CLIENT_ID', value);
+        vi.stubEnv('GOOGLE_CLIENT_SECRET', value);
+        await request(app.getHttpServer()).get('/api/health/sign-in-options')
+          .expect('Cache-Control', 'no-store').expect(200, { google });
+      }
+    } finally { vi.unstubAllEnvs(); }
   });
 });

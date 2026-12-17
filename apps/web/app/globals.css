@@ -1114,19 +1114,45 @@ a.metric, .record-card, .deal-card[draggable="true"], .stat { will-change: trans
 .avatar-btn .avatar { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--blue-line); }
 
 /* ---------------------------------------------------------------- Suraasa Indigo (chosen 12 Dec 2026) */
-/* A deep indigo frame (sidebar, home hero, sign-in panel) around a white workspace; Suraasa royal blue stays the action
-   colour. Light theme only: dark mode keeps its own darker frame. */
-:root:not([data-theme="dark"]) {
-  --side-bg: #14123B; --side-bg-2: #1B1850; --side-ink: #CFCDEB; --side-strong: #FFFFFF; --side-muted: #8F8DB8;
-  --side-hover: rgba(255, 255, 255, .07); --side-line: rgba(255, 255, 255, .08); --side-active-bg: rgba(141, 160, 255, .18); --side-active-ink: #FFFFFF;
-  --brand-gradient: linear-gradient(120deg, #14123B 0%, #262A86 55%, #4666F6 100%);
-}
-:root:not([data-theme="dark"]) .sidebar { box-shadow: none; }
-:root:not([data-theme="dark"]) .side-brand .brand-mark { background: rgba(255, 255, 255, .92); }
-:root:not([data-theme="dark"]) .side-brand .brand-name small em { color: #A9B6FF; }
-:root:not([data-theme="dark"]) .nav-link[aria-current="page"] svg { color: #A9B6FF; }
-:root:not([data-theme="dark"]) .nav-link[aria-current="page"]::before { background: #A9B6FF; }
-:root:not([data-theme="dark"]) .sidebar :focus-visible { box-shadow: 0 0 0 2px #A9B6FF; }
+/* Light workspace with a high-contrast primary action. Dark mode retains its existing palette. */
+:root:not([data-theme="dark"]) { --side-muted: #686982; }
+:root:not([data-theme="dark"]) .home-hero { background: transparent; color: var(--text); padding: 12px 0; overflow: visible; }
+:root:not([data-theme="dark"]) .home-hero::after { display: none; }
+:root:not([data-theme="dark"]) .home-stats { margin: 0; }
+:root:not([data-theme="dark"]) .home-hero h1 { color: var(--text); }
+:root:not([data-theme="dark"]) .home-hero :is(p, .home-hero-eyebrow) { color: var(--muted); }
+:root:not([data-theme="dark"]) .home-hero .btn-accent { background: var(--blue); color: white; border-color: var(--blue); }
+:root:not([data-theme="dark"]) .home-hero .btn-accent:hover { background: var(--blue-hover); }
+:root:not([data-theme="dark"]) .home-hero :is(.btn-on-dark, .segmented) { background: var(--surface); color: var(--text); border: 1px solid var(--line-strong); }
+:root:not([data-theme="dark"]) .home-hero .segmented button { color: var(--text-2); }
+:root:not([data-theme="dark"]) .home-hero .segmented button[aria-pressed="true"],
+:root:not([data-theme="dark"]) .home-hero .btn-on-dark:hover { color: var(--blue-hover); background: var(--blue-tint); }
+:root:not([data-theme="dark"]) .home-stats .metric[href="/deals/board"] { background: var(--blue); border-color: var(--blue); }
+:root:not([data-theme="dark"]) .home-stats .metric[href="/deals/board"] :is(.metric-label,.metric-value,.metric-icon,.metric-sub) { color: white; }
+:root:not([data-theme="dark"]) .home-stats .metric[href="/deals/board"] .metric-icon { background: #ffffff22; }
 
 /* Phones and tablets: the sign-in card sits on the Suraasa Indigo panel instead of plain grey. */
 @media (max-width: 900px) { :root:not([data-theme="dark"]) .signin-panel { background: var(--brand-gradient); } }
+
+/* Contact shortcuts and outgoing files */
+.rh-channels, .rh-mail-status, .rh-file { display: flex; align-items: center; gap: 6px; }
+.rh-channels { margin-block: 3px; width: fit-content; line-height: 1; }
+.rh-channels > :is(a, [role=img]) { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; }
+.rh-channels svg { width: 18px; height: 18px; }
+.rh-channels [role=img] { color: var(--faint); background: var(--surface-2); }
+.rh-channels [data-channel=WhatsApp] { color: var(--success); background: var(--success-bg); }
+.rh-channels [data-channel=LinkedIn] { color: #0a66c2; background: #e9f3ff; }
+.rh-channels a:hover, .rh-channels a:focus-visible { outline: 2px solid currentColor; }
+.rh-mail-status { font-size: 12px; font-weight: 600; padding: 5px 8px; border-radius: 99px; color: var(--text-2); background: var(--hover); }
+.rh-mail-status svg { width: 14px; height: 14px; }
+.rh-mail-status:is([data-state=Sent],[data-state=Replied]) { color: var(--success); background: var(--success-bg); }
+.rh-mail-status:is([data-state=Failed],[data-state=Bounced]) { color: var(--danger); background: var(--danger-bg); }
+.rh-files { display: grid; gap: 8px; margin-top: 16px; }
+.rh-picker { position: relative; display: grid; gap: 5px; padding: 18px; border: 1px dashed var(--blue-line); background: var(--surface-2); border-radius: 12px; text-align: center; color: var(--text-2); font-size: 13px; }
+.rh-picker strong { color: var(--blue); font-size: 14px; }
+.rh-picker:hover, .rh-picker:focus-within { background: var(--blue-tint); outline: 2px solid var(--blue); }
+.rh-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.rh-file { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; gap: 12px; font-size: 13px; }
+.rh-file strong { flex: 1; overflow-wrap: anywhere; }
+.rh-files [role=alert] { color: var(--danger); }
+@media (pointer: coarse) { .rh-channels > :is(a, [role=img]) { width: 40px; height: 40px; } }

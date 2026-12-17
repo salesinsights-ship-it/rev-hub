@@ -386,14 +386,34 @@ export async function listRecords(t: TenantDb, actor: Actor, key: string, opts: 
     opts.deleted ? Promise.resolve('none' as const) : scopeFor(t, actor, def.key, 'edit'),
   ]);
   const out = (rows as Row[]).map(publicRow);
+  if (def.key === 'contact') await addEmailDisposition(t, out);
   const canEdit: Record<string, boolean> = {};
   for (const r of out) canEdit[String(r.id)] = await ownerInScope(t, actor, editScope, r.ownerId as string | null);
   return { rows: out, total, limit, offset, refs: await refsFor(t, out), canEdit };
 }
 
+// Use the durable queue result without changing the sales rep's lead disposition.
+async function addEmailDisposition(t: TenantDb, rows: Row[]) {
+  if (!rows.length) return;
+  const result = await t.execute(sql`
+    SELECT DISTINCT ON (contact_id) contact_id, CASE
+      WHEN status = 'failed' AND error LIKE 'Bounced:%' THEN 'Bounced'
+      WHEN status = 'failed' THEN 'Failed'
+      WHEN status = 'sent' AND replied_at IS NOT NULL THEN 'Replied'
+      WHEN status = 'sent' THEN 'Sent'
+      WHEN status = 'sending' THEN 'Sending' ELSE 'Queued' END AS disposition
+    FROM email_messages WHERE org_id = ${t.orgId}
+      AND contact_id IN (${sql.join(rows.map(r => sql`${r.id}`), sql`, `)})
+      AND status IN ('sent', 'failed', 'queued', 'sending')
+    ORDER BY contact_id, created_at DESC, id DESC`);
+  const states = new Map(result.rows.map(r => [r.contact_id, r.disposition]));
+  for (const row of rows) row.emailDisposition = states.get(row.id) ?? null;
+}
+
 export async function getRecord(t: TenantDb, actor: Actor, key: string, id: string) {
   const def = objectDef(key);
   const row = await loadVisible(t, actor, def, id);
+  if (def.key === 'contact') await addEmailDisposition(t, [row]);
   const ownerId = row.ownerId as string | null;
   // These reads do not depend on each other, so they go out together (fewer database round trips in a row).
   const [related, canEdit, canDelete] = await Promise.all([

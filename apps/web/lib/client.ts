@@ -23,6 +23,8 @@ export async function api<T = unknown>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' 
   const r = await fetch(`/api${path}`, {
     method,
     credentials: 'same-origin',
+    cache: 'no-store',
+    redirect: 'error',
     headers: Object.keys(headers).length ? headers : undefined,
     body: body === undefined ? undefined : JSON.stringify(body),
     signal,
@@ -34,7 +36,10 @@ export async function api<T = unknown>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' 
     throw new ApiError(401, SESSION_ENDED);
   }
   if (r.status === 204) return undefined as T;
-  const data = await r.json().catch(() => ({}));
+  const data = await r.json().catch(() => {
+    if (r.ok) throw new ApiError(r.status, method === 'GET' ? 'Unexpected server response.' : 'Save could not be confirmed. Reload to check before retrying.');
+    return {};
+  });
   if (!r.ok) throw new ApiError(r.status, Array.isArray(data.message) ? data.message.join(', ') : data.message ?? 'Something went wrong', data.details);
   return data as T;
 }

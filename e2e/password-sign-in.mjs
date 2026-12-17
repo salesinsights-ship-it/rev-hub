@@ -42,6 +42,25 @@ let repTemp = '';
 
 console.log(`Password sign-in against ${BASE}`);
 
+await check('Signed-out dashboard redirects and the configured sign-in methods are shown', async () => {
+  const page = await ctx.newPage();
+  try {
+    await page.goto(BASE);
+    await page.waitForURL(/\/sign-in$/);
+    await page.getByLabel('Work email').waitFor();
+    for (const google of [true, false]) {
+      const route = '**/api/health/sign-in-options';
+      await page.route(route, (req) => req.fulfill({ json: { google } }));
+      const loaded = page.waitForResponse((r) => r.url().endsWith('/api/health/sign-in-options'));
+      await page.reload();
+      await loaded;
+      await page.getByRole('button', { name: 'Continue with Google' }).waitFor({ state: google ? 'visible' : 'hidden' });
+      await page.getByRole('button', { name: 'Sign in with email' }).waitFor();
+      await page.unroute(route);
+    }
+  } finally { await page.close(); }
+});
+
 await check('1. A wrong password is refused with a clear message', async () => {
   await signIn(p, ADMIN, 'not-the-password');
   await p.getByText('That email and password do not match').waitFor();
@@ -100,6 +119,13 @@ await check('6. The rep signs in with it and chooses their own', async () => {
   await rc.close();
 });
 
+await check('Dashboard period is saved to the account', async () => {
+  await p.goto(BASE);
+  await p.getByRole('button', { name: '90 days', exact: true }).click();
+  await p.getByText('Dashboard settings saved.', { exact: true }).waitFor();
+  await p.evaluate(() => localStorage.removeItem('crm.home.period'));
+});
+
 await check('7. The admin signs out and back in with the password they chose', async () => {
   await p.getByRole('button', { name: 'Your account' }).click();
   await p.getByRole('menuitem', { name: 'Sign out' }).click();
@@ -107,6 +133,10 @@ await check('7. The admin signs out and back in with the password they chose', a
   await shot('7-sign-in-page');
   await signIn(p, ADMIN, adminPassword);
   await p.waitForURL(`${BASE}/`);
+});
+
+await check('Dashboard period survives sign-out and sign-in without local storage', async () => {
+  await p.getByRole('button', { name: '90 days', exact: true, pressed: true }).waitFor();
 });
 
 await check('8. No errors in the page', async () => {

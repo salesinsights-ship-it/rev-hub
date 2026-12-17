@@ -83,6 +83,7 @@ await check('3. Edit and save lead information', async () => {
   await p.getByLabel('Status').selectOption('attempting');
   await p.getByRole('button', { name: 'Save changes' }).click();
   await toast('Changes saved');
+  await p.reload();
   await p.locator('.record-meta .badge', { hasText: 'Attempting' }).waitFor();
   await p.locator('.timeline', { hasText: 'Attempting' }).waitFor();
 });
@@ -103,6 +104,7 @@ await check('5. Qualify the lead and change the deal stage', async () => {
   await p.getByLabel('Stage').selectOption({ label: 'Discovery call' });
   await p.getByRole('button', { name: 'Save changes' }).click();
   await toast('Changes saved');
+  await p.reload();
   await p.locator('.record-meta .badge', { hasText: 'Discovery call' }).waitFor();
   await p.locator('.timeline li.stage', { hasText: 'Discovery call' }).waitFor();
 });
@@ -130,6 +132,7 @@ await check('7. Schedule and complete a follow-up', async () => {
   await row.waitFor();
   await row.getByRole('checkbox').click();
   await toast('Task done');
+  await p.reload();
   await p.getByRole('tab', { name: /Done/ }).click();
   await p.locator('.task.done', { hasText: subject }).waitFor();
 });
@@ -139,6 +142,7 @@ await check('8. Filter, sort and paginate records', async () => {
   await p.locator('tbody a.row-title').first().waitFor();
   await p.getByLabel('Designation', { exact: true }).selectOption('Principal');
   await p.waitForURL(/designation=Principal/);
+  await p.reload();
   await p.waitForFunction(() => [...document.querySelectorAll('tbody tr td:nth-child(5)')].length > 0 && [...document.querySelectorAll('tbody tr td:nth-child(5)')].every((td) => td.textContent === 'Principal'), null, { timeout: 8000 });
   await p.locator('tbody tr').first().waitFor();
   const designations = await p.locator('tbody tr td:nth-child(5)').allInnerTexts();
@@ -208,6 +212,59 @@ await check('Access: a sales rep cannot edit a record they do not own', async ()
   const res = await rp.request.patch(`${BASE}/api/records/contacts/${row.id}`, { data: { designation: 'Principal' } });
   if (res.status() !== 403) throw new Error(`API allowed the edit: ${res.status()}`);
   await repCtx.close();
+});
+
+await check('A contact edit survives reload and a new database read', async () => {
+  const created = await p.request.post(`${BASE}/api/records/contacts`, { data: { firstName: 'Persistence', lastName: stamp, linkedinUrl: 'https://www.linkedin.com/in/revhub-test', mobile: '+919876500123', email: `persist-${stamp}@example.test` } });
+  if (!created.ok()) throw new Error('Could not create the test contact');
+  const { id } = await created.json();
+  await p.goto(`${BASE}/records/contacts/${id}`);
+  await p.getByRole('button', { name: 'Edit' }).click();
+  await p.locator('#f-firstName').fill('SavedContact');
+  await p.getByRole('button', { name: 'Save changes' }).click();
+  await toast('Changes saved');
+  await p.reload();
+  await p.getByRole('heading', { name: `SavedContact ${stamp}` }).waitFor({ timeout: 8000 });
+  const saved = await db.query('SELECT first_name FROM contacts WHERE id = $1', [id]);
+  if (saved.rows[0]?.first_name !== 'SavedContact') throw new Error('Contact edit missing in database');
+});
+
+await check('Contact profile shortcuts and attachment selection without sending', async () => {
+  const wa = await p.locator('.record-meta a[data-channel=WhatsApp]').getAttribute('href', { timeout: 5000 });
+  const linked = await p.locator('.record-meta a[data-channel=LinkedIn]').getAttribute('href', { timeout: 5000 });
+  if (wa !== 'https://wa.me/919876500123' || linked !== 'https://www.linkedin.com/in/revhub-test') throw new Error('Incorrect contact links');
+  const id = new URL(p.url()).pathname.split('/').pop();
+  const batch = await p.request.post(`${BASE}/api/email/batches`, { data: { ids: [id] } });
+  if (!batch.ok()) throw new Error('Draft did not open');
+  await p.goto(`${BASE}/email/send/${(await batch.json()).id}`);
+  const file = p.locator('input[type=file]');
+  await file.setInputFiles({ name: 'Guide.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7 example') });
+  await p.getByRole('button', { name: 'Remove Guide.pdf' }).click();
+  if (await p.getByText('Guide.pdf', {exact: true}).count()) throw new Error('Attachment not removed');
+  await file.setInputFiles({ name: 'bad.exe', mimeType: 'application/octet-stream', buffer: Buffer.from('example') });
+  await p.getByText(/Files were not added/).waitFor({ timeout: 5000 });
+});
+
+await check('Saved columns and filters survive a fresh page without browser storage', async () => {
+  await p.goto(`${BASE}/records/contacts`);
+  await p.locator('tbody a.row-title').first().waitFor();
+  await p.getByRole('button', { name: /^Columns/ }).click();
+  const saved = p.waitForResponse(r => r.url().endsWith('/contacts/columns') && r.request().method() === 'PUT');
+  await p.getByRole('checkbox', { name: 'Last activity' }).check();
+  if (!(await saved).ok()) throw new Error('Column save was rejected');
+  await p.getByRole('button', { name: /^Columns/ }).click();
+  await p.getByLabel('Designation', { exact: true }).selectOption('Principal');
+  await p.waitForURL(/designation=Principal/);
+  await p.getByLabel('Saved view', { exact: true }).selectOption('__save');
+  const title = `Persistence ${stamp}`;
+  await p.getByLabel(/New view name/).fill(title);
+  await p.getByRole('button', { name: 'Save new view' }).click();
+  await p.waitForURL(/viewId=/);
+  await p.evaluate(() => localStorage.removeItem('crm.columns.contacts'));
+  await p.goto(`${BASE}/records/contacts`);
+  await p.getByRole('columnheader', { name: /Last activity/i }).waitFor({ timeout: 8000 });
+  await p.getByLabel('Saved view', { exact: true }).selectOption({ label: title });
+  await p.waitForURL(/designation=Principal/);
 });
 
 await check('No uncaught errors in the browser', async () => { if (pageErrors.length) throw new Error(pageErrors.join(' | ')); });

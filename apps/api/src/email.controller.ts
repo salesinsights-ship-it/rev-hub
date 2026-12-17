@@ -115,7 +115,7 @@ export class EmailController {
   }
 
   @Post('batches/:id/start') @HttpCode(200)
-  async start(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string, @Body() b: { templateId?: string; accountId?: string; useOtherEmails?: boolean; expectedCount?: number }) {
+  async start(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string, @Body() b: { templateId?: string; accountId?: string; useOtherEmails?: boolean; expectedCount?: number; attachments?: unknown }) {
     const r = await startEmailBatch(t, a, id, b ?? {});
     this.email.kick();
     return r;

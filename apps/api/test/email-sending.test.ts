@@ -121,13 +121,23 @@ describe('a bulk send', () => {
     await api().post(`/api/email/batches/${batch}/start`).set(as(ADMIN)).send({ templateId: template, accountId: account, useOtherEmails: true, expectedCount: 3 }).expect(403);
   });
 
+  it('rejects mismatched file types, oversized or unsafe attachments before queuing', async () => {
+    await api().post(`/api/email/batches/${batch}/start`).set(as(REP)).send({ templateId: template, accountId: account, attachments: [{ filename: 'test.pdf', base64: 'bm90YXBkZg==' }] }).expect(400);
+    expect(mailer.sent).toHaveLength(0);
+  });
+
   it('sends, with an unsubscribe link and header, and logs each email on the contact timeline', async () => {
-    await api().post(`/api/email/batches/${batch}/start`).set(as(REP)).send({ templateId: template, accountId: account, useOtherEmails: true, expectedCount: 3 }).expect(200);
+    await api().post(`/api/email/batches/${batch}/start`).set(as(REP)).send({ templateId: template, accountId: account, useOtherEmails: true, expectedCount: 3,
+      attachments: [{ filename: 'Guide.pdf', base64: Buffer.from('%PDF-1.7 example').toString('base64') }] }).expect(200);
     let view = (await api().post(`/api/email/batches/${batch}/continue`).set(as(REP)).expect(200)).body;
     for (let i = 0; i < 5 && view.status === 'sending'; i++) view = (await api().post(`/api/email/batches/${batch}/continue`).set(as(REP)).expect(200)).body;
     expect(view).toMatchObject({ status: 'done', counts: { sent: 3, skipped: 2, queued: 0 }, templateName: 'Intro', account: { email: 'sales@suraasa.com' } });
     expect(mailer.sent.map((s) => s.email.to).sort()).toEqual(['meera@greenwood.test', 'office@greenwood.test', 'trustee.desk@greenwood.test']);
     const toVp = mailer.sent.find((s) => s.email.to === 'meera@greenwood.test')!.email;
+    for (const msg of mailer.sent) expect(msg.email.attachments).toEqual([{ filename: 'Guide.pdf', contentType: 'application/pdf', content: Buffer.from('%PDF-1.7 example') }]);
+    const detail = await api().get(`/api/records/contacts/${C.vp}`).set(as(REP)).expect(200);
+    expect(detail.body.record.emailDisposition).toBe('Sent');
+    expect(JSON.stringify(view)).not.toContain('JVBER');
     expect(toVp.from).toEqual({ name: 'Suraasa Sales', address: 'sales@suraasa.com' });
     expect(toVp.text).toMatch(/^Dear Meera,\n\nRegards,\nSuraasa Sales\n\n--\nIf you would rather not get these emails, unsubscribe here: https:\/\/crm\.example\/unsubscribe\?t=/);
     expect(toVp.headers['List-Unsubscribe']).toMatch(/^<https:\/\/crm\.example\/api\/email\/unsubscribe\?t=[^>]+>, <mailto:sales@suraasa\.com\?subject=unsubscribe>$/);
@@ -166,6 +176,10 @@ describe('a bulk send', () => {
     expect(view.counts).toMatchObject({ replied: 1, sent: 2, failed: 1 });
     const officeTl = await api().get(`/api/activities?recordType=contacts&recordId=${C.principal}`).set(as(REP)).expect(200);
     expect(officeTl.body[0].email.bounced).toBe(true);
+    for (const [contact, state] of [[C.vp, 'Replied'], [C.principal, 'Bounced']]) {
+      const result = await api().get(`/api/records/contacts/${contact}`).set(as(REP)).expect(200);
+      expect(result.body.record.emailDisposition).toBe(state);
+    }
     const sup = await api().get('/api/email/suppressions').set(as(REP)).expect(200);
     expect(sup.body.map((s: { email: string; reason: string }) => `${s.email}:${s.reason}`)).toContain('office@greenwood.test:bounced');
   });
@@ -207,6 +221,7 @@ describe('a bulk send', () => {
     const view = (await api().post(`/api/email/batches/${b}/continue`).set(as(REP)).expect(200)).body;
     expect(view).toMatchObject({ status: 'done', counts: { failed: 1 } });
     const rec = (await api().get(`/api/email/batches/${b}/recipients`).set(as(REP)).expect(200)).body[0];
+    expect((await api().get(`/api/records/contacts/${id}`).set(as(ADMIN)).expect(200)).body.record.emailDisposition).toBe('Failed');
     expect(rec.error).toMatch(/does not exist/);
   });
 

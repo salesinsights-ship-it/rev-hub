@@ -505,6 +505,7 @@ export const emailBatches = pgTable('email_batches', {
   accountId: id('account_id'),
   subject: varchar('subject', { length: 300 }),
   body: text('body'),
+  attachments: json('attachments').$type<import('./email-files').EmailFile[]>().notNull().default([]),
   useOtherEmails: boolean('use_other_emails').notNull().default(false),
   selectedCount: integer('selected_count').notNull().default(0),
   createdBy: id('created_by').notNull(),

@@ -9,7 +9,8 @@
 //    few at a time (see apps/api/src/email), never more per mailbox in 24 hours than its daily limit; the rest wait.
 // 4. Each email that goes out becomes an 'email' activity on the contact's timeline. Replies picked up from the
 //    mailbox are logged there too.
-import { and, asc, count, desc, eq, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm';
+import { emailFiles, type EmailFile } from './email-files';
+import { and, getTableColumns, asc, count, desc, eq, inArray, isNull, lt, sql, type SQL } from 'drizzle-orm';
 import { conflict, forbidden, invalid, notFound, requireScope, scopeFor, type Actor } from './access';
 import type { Db } from './client';
 import { customFields } from './custom-fields';
@@ -248,11 +249,13 @@ async function plan(t: TenantDb, batchId: string, useOtherEmails: boolean): Prom
   return out;
 }
 
+// Never load file payloads in the sent list, previews or progress polling.
+const { attachments: _files, ...batchFields } = getTableColumns(emailBatches);
 async function loadBatch(t: TenantDb, actor: Actor, id: string) {
   await requireScope(t, actor, 'contact', 'view');
-  const [b] = await t.select(emailBatches, eq(emailBatches.id, id)).limit(1);
+  const [b] = await t.selectFields(emailBatches, batchFields, eq(emailBatches.id, id)).limit(1);
   if (!b) throw notFound('This email send was not found');
-  return b;
+  return b as Omit<typeof emailBatches.$inferSelect, 'attachments'>;
 }
 
 export interface BatchSummary {
@@ -278,11 +281,12 @@ export async function emailBatchSummary(t: TenantDb, actor: Actor, id: string, o
 }
 
 /** Freezes the template into the batch and queues the emails. Sending starts in the background straight away. */
-export async function startEmailBatch(t: TenantDb, actor: Actor, id: string, input: { templateId?: string; accountId?: string; useOtherEmails?: boolean; expectedCount?: number }) {
+export async function startEmailBatch(t: TenantDb, actor: Actor, id: string, input: { templateId?: string; accountId?: string; useOtherEmails?: boolean; expectedCount?: number; attachments?: unknown }) {
   if (!(await canSend(t, actor))) throw forbidden('Your role cannot send emails');
   const b = await loadBatch(t, actor, id);
   if (b.status !== 'draft') throw conflict('This send has already started');
   if (b.createdBy !== actor.userId) throw forbidden('Only the person who started this send can send it');
+  const attachments = emailFiles(input.attachments);
   const [tpl] = input.templateId ? await t.select(emailTemplates, and(eq(emailTemplates.id, input.templateId), isNull(emailTemplates.deletedAt)) as SQL).limit(1) : [];
   if (!tpl) throw invalid('Choose a template');
   const [acct] = input.accountId ? await t.select(emailAccounts, and(eq(emailAccounts.id, input.accountId), isNull(emailAccounts.deletedAt)) as SQL).limit(1) : [];
@@ -294,13 +298,15 @@ export async function startEmailBatch(t: TenantDb, actor: Actor, id: string, inp
   // The person confirmed a number; if the contacts changed since, show them the new one first.
   if (input.expectedCount !== undefined && Number(input.expectedCount) !== willSend) throw conflict(`The number of emails changed to ${willSend.toLocaleString('en-IN')}. Check the summary and send again.`, { willSend });
   await t.transaction(async (tx) => {
+    const [draft] = await tx.selectFields(emailBatches, { status: emailBatches.status }, eq(emailBatches.id, id)).for('update') as { status: string }[];
+    if (draft?.status !== 'draft') throw conflict('This send has already started');
     for (let i = 0; i < p.length; i += 1000) {
       const chunk = p.slice(i, i + 1000);
       await tx.execute(sql`UPDATE email_messages m SET status = v.status, to_email = v.to_email::citext, skip_reason = v.reason
         FROM (VALUES ${sql.join(chunk.map((x) => sql`(${x.messageId}, ${x.status}, ${x.toEmail}, ${x.reason})`), sql`, `)}) AS v(id, status, to_email, reason)
         WHERE m.id = v.id AND m.org_id = ${tx.orgId} AND m.batch_id = ${id}`);
     }
-    await tx.update(emailBatches, { status: 'sending', templateId: tpl.id, accountId: acct.id, subject: tpl.subject, body: tpl.body, useOtherEmails: !!input.useOtherEmails, startedAt: new Date() }, eq(emailBatches.id, id));
+    await tx.update(emailBatches, { status: 'sending', attachments, templateId: tpl.id, accountId: acct.id, subject: tpl.subject, body: tpl.body, useOtherEmails: !!input.useOtherEmails, startedAt: new Date() }, eq(emailBatches.id, id));
   });
   await writeAudit(t, { actorType: 'user', actorId: actor.userId, action: 'email_batch.start', objectType: 'email_batch', recordId: id, details: { template: tpl.name, from: acct.email, emails: willSend, selected: p.length } });
   return { willSend };
@@ -339,7 +345,7 @@ async function countsFor(t: TenantDb, ids: string[]) {
   return out;
 }
 
-async function viewBatches(t: TenantDb, actor: Actor, rows: (typeof emailBatches.$inferSelect)[]): Promise<BatchView[]> {
+async function viewBatches(t: TenantDb, actor: Actor, rows: Omit<typeof emailBatches.$inferSelect, 'attachments'>[]): Promise<BatchView[]> {
   const counts = await countsFor(t, rows.map((r) => r.id));
   const userIds = [...new Set(rows.map((r) => r.createdBy))];
   const names = new Map((userIds.length ? await t.select(users, inArray(users.id, userIds)) : []).map((u) => [u.id, u.name]));
@@ -366,7 +372,7 @@ export async function getEmailBatch(t: TenantDb, actor: Actor, id: string): Prom
 /** Sends that have started (drafts nobody sent are left out), newest first. */
 export async function listEmailBatches(t: TenantDb, actor: Actor): Promise<BatchView[]> {
   await requireScope(t, actor, 'contact', 'view');
-  const rows = await t.select(emailBatches, inArray(emailBatches.status, ['sending', 'done'])).orderBy(desc(emailBatches.createdAt)).limit(100);
+  const rows = await t.selectFields(emailBatches, batchFields, inArray(emailBatches.status, ['sending', 'done'])).orderBy(desc(emailBatches.createdAt)).limit(100);
   return viewBatches(t, actor, rows);
 }
 
@@ -388,6 +394,7 @@ export async function emailBatchRecipients(t: TenantDb, actor: Actor, id: string
 // ---------------------------------------------------------------- the send queue (used by the API's sender)
 
 export interface ClaimedEmail {
+  attachments: EmailFile[];
   id: string; orgId: string; batchId: string; contactId: string; toEmail: string; attempts: number;
   accountId: string; subject: string; body: string; createdBy: string; templateId: string | null;
 }
@@ -423,7 +430,7 @@ export async function claimEmails(db: Db, limit: number, lockSeconds = 300): Pro
   if (!ids.length) return [];
   const rows = await db.select({
     id: emailMessages.id, orgId: emailMessages.orgId, batchId: emailMessages.batchId, contactId: emailMessages.contactId, toEmail: emailMessages.toEmail,
-    attempts: emailMessages.attempts, accountId: emailBatches.accountId, subject: emailBatches.subject, body: emailBatches.body, createdBy: emailBatches.createdBy, templateId: emailBatches.templateId,
+    attachments: emailBatches.attachments, attempts: emailMessages.attempts, accountId: emailBatches.accountId, subject: emailBatches.subject, body: emailBatches.body, createdBy: emailBatches.createdBy, templateId: emailBatches.templateId,
   }).from(emailMessages).innerJoin(emailBatches, eq(emailBatches.id, emailMessages.batchId)).where(inArray(emailMessages.id, ids)).orderBy(asc(emailMessages.createdAt));
   return rows as ClaimedEmail[];
 }

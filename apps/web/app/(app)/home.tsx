@@ -65,19 +65,46 @@ export function Home({ firstName }: { firstName: string }) {
   const [dragId, setDragId] = useState<WidgetId | null>(null);
   const [overId, setOverId] = useState<WidgetId | null>(null);
   const [period, setPeriod] = useState<Period>(30);
+  const [savingLayout, setSavingLayout] = useState(true);
   useEffect(() => {
-    try { const p = Number(localStorage.getItem(PERIOD_KEY)); if ((PERIODS as readonly number[]).includes(p)) setPeriod(p as Period); } catch { /* storage off: 30 days */ }
-  }, []);
-  const choosePeriod = (p: Period) => { setPeriod(p); try { localStorage.setItem(PERIOD_KEY, String(p)); } catch { /* storage off */ } };
-  const canAdd = !!me && me.role !== 'Read Only' && me.role !== 'Manager';
-
-  useEffect(() => {
+    let active = true;
+    async function restore() {
+      try {
+        const saved = await api<{ period: Period | null; order: WidgetId[] | null }>('GET', '/me/dashboard');
+        if (!active) return;
+        if (saved.period) setPeriod(saved.period);
+        if (saved.order) setOrder(saved.order);
+      } catch {
+        if (active) toast('Could not load your saved dashboard.', 'danger');
+      } finally {
+        if (active) setSavingLayout(false);
+      }
+    }
+    // Keep existing local choices until the account has its own settings.
     try {
-      const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? '[]') as string[];
-      const valid = saved.filter((x): x is WidgetId => (WIDGETS as readonly string[]).includes(x));
-      if (valid.length) setOrder([...valid, ...WIDGETS.filter((w) => !valid.includes(w))]);
-    } catch { /* storage off: default order */ }
-  }, []);
+      const prior = Number(localStorage.getItem(PERIOD_KEY));
+      if (PERIODS.includes(prior as Period)) setPeriod(prior as Period);
+      const old = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? '[]') as WidgetId[];
+      const valid = [...new Set(old.filter(key => WIDGETS.includes(key)))];
+      if (valid.length) setOrder([...valid, ...WIDGETS.filter(key => !valid.includes(key))]);
+    } catch { /* Browser storage is optional. */ }
+    void restore();
+    return () => { active = false; };
+  }, [toast]);
+
+  async function saveLayout(change: { period: Period } | { order: WidgetId[] }) {
+    if (savingLayout) return;
+    setSavingLayout(true);
+    try {
+      await api('PATCH', '/me/dashboard', change);
+      if ('period' in change) setPeriod(change.period);
+      else setOrder(change.order);
+      toast('Dashboard settings saved.', 'success');
+    } catch (error) {
+      toast((error as Error).message, 'danger');
+    } finally { setSavingLayout(false); }
+  }
+  const canAdd = !!me && me.role !== 'Read Only' && me.role !== 'Manager';
 
   const stageById = useMemo(() => {
     const m = new Map<string, Stage & { pipeline: string }>();
@@ -149,19 +176,13 @@ export function Home({ firstName }: { firstName: string }) {
   const statusTotal = d?.status.reduce((a, r) => a + r.count, 0) ?? 0;
   const followUps = d ? [...d.overdue, ...d.today] : [];
 
-  // Widget order: drag a card by its handle; the order is kept for you in this browser.
-  const saveOrder = (next: WidgetId[]) => {
-    setOrder(next);
-    try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(next)); } catch { /* storage off */ }
-  };
   const onDrop = (target: WidgetId) => {
     if (!dragId || dragId === target) return;
     const next = order.filter((x) => x !== dragId);
     next.splice(next.indexOf(target), 0, dragId);
-    saveOrder(next);
-    toast('Dashboard layout saved on this browser.', 'success');
+    void saveLayout({ order: next });
   };
-  const reset = () => { saveOrder([...WIDGETS]); toast('Dashboard layout reset.', 'info'); };
+  const reset = () => saveLayout({ order: [...WIDGETS] });
 
   const loading = <div className="stack-sm">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} height={14} width={`${90 - i * 12}%`} />)}</div>;
 
@@ -250,7 +271,7 @@ export function Home({ firstName }: { firstName: string }) {
         </div>
         <div className="home-hero-actions">
           <div className="segmented on-dark" role="group" aria-label="Period for lead figures">
-            {PERIODS.map((p) => <button key={p} type="button" aria-pressed={period === p} onClick={() => choosePeriod(p)}>{p} days</button>)}
+            {PERIODS.map((p) => <button key={p} type="button" aria-pressed={period === p} disabled={savingLayout} onClick={() => saveLayout({ period: p })}>{p} days</button>)}
           </div>
           <ButtonLink href="/records/leads?new=1" icon="plus" className="btn-accent">New lead</ButtonLink>
           <ButtonLink href="/tasks?new=1" icon="tasks" className="btn-on-dark">Add task</ButtonLink>
@@ -272,7 +293,7 @@ export function Home({ firstName }: { firstName: string }) {
       <div className="widgets-head">
         <h2>Overview</h2>
         <span className="muted small">Drag a card by <Icon name="grid" size={12} /> to rearrange.</span>
-        {order.join() !== WIDGETS.join() && <button type="button" className="link-btn small" onClick={reset}>Reset layout</button>}
+        {order.join() !== WIDGETS.join() && <button type="button" className="link-btn small" disabled={savingLayout} onClick={reset}>Reset layout</button>}
       </div>
       <div className="widgets">
         {order.map((id) => {
@@ -283,7 +304,7 @@ export function Home({ firstName }: { firstName: string }) {
               onDragLeave={() => setOverId((o) => (o === id ? null : o))}
               onDrop={(e) => { e.preventDefault(); onDrop(id); setOverId(null); setDragId(null); }}>
               <div className="card-head">
-                <span className="drag-handle" draggable aria-hidden title="Drag to move" onDragStart={(e) => { setDragId(id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); }} onDragEnd={() => { setDragId(null); setOverId(null); }}><Icon name="grid" size={13} /></span>
+                <span className="drag-handle" draggable={!savingLayout} aria-hidden title="Drag to move" onDragStart={(e) => { setDragId(id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); }} onDragEnd={() => { setDragId(null); setOverId(null); }}><Icon name="grid" size={13} /></span>
                 <h2>{w.title}</h2>{w.action}
               </div>
               {w.body}
