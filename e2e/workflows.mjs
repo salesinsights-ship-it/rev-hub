@@ -305,6 +305,27 @@ await check('Dashboard stage opens the related filtered deals', async () => {
   await p.getByText(count + ' matching', { exact: true }).waitFor({ timeout: 5000 });
 });
 
+await check('Contact identity, email and shortcuts share a row in both densities', async () => {
+  await p.goto(BASE + '/records/contacts');
+  await p.locator('.contact-identity .row-title').first().waitFor();
+  for (const dense of [false, true]) {
+    const toggle = p.getByRole('button', { name: 'Compact', exact: true });
+    if ((await toggle.getAttribute('aria-pressed')) !== String(dense)) await toggle.click();
+    const aligned = await p.locator('.contact-identity').evaluateAll(cells => {
+      const center = el => { const box = el.getBoundingClientRect(); return box.y + box.height / 2; };
+      const first = cells[0].querySelector('.rh-channels').getBoundingClientRect().right;
+      return cells.every(cell => {
+        const links = cell.querySelector('.rh-channels');
+        const row = cell.closest('tr');
+        return Math.abs(links.getBoundingClientRect().right - first) <= 1 &&
+          [links, cell.querySelector('.row-title'), ...row.cells].every(el => Math.abs(center(el) - center(row)) <= 1);
+      });
+    });
+    if (!aligned) throw new Error('Misaligned contact cells');
+  }
+  await p.getByRole('button', { name: 'Compact', exact: true }).click();
+});
+
 await check('Search, empty results, keyboard selection and compact density persist', async () => {
   await p.goto(BASE + '/records/contacts');
   const picker = p.locator('select[aria-label="Disposition"]');

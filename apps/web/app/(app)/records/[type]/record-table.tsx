@@ -376,36 +376,38 @@ export function RecordTable({ slug }: { slug: string }) {
             return <input key={`${f}:${params[f]}`} className="input" aria-label={def?.label ?? f} placeholder={def?.label ?? f} defaultValue={params[f]} onBlur={(e) => go({ [f]: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') go({ [f]: e.currentTarget.value }); }} />;
           })}
           {fields && <CustomFilters fields={fields} values={params} onChange={(k, v) => go({ [k]: v })} />}
-          {filterFields && !binView && (
-            <AdvancedFilterBuilder
-              title={`Filter ${o.plural.toLowerCase()}`}
-              fields={filterFields}
-              value={advFilter}
-              onApply={(next) => go({ af: encodeAdvancedFilter(next) || null })}
-            />
-          )}
-          {fields && view === 'table' && !binView && (
-            <ColumnsMenu
-              slug={slug}
-              singular={o.singular}
-              available={availableChoices}
-              visible={visibleColKeys}
-              isCustomSet={isCustomSet}
-              isAdmin={admin}
-              onChange={setCols}
-              onReset={resetCols}
-              onFieldAdded={(name) => setCols([...visibleColKeys, name])}
-            />
-          )}
-          {view === 'table' && <button type="button" className="btn btn-sm density-control" aria-pressed={dense} onClick={() => {
-            setDense(!dense);
-            try { localStorage.setItem('rev.dense', String(!dense)); } catch { /* private browsing */ }
-          }}><Icon name="table" size={14} /> Compact</button>}
-          {!binView && <div className="segmented view-switch" role="group" aria-label="Show as">
-            {views.map((v) => <button key={v} type="button" aria-pressed={view === v} onClick={() => chooseView(v)} title={`Show as ${VIEW_LABEL[v].toLowerCase()}`}><Icon name={VIEW_ICON[v]} size={14} /><span>{VIEW_LABEL[v]}</span></button>)}
-          </div>}
-          {page && <span className="small muted">{page.total.toLocaleString('en-IN')} matching</span>}
-          {filtersOn && <button className="link-btn chip-clear" onClick={() => { setQ(''); go(Object.fromEntries(['q', 'viewId', ...filterKeys].map((k) => [k, null]))); }}>Clear filters</button>}
+          <div className={o.key === 'contact' ? 'contact-table-tools' : 'record-table-tools'}>
+            {filterFields && !binView && (
+              <AdvancedFilterBuilder
+                title={`Filter ${o.plural.toLowerCase()}`}
+                fields={filterFields}
+                value={advFilter}
+                onApply={(next) => go({ af: encodeAdvancedFilter(next) || null })}
+              />
+            )}
+            {fields && view === 'table' && !binView && (
+              <ColumnsMenu
+                slug={slug}
+                singular={o.singular}
+                available={availableChoices}
+                visible={visibleColKeys}
+                isCustomSet={isCustomSet}
+                isAdmin={admin}
+                onChange={setCols}
+                onReset={resetCols}
+                onFieldAdded={(name) => setCols([...visibleColKeys, name])}
+              />
+            )}
+            {view === 'table' && <button type="button" className="btn btn-sm density-control" aria-pressed={dense} onClick={() => {
+              setDense(!dense);
+              try { localStorage.setItem('rev.dense', String(!dense)); } catch { /* private browsing */ }
+            }}><Icon name="table" size={14} /> Compact</button>}
+            {!binView && <div className="segmented view-switch" role="group" aria-label="Show as">
+              {views.map((v) => <button key={v} type="button" aria-pressed={view === v} onClick={() => chooseView(v)} title={`Show as ${VIEW_LABEL[v].toLowerCase()}`}><Icon name={VIEW_ICON[v]} size={14} /><span>{VIEW_LABEL[v]}</span></button>)}
+            </div>}
+            {page && <span className="small muted">{page.total.toLocaleString('en-IN')} matching</span>}
+            {filtersOn && <button className="link-btn chip-clear" onClick={() => { setQ(''); go(Object.fromEntries(['q', 'viewId', ...filterKeys].map((k) => [k, null]))); }}>Clear filters</button>}
+          </div>
         </div>
         {!binView && (
           <QuickFilterStrip
@@ -503,28 +505,33 @@ export function RecordTable({ slug }: { slug: string }) {
                       {visibleColKeys.map((k, i) => {
                         const c = builtinByKey.get(k);
                         if (c) {
+                          const content = fields ? (
+                            <InlineCell
+                              o={o}
+                              slug={slug}
+                              col={c}
+                              row={r}
+                              refs={page.refs}
+                              fields={fields}
+                              editable={rowEditable}
+                              isPrimary={i === 0 && !binView}
+                              onSaved={(patch, updatedAt, newRefs) => patchRowInPlace(r.id, patch, updatedAt, newRefs)}
+                              onNeedsExtra={(row, fk, val, msg) => setPendingExtra({ row, key: fk, value: val, message: msg })}
+                              onStale={() => reload()}
+                            />
+                          ) : i === 0 && !binView ? (
+                            <Link className="row-title" href={`/records/${slug}/${r.id}`}>{cell(o, c, r, page.refs) || 'Untitled'}</Link>
+                          ) : (
+                            cell(o, c, r, page.refs) || <span className="muted">—</span>
+                          );
                           return (
                             <td key={c.key} className={c.kind === 'money' || c.key === 'quantity' || c.key === 'probability' ? 'num' : undefined}>
-                              {fields ? (
-                                <InlineCell
-                                  o={o}
-                                  slug={slug}
-                                  col={c}
-                                  row={r}
-                                  refs={page.refs}
-                                  fields={fields}
-                                  editable={rowEditable}
-                                  isPrimary={i === 0 && !binView}
-                                  onSaved={(patch, updatedAt, newRefs) => patchRowInPlace(r.id, patch, updatedAt, newRefs)}
-                                  onNeedsExtra={(row, fk, val, msg) => setPendingExtra({ row, key: fk, value: val, message: msg })}
-                                  onStale={() => reload()}
-                                />
-                              ) : i === 0 && !binView ? (
-                                <Link className="row-title" href={`/records/${slug}/${r.id}`}>{cell(o, c, r, page.refs) || 'Untitled'}</Link>
-                              ) : (
-                                cell(o, c, r, page.refs) || <span className="muted">—</span>
-                              )}
-                              {i === 0 && o.key === 'contact' && !binView && <ContactChannels record={r} />}
+                              {i === 0 && o.key === 'contact' && !binView ? (
+                                <div className="contact-identity">
+                                  {content}
+                                  <ContactChannels record={r} />
+                                </div>
+                              ) : content}
                             </td>
                           );
                         }

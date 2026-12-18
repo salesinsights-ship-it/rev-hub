@@ -282,7 +282,7 @@ export function InlineCell({
 
   const display = customField ? customCell(customField, rawValue) : cell(o, col!, row, refs);
   const content = isPrimary ? (
-    <Link className="row-title" href={`/records/${slug}/${row.id}`}>{['contacts', 'school-branches', 'school-groups', 'leads'].includes(slug) && <Monogram name={o.title(row)} />}{display || 'Untitled'}</Link>
+    <Link className="row-title" title={o.title(row)} href={`/records/${slug}/${row.id}`}>{['contacts', 'school-branches', 'school-groups', 'leads'].includes(slug) && <Monogram name={o.title(row)} />}{display || 'Untitled'}</Link>
   ) : col?.kind === 'status' || col?.kind === 'disposition' ? (
     display ? <Badge tone={toneFor(String(rawValue))}>{display}</Badge> : <span className="muted">—</span>
   ) : (['lifecycleStage', 'stageId', 'originalSource', 'priority', 'emailDisposition'].includes(col?.key ?? '') || customField?.type === 'dropdown') && display ? (

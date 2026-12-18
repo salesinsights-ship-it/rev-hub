@@ -220,3 +220,39 @@ select[data-choice] option {color:var(--ink);background:var(--surface)}
  .choice-list [role=option],.main .btn,.main .input:not([type=checkbox]):not([type=radio]),.nav-link {min-height:42px}
  .main .tab,.main .af-quick-pill {min-height:36px}
 }
+
+/* Keep the two contact shortcuts aligned even when a name is long or an address is unavailable. */
+.records-grid td:has(.contact-identity) {max-width:none}
+.contact-identity {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:10px;
+  width:clamp(260px,21vw,320px);
+  text-align:left;
+}
+.records-grid:has(.contact-identity .rh-mail-status) .contact-identity {width:clamp(360px,28vw,420px)}
+.contact-identity .rh-channels {margin:0;gap:4px}
+.contact-identity .rh-mail-status {order:-1;margin-right:4px}
+.contact-identity .row-title {display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:30px}
+.contact-identity .monogram {vertical-align:top}
+.contact-identity .inline-val {flex:1}
+.contact-identity .inline-edit-btn:focus-visible {opacity:1}
+.records-grid:has(.contact-identity) :is(th,td) {vertical-align:middle}
+.records-grid:has(.contact-identity) :is(th,td):not(.check) {padding-inline:12px}
+.records-grid[data-dense=true] .contact-identity .row-title {line-height:24px}
+@media(pointer:coarse) {
+  .records-grid .contact-identity {padding-block:4px}
+}
+@media(min-width:1025px) {
+  .shell.collapsed :is(.side-brand,.nav-link) {justify-content:center;padding-inline:0}
+  .shell.collapsed :is(.nav-text,.brand-name,.nav-meta) {position:absolute}
+  .shell.collapsed .nav-label {width:auto;margin-inline:8px}
+}
+
+.record-table-tools,.contact-table-tools {display:contents}
+@media(min-width:761px) {
+  .contact-table-tools {display:flex;flex:1 0 100%;align-items:center;gap:var(--s2);flex-wrap:wrap}
+  .filter-bar:has(>.contact-table-tools)>.input {flex-grow:1;max-width:none}
+  .filter-bar:has(>.contact-table-tools)>.input-search {flex-grow:2}
+}
