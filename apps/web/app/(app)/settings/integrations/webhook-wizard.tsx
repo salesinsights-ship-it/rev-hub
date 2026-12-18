@@ -1,6 +1,7 @@
 'use client';
 // "Send a webhook" wizard: 1 Setup, 2 Events, 3 Data, 4 Test, 5 Activate. Every step saves to the server;
 // the first save creates a draft, so nothing typed is lost and the test sends the saved settings.
+import { ColoredSelect } from '@/components/colored-select';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons';
@@ -146,18 +147,18 @@ export function WebhookWizard({ id: initialId }: { id?: string }) {
             </label>
             <div className="form-grid">
               <label className="field"><span>HTTP method</span>
-                <select className="input" value={cfg.method} onChange={(e) => set({ method: e.target.value as WebhookConfig['method'] })}><option>POST</option><option>PUT</option><option>PATCH</option></select>
+                <ColoredSelect className="input" value={cfg.method} onChange={(e) => set({ method: e.target.value as WebhookConfig['method'] })}><option>POST</option><option>PUT</option><option>PATCH</option></ColoredSelect>
               </label>
               <label className="field"><span>Content type</span>
-                <select className="input" value={cfg.contentType} onChange={(e) => set({ contentType: e.target.value as WebhookConfig['contentType'] })}>
+                <ColoredSelect className="input" value={cfg.contentType} onChange={(e) => set({ contentType: e.target.value as WebhookConfig['contentType'] })}>
                   <option value="json">JSON</option><option value="form">Form data</option><option value="urlencoded">URL encoded</option>
-                </select>
+                </ColoredSelect>
               </label>
               <label className="field"><span>Authentication</span>
-                <select className="input" value={cfg.auth.type} onChange={(e) => set({ auth: { type: e.target.value as WebhookConfig['auth']['type'] } })}>
+                <ColoredSelect className="input" value={cfg.auth.type} onChange={(e) => set({ auth: { type: e.target.value as WebhookConfig['auth']['type'] } })}>
                   <option value="none">No authentication</option><option value="bearer">Bearer token</option><option value="api_key">API key</option>
                   <option value="basic">Basic authentication</option><option value="oauth2">OAuth 2.0 (client credentials or refresh token)</option>
-                </select>
+                </ColoredSelect>
               </label>
             </div>
             <AuthFields cfg={cfg} set={set} hints={hints} secrets={secrets} setSecrets={setSecrets} />
@@ -199,9 +200,9 @@ export function WebhookWizard({ id: initialId }: { id?: string }) {
             <p>Sends one real request to <strong className="ci-break">{cfg.url}</strong> now, using the most recent matching record (or clearly labelled test values if there is none). The other system's real answer is shown below.</p>
             <div className="toolbar">
               {cfg.events.length > 1 && (
-                <select className="input w-select" value={testEvent || cfg.events[0]} onChange={(e) => setTestEvent(e.target.value)} aria-label="Event to test">
+                <ColoredSelect className="input w-select" value={testEvent || cfg.events[0]} onChange={(e) => setTestEvent(e.target.value)} aria-label="Event to test">
                   {cfg.events.map((t) => <option key={t} value={t}>{events.find((e) => e.type === t)?.label ?? t}</option>)}
-                </select>
+                </ColoredSelect>
               )}
               <Button variant="primary" icon="link" loading={testing || busy} onClick={runTest}>Send test webhook</Button>
             </div>
@@ -266,7 +267,7 @@ export function AuthFields({ cfg, set, hints, secrets, setSecrets }: SecretProps
       {a.type === 'api_key' && (
         <>
           <label className="field"><span>Send the key as</span>
-            <select className="input" value={a.apiKeyIn ?? 'header'} onChange={(e) => setA({ apiKeyIn: e.target.value as 'header' | 'query' })}><option value="header">Header</option><option value="query">Query parameter</option></select>
+            <ColoredSelect className="input" value={a.apiKeyIn ?? 'header'} onChange={(e) => setA({ apiKeyIn: e.target.value as 'header' | 'query' })}><option value="header">Header</option><option value="query">Query parameter</option></ColoredSelect>
           </label>
           <label className="field"><span>{a.apiKeyIn === 'query' ? 'Parameter' : 'Header'} name<span className="req">*</span></span><input className="input" value={a.apiKeyName ?? ''} onChange={(e) => setA({ apiKeyName: e.target.value })} placeholder="X-API-Key" /></label>
         </>
@@ -342,12 +343,12 @@ function Conditions({ cfg, set, fields }: { cfg: WebhookConfig; set: (p: Partial
       )}
       {g.rules.map((r, i) => (
         <div key={i} className="ci-rule">
-          <select className="input" value={r.field} onChange={(e) => upd(i, { field: e.target.value })} aria-label="Field">
+          <ColoredSelect className="input" value={r.field} onChange={(e) => upd(i, { field: e.target.value })} aria-label="Field">
             {fields.filter((f) => !f.path.startsWith('event.')).map((f) => <option key={f.path} value={f.path}>{f.label}</option>)}
-          </select>
-          <select className="input" value={r.op} onChange={(e) => upd(i, { op: e.target.value })} aria-label="Condition">
+          </ColoredSelect>
+          <ColoredSelect className="input" value={r.op} onChange={(e) => upd(i, { op: e.target.value })} aria-label="Condition">
             {OPERATORS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-          </select>
+          </ColoredSelect>
           {!NO_VALUE.has(r.op) ? <input className="input" value={String(r.value ?? '')} onChange={(e) => upd(i, { value: e.target.value })} placeholder="Value" aria-label="Value" /> : <span />}
           <IconButton icon="trash" size="sm" label="Remove condition" onClick={() => setG({ rules: g.rules.filter((_, j) => j !== i) })} />
         </div>
@@ -394,14 +395,14 @@ function Mapping({ rows, setRows, fields, jsonMode, setJsonMode, jsonText, setJs
               <div key={r.id} className="ci-map-row">
                 <input className="input" value={r.key} onChange={(e) => upd(r.id, { key: e.target.value })} aria-label="Outgoing field name" placeholder="first_name" />
                 <div className="ci-map-value">
-                  <select className="input" value={r.kind} onChange={(e) => upd(r.id, { kind: e.target.value as MapRow['kind'], value: e.target.value === 'field' ? fields[0]?.path ?? '' : '' })} aria-label="Value type">
+                  <ColoredSelect className="input" value={r.kind} onChange={(e) => upd(r.id, { kind: e.target.value as MapRow['kind'], value: e.target.value === 'field' ? fields[0]?.path ?? '' : '' })} aria-label="Value type">
                     <option value="field">CRM field</option><option value="static">Fixed value</option><option value="template">Text with variables</option>
-                  </select>
+                  </ColoredSelect>
                   {r.kind === 'field'
-                    ? <select className="input" value={r.value} onChange={(e) => upd(r.id, { value: e.target.value })} aria-label="CRM field">
+                    ? <ColoredSelect className="input" value={r.value} onChange={(e) => upd(r.id, { value: e.target.value })} aria-label="CRM field">
                         {!fields.some((f) => f.path === r.value) && <option value={r.value}>{r.value}</option>}
                         {fields.map((f) => <option key={f.path} value={f.path}>{f.label}</option>)}
-                      </select>
+                      </ColoredSelect>
                     : <input className="input" value={r.value} onChange={(e) => upd(r.id, { value: e.target.value })} aria-label="Value" placeholder={r.kind === 'template' ? 'Hello {{record.firstName}}' : 'Value'} />}
                 </div>
                 <div className="cf-row-actions">

@@ -1,6 +1,7 @@
 'use client';
 // "Connect an API endpoint" wizard: 1 Connection, 2 Requests, 3 Activate. Every step saves to the server; the
 // first save creates a draft. Tests always send the saved settings for real and show the real answer.
+import { ColoredSelect } from '@/components/colored-select';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons';
@@ -117,18 +118,18 @@ export function ApiWizard({ id: initialId }: { id?: string }) {
             </label>
             <div className="form-grid">
               <label className="field"><span>API version (optional)</span>
-                <select className="input" value={cfg.version.in} onChange={(e) => set({ version: { ...cfg.version, in: e.target.value as ApiConfig['version']['in'] } })}>
+                <ColoredSelect className="input" value={cfg.version.in} onChange={(e) => set({ version: { ...cfg.version, in: e.target.value as ApiConfig['version']['in'] } })}>
                   <option value="none">Not sent</option><option value="path">Added to the address</option><option value="header">Sent as a header</option><option value="query">Sent as a query parameter</option>
-                </select>
+                </ColoredSelect>
               </label>
               {cfg.version.in !== 'none' && <label className="field"><span>Version</span><input className="input" value={cfg.version.value} onChange={(e) => set({ version: { ...cfg.version, value: e.target.value } })} placeholder="v2 or 2024-06-01" /></label>}
               {(cfg.version.in === 'header' || cfg.version.in === 'query') && <label className="field"><span>{cfg.version.in === 'header' ? 'Header name' : 'Parameter name'}</span><input className="input" value={cfg.version.name} onChange={(e) => set({ version: { ...cfg.version, name: e.target.value } })} placeholder={cfg.version.in === 'header' ? 'Api-Version' : 'version'} /></label>}
             </div>
             <div className="form-grid">
               <label className="field"><span>Authentication</span>
-                <select className="input" value={cfg.auth.type} onChange={(e) => set({ auth: { type: e.target.value as AuthType, ...(e.target.value === 'custom' ? { customHeaders: [''] } : {}) } })}>
+                <ColoredSelect className="input" value={cfg.auth.type} onChange={(e) => set({ auth: { type: e.target.value as AuthType, ...(e.target.value === 'custom' ? { customHeaders: [''] } : {}) } })}>
                   {(Object.keys(AUTH_LABEL) as AuthType[]).map((k) => <option key={k} value={k}>{AUTH_LABEL[k]}</option>)}
-                </select>
+                </ColoredSelect>
                 <span className="hint">Set once here; every request below uses it.</span>
               </label>
             </div>
@@ -243,16 +244,16 @@ function RequestEditor({ r, set, baseUrl, save, integrationId, remove, duplicate
       <div className="form-grid">
         <label className="field"><span>Name<span className="req">*</span></span><input className="input" value={r.name} maxLength={200} onChange={(e) => set({ name: e.target.value })} /></label>
         <label className="field"><span>Saved as</span>
-          <select className="input" value={r.use} onChange={(e) => set({ use: e.target.value as ApiRequest['use'] })}>
+          <ColoredSelect className="input" value={r.use} onChange={(e) => set({ use: e.target.value as ApiRequest['use'] })}>
             <option value="action">API action</option><option value="search">Search function</option>
-          </select>
+          </ColoredSelect>
         </label>
       </div>
       <label className="field"><span>Description</span><input className="input" value={r.description ?? ''} maxLength={1000} onChange={(e) => set({ description: e.target.value })} placeholder="Optional" /></label>
       <div className="ci-request-line">
-        <select className="input" value={r.method} aria-label="HTTP method" onChange={(e) => { const m = e.target.value as ApiRequest['method']; set({ method: m, bodyType: m === 'GET' || m === 'DELETE' ? 'none' : r.bodyType === 'none' ? 'json' : r.bodyType }); }}>
+        <ColoredSelect className="input" value={r.method} aria-label="HTTP method" onChange={(e) => { const m = e.target.value as ApiRequest['method']; set({ method: m, bodyType: m === 'GET' || m === 'DELETE' ? 'none' : r.bodyType === 'none' ? 'json' : r.bodyType }); }}>
           {METHODS.map((m) => <option key={m}>{m}</option>)}
-        </select>
+        </ColoredSelect>
         <input className="input" value={r.path} aria-label="Endpoint path" onChange={(e) => set({ path: e.target.value })} placeholder="/contacts/search or /contacts/{id}" />
       </div>
       <p className="muted small ci-break">Sends to {preview}</p>
@@ -281,12 +282,12 @@ function RequestEditor({ r, set, baseUrl, save, integrationId, remove, duplicate
         <summary>Answer and pagination</summary>
         <div className="form-grid">
           <label className="field"><span>Expected answer</span>
-            <select className="input" value={r.responseFormat} onChange={(e) => set({ responseFormat: e.target.value as ApiRequest['responseFormat'] })}><option value="auto">Detect</option><option value="json">JSON</option><option value="text">Text</option></select>
+            <ColoredSelect className="input" value={r.responseFormat} onChange={(e) => set({ responseFormat: e.target.value as ApiRequest['responseFormat'] })}><option value="auto">Detect</option><option value="json">JSON</option><option value="text">Text</option></ColoredSelect>
           </label>
           <label className="field"><span>Time limit for this request</span><input className="input" type="number" min={1} max={30} value={r.timeoutSeconds ?? ''} placeholder="Connection default" onChange={(e) => set({ timeoutSeconds: e.target.value ? Number(e.target.value) : null })} /></label>
           <label className="field"><span>Records are at</span><input className="input" value={r.listPath} onChange={(e) => set({ listPath: e.target.value })} placeholder="$.data (empty: the whole answer)" /></label>
           <label className="field"><span>Result</span>
-            <select className="input" value={r.result} onChange={(e) => set({ result: e.target.value as ApiRequest['result'] })}><option value="single">One record</option><option value="list">Several records</option></select>
+            <ColoredSelect className="input" value={r.result} onChange={(e) => set({ result: e.target.value as ApiRequest['result'] })}><option value="single">One record</option><option value="list">Several records</option></ColoredSelect>
           </label>
         </div>
         <PaginationFields r={r} set={set} />
@@ -361,9 +362,9 @@ function PaginationFields({ r, set }: { r: ApiRequest; set: (p: Partial<ApiReque
   return (
     <div className="form-grid">
       <label className="field"><span>Pagination</span>
-        <select className="input" value={p.type} onChange={(e) => setP({ type: e.target.value as ApiRequest['pagination']['type'], ...(e.target.value === 'page' ? { param: 'page', size: 50, start: 1 } : e.target.value === 'offset' ? { param: 'offset', sizeParam: 'limit', size: 50 } : e.target.value === 'cursor' ? { param: 'cursor' } : {}) })}>
+        <ColoredSelect className="input" value={p.type} onChange={(e) => setP({ type: e.target.value as ApiRequest['pagination']['type'], ...(e.target.value === 'page' ? { param: 'page', size: 50, start: 1 } : e.target.value === 'offset' ? { param: 'offset', sizeParam: 'limit', size: 50 } : e.target.value === 'cursor' ? { param: 'cursor' } : {}) })}>
           <option value="none">None (one request)</option><option value="page">Page number</option><option value="offset">Offset and limit</option><option value="cursor">Cursor from the answer</option><option value="link">Next-page link</option>
-        </select>
+        </ColoredSelect>
       </label>
       {(p.type === 'page' || p.type === 'offset' || p.type === 'cursor') && <label className="field"><span>{p.type === 'page' ? 'Page parameter' : p.type === 'offset' ? 'Offset parameter' : 'Cursor parameter'}</span><input className="input" value={p.param ?? ''} onChange={(e) => setP({ param: e.target.value })} /></label>}
       {(p.type === 'page' || p.type === 'offset') && (
@@ -372,7 +373,7 @@ function PaginationFields({ r, set }: { r: ApiRequest; set: (p: Partial<ApiReque
           <label className="field"><span>Records per page</span><input className="input" type="number" min={1} max={1000} value={p.size ?? 50} onChange={(e) => setP({ size: Number(e.target.value) })} /></label>
         </>
       )}
-      {p.type === 'page' && <label className="field"><span>First page is</span><select className="input" value={p.start ?? 1} onChange={(e) => setP({ start: Number(e.target.value) })}><option value={1}>1</option><option value={0}>0</option></select></label>}
+      {p.type === 'page' && <label className="field"><span>First page is</span><ColoredSelect className="input" value={p.start ?? 1} onChange={(e) => setP({ start: Number(e.target.value) })}><option value={1}>1</option><option value={0}>0</option></ColoredSelect></label>}
       {p.type === 'cursor' && <label className="field"><span>Next cursor is at</span><input className="input" value={p.cursorPath ?? ''} onChange={(e) => setP({ cursorPath: e.target.value })} placeholder="$.meta.next_cursor" /></label>}
       {p.type === 'link' && <label className="field"><span>Next page address is at</span><input className="input" value={p.nextPath ?? ''} onChange={(e) => setP({ nextPath: e.target.value })} placeholder="Empty: the Link header" /></label>}
       {p.type !== 'none' && <label className="field"><span>Fetch at most (pages)</span><input className="input" type="number" min={1} max={10} value={p.maxPages} onChange={(e) => setP({ maxPages: Number(e.target.value) })} /></label>}

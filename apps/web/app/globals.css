@@ -1116,20 +1116,6 @@ a.metric, .record-card, .deal-card[draggable="true"], .stat { will-change: trans
 /* ---------------------------------------------------------------- Suraasa Indigo (chosen 12 Dec 2026) */
 /* Light workspace with a high-contrast primary action. Dark mode retains its existing palette. */
 :root:not([data-theme="dark"]) { --side-muted: #686982; }
-:root:not([data-theme="dark"]) .home-hero { background: transparent; color: var(--text); padding: 12px 0; overflow: visible; }
-:root:not([data-theme="dark"]) .home-hero::after { display: none; }
-:root:not([data-theme="dark"]) .home-stats { margin: 0; }
-:root:not([data-theme="dark"]) .home-hero h1 { color: var(--text); }
-:root:not([data-theme="dark"]) .home-hero :is(p, .home-hero-eyebrow) { color: var(--muted); }
-:root:not([data-theme="dark"]) .home-hero .btn-accent { background: var(--blue); color: white; border-color: var(--blue); }
-:root:not([data-theme="dark"]) .home-hero .btn-accent:hover { background: var(--blue-hover); }
-:root:not([data-theme="dark"]) .home-hero :is(.btn-on-dark, .segmented) { background: var(--surface); color: var(--text); border: 1px solid var(--line-strong); }
-:root:not([data-theme="dark"]) .home-hero .segmented button { color: var(--text-2); }
-:root:not([data-theme="dark"]) .home-hero .segmented button[aria-pressed="true"],
-:root:not([data-theme="dark"]) .home-hero .btn-on-dark:hover { color: var(--blue-hover); background: var(--blue-tint); }
-:root:not([data-theme="dark"]) .home-stats .metric[href="/deals/board"] { background: var(--blue); border-color: var(--blue); }
-:root:not([data-theme="dark"]) .home-stats .metric[href="/deals/board"] :is(.metric-label,.metric-value,.metric-icon,.metric-sub) { color: white; }
-:root:not([data-theme="dark"]) .home-stats .metric[href="/deals/board"] .metric-icon { background: #ffffff22; }
 
 /* Phones and tablets: the sign-in card sits on the Suraasa Indigo panel instead of plain grey. */
 @media (max-width: 900px) { :root:not([data-theme="dark"]) .signin-panel { background: var(--brand-gradient); } }

@@ -1,4 +1,6 @@
 'use client';
+import { Monogram } from '@/components/identity';
+import { ColoredSelect } from '@/components/colored-select';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
@@ -189,7 +191,9 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
         <div className="stack-sm">
           <Link className="back-link" href={`/records/${slug}`}><Icon name="chevronLeft" size={14} />{o.plural}</Link>
           <div className="record-title">
-            <span className="record-icon" aria-hidden><Icon name={OBJECT_ICON[o.key]!} size={20} /></span>
+            {data.title && ['contact','school_branch','school_group'].includes(o.key)
+              ? <Monogram name={data.title} />
+              : <span className="record-icon" aria-hidden><Icon name={OBJECT_ICON[o.key]!} size={20} /></span>}
             <div>
               <h1>{data.title || 'Untitled'}</h1>
               <div className="record-meta">
@@ -300,24 +304,24 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
             />
             {filter !== 'changes' && (
               <>
-                <select className="input compact" aria-label="Direction" value={timelineDirection} onChange={(e) => setTimelineDirection(e.target.value)}>
+                <ColoredSelect className="input compact" aria-label="Direction" value={timelineDirection} onChange={(e) => setTimelineDirection(e.target.value)}>
                   <option value="">Any direction</option>
                   <option value="outbound">Outbound</option>
                   <option value="inbound">Inbound</option>
-                </select>
-                <select className="input compact" aria-label="Outcome" value={timelineOutcome} onChange={(e) => setTimelineOutcome(e.target.value)}>
+                </ColoredSelect>
+                <ColoredSelect className="input compact" aria-label="Outcome" value={timelineOutcome} onChange={(e) => setTimelineOutcome(e.target.value)}>
                   <option value="">Any outcome</option>
                   {(filter === 'whatsapp' ? Object.entries(WHATSAPP_STATUS) : filter === 'linkedin' ? Object.entries(LINKEDIN_STATUS)
                     : [...Object.entries(CALL_OUTCOME), ['bounced', 'Bounced'] as [string, string], ...(filter === 'all' ? [...Object.entries(WHATSAPP_STATUS), ...Object.entries(LINKEDIN_STATUS)].filter(([k], i, arr) => arr.findIndex(([x]) => x === k) === i && !(k in CALL_OUTCOME)) : [])])
                     .map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                </select>
+                </ColoredSelect>
               </>
             )}
             {actorOptions.length > 0 && (
-              <select className="input compact" aria-label="Logged by user" value={timelineActor} onChange={(e) => setTimelineActor(e.target.value)}>
+              <ColoredSelect className="input compact" aria-label="Logged by user" value={timelineActor} onChange={(e) => setTimelineActor(e.target.value)}>
                 <option value="">Anyone</option>
                 {actorOptions.map(([uid, uname]) => <option key={uid} value={uid}>{uname}</option>)}
-              </select>
+              </ColoredSelect>
             )}
             <input className="input compact" type="date" aria-label="From date" title="From date" value={timelineFrom} onChange={(e) => setTimelineFrom(e.target.value)} />
             <input className="input compact" type="date" aria-label="To date" title="To date" value={timelineTo} onChange={(e) => setTimelineTo(e.target.value)} />
@@ -456,9 +460,9 @@ function RequalifyDialog({ objectKey, singular, slug, id, onClose, onDone }: { o
       <form className="form" onSubmit={submit}>
         <label className="field">
           <span>New {objectKey === 'lead' ? 'status' : 'disposition'}</span>
-          <select className="input" value={status} onChange={(e) => setStatus(e.target.value)}>
+          <ColoredSelect className="input" value={status} onChange={(e) => setStatus(e.target.value)}>
             {choices.map((c) => <option key={c} value={c}>{objectKey === 'lead' ? LEAD_STATUS[c] : c}</option>)}
-          </select>
+          </ColoredSelect>
         </label>
         {error && <Alert>{error}</Alert>}
         <div className="form-actions"><Button variant="primary" loading={busy}>Requalify</Button><Button type="button" onClick={onClose}>Cancel</Button></div>
@@ -477,10 +481,10 @@ function AddLink({ fromKey, onAdd }: { fromKey: string; onAdd: (typeId: string, 
   return (
     <form className="form" onSubmit={async (e) => { e.preventDefault(); if (!typeId || !toId) return; setErr(''); try { await onAdd(typeId, toId); setToId(null); setTypeId(''); } catch (x) { setErr((x as Error).message); } }}>
       <h3>Add a link</h3>
-      <select className="input" aria-label="Link label" value={typeId} onChange={(e) => { setTypeId(e.target.value); setToId(null); }}>
+      <ColoredSelect className="input" aria-label="Link label" value={typeId} onChange={(e) => { setTypeId(e.target.value); setToId(null); }}>
         <option value="">Choose a label…</option>
         {types.map((t) => <option key={t.id} value={t.id}>{t.label} ({byKey(t.toType)?.singular.toLowerCase()})</option>)}
-      </select>
+      </ColoredSelect>
       {type && <RefPicker key={type.id} objectKey={type.toType} value={toId} onChange={(id) => setToId(id)} />}
       {err && <p role="alert" className="error">{err}</p>}
       <div><Button size="sm" icon="link" disabled={!typeId || !toId}>Link</Button></div>

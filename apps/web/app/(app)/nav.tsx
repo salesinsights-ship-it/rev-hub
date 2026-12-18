@@ -1,4 +1,6 @@
 'use client';
+import { hue } from '@/lib/hue';
+import { Mark } from '@/components/identity';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -109,7 +111,7 @@ export function AppShell({ isAdmin, name, role, canImport, children }: { isAdmin
   ];
 
   const link = ([href, label, icon]: Item) => (
-    <Link key={href} href={href} className="nav-link" aria-current={active(href) ? 'page' : undefined} data-tip={label}>
+    <Link key={href} href={href} className="nav-link" data-hue={hue(label)} aria-current={active(href) ? 'page' : undefined} data-tip={label}>
       <Icon name={icon} size={18} /><span className="nav-text">{label}</span>
     </Link>
   );
@@ -124,7 +126,7 @@ export function AppShell({ isAdmin, name, role, canImport, children }: { isAdmin
         <nav className="sidebar" aria-label="Main">
           <div className="side-brand">
             <Link href="/" className="brand brand-link" aria-label="Rev Hub home" data-tip="Rev Hub by Suraasa">
-              <img className="brand-mark" src="/icon.png" alt="" width={30} height={30} />
+              <Mark />
               <span className="brand-name"><b>Rev Hub</b><small>by <em>Suraasa</em></small></span>
             </Link>
             <IconButton className="sidebar-close mobile-only" icon="x" label="Close menu" onClick={() => setNavOpen(false)} />

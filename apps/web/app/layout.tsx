@@ -3,6 +3,7 @@ import { THEME_SCRIPT } from '@/components/theme';
 // Inter is served from Rev Hub itself (no Google Fonts request): faster, works offline and behind strict networks.
 import '@fontsource-variable/inter/opsz.css';
 import './globals.css';
+import './rev.css';
 
 // Icons (favicon.ico, icon.png, apple-icon.png) and manifest.ts are picked up from this folder by Next.
 export const metadata = {

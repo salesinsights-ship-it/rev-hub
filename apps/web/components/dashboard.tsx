@@ -1,6 +1,7 @@
 'use client';
 // Small, hand-drawn charts for the home dashboard. Plain SVG and CSS (no chart library): they follow the theme tokens,
 // animate in once, respect reduced motion, and carry text alternatives for screen readers.
+import { hue } from '@/lib/hue';
 import Link from 'next/link';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Icon, type IconName } from './icons';
@@ -56,11 +57,16 @@ export function CountUp({ text, ms = 900 }: { text: string; ms?: number }) {
   return <><span aria-hidden>{shown}</span><span className="sr-only">{text}</span></>;
 }
 
-export function Metric({ label, icon, value, sub, children, href, tone }: { label: string; icon: IconName; value: ReactNode; sub?: ReactNode; children?: ReactNode; href: string; tone?: 'alert' }) {
+export function Metric({ label, icon, value, sub, children, href, tone, ratio }: { ratio?: number; label: string; icon: IconName; value: ReactNode; sub?: ReactNode; children?: ReactNode; href: string; tone?: 'alert' }) {
   return (
     <Link className={`metric${tone ? ` ${tone}` : ''}`} href={href}>
       <span className="metric-top"><span className="metric-label">{label}</span><span className="metric-icon"><Icon name={icon} size={16} /></span></span>
-      <span className="metric-row"><span className="metric-value">{typeof value === 'string' || typeof value === 'number' ? <CountUp text={String(value)} /> : value}</span>{children}</span>
+      <span className="metric-row"><span className="metric-value">{typeof value === 'string' || typeof value === 'number' ? <CountUp text={String(value)} /> : value}</span>{children}
+        {ratio !== undefined && <svg className="progress-ring" viewBox="0 0 40 40" aria-hidden="true">
+          <circle cx="20" cy="20" r="16" stroke="var(--wash)" />
+          <circle cx="20" cy="20" r="16" pathLength="100" stroke="var(--spot)" strokeDasharray={String(ratio * 100) + ' 100'} />
+        </svg>}
+      </span>
       <span className="metric-sub">{sub}</span>
     </Link>
   );
@@ -71,11 +77,11 @@ export function ColumnChart({ data, label }: { data: { key: string; label: strin
   const max = Math.max(1, ...data.map((d) => d.value));
   const nice = niceMax(max);
   return (
-    <figure className="cols" role="img" aria-label={`${label}: ${data.map((d) => `${d.label} ${d.value}`).join(', ')}`}>
+    <figure className="cols" aria-label={label}>
       <div className="cols-grid" aria-hidden>{[1, 0.5, 0].map((f) => <span key={f}><i>{Math.round(nice * f).toLocaleString('en-IN')}</i></span>)}</div>
-      <div className="cols-bars" aria-hidden>
+      <div className="cols-bars">
         {data.map((d, i) => (
-          <div key={d.key} className={`col${i === data.length - 1 ? ' latest' : ''}`} title={`${d.label}: ${d.value.toLocaleString('en-IN')}`}>
+          <div tabIndex={0} role="img" aria-label={d.label + ", " + d.value} data-reading={d.label + " · " + d.value} key={d.key} className={`col${i === data.length - 1 ? ' latest' : ''}`} title={`${d.label}: ${d.value.toLocaleString('en-IN')}`}>
             <span className="col-bar" style={{ height: `${(d.value / nice) * 100}%`, animationDelay: `${i * 25}ms` }}><b>{d.value || ''}</b></span>
             <span className="col-x">{d.label}</span>
           </div>
@@ -98,7 +104,7 @@ export function BarList({ rows, format = (v) => v.toLocaleString('en-IN'), color
             <span className="bl-val">{format(r.value)}{r.note && <small>{r.note}</small>}</span>
           </>
         );
-        return <li key={r.key}>{r.href ? <Link href={r.href}>{body}</Link> : body}</li>;
+        return <li key={r.key} data-hue={hue(r.key)}>{r.href ? <Link href={r.href}>{body}</Link> : body}</li>;
       })}
     </ul>
   );

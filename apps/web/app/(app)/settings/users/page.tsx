@@ -1,4 +1,5 @@
 'use client';
+import { ColoredSelect } from '@/components/colored-select';
 import { useEffect, useState } from 'react';
 import { isAdminRole, resetLookups, useMe } from '@/components/lookups';
 import { api } from '@/lib/client';
@@ -46,10 +47,10 @@ export default function UsersPage() {
       }}>
         <input className="input grow" name="name" placeholder="Full name" required aria-label="Full name" />
         <input className="input grow" name="email" type="email" placeholder="name@suraasa.com" required aria-label="Work email" pattern=".+@suraasa\.com" title="Use a suraasa.com address" />
-        <select key={roles.length} className="input w-auto" name="roleId" required aria-label="Role" defaultValue={roles.find((r) => r.name === 'Sales Rep')?.id}>
+        <ColoredSelect key={roles.length} className="input w-auto" name="roleId" required aria-label="Role" defaultValue={roles.find((r) => r.name === 'Sales Rep')?.id}>
           {assignable.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-        </select>
-        <select className="input w-auto" name="teamId" aria-label="Team"><option value="">No team</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+        </ColoredSelect>
+        <ColoredSelect className="input w-auto" name="teamId" aria-label="Team"><option value="">No team</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</ColoredSelect>
         <Button variant="primary" icon="plus">Add person</Button>
       </form>
       </Card>
@@ -64,14 +65,14 @@ export default function UsersPage() {
                 <td><strong>{u.name}</strong>{u.id === me?.id && <span className="muted"> (you)</span>}</td>
                 <td>{u.email}</td>
                 <td>
-                  <select className="input compact" aria-label={`Role for ${u.name}`} value={u.roleId ?? ''} disabled={u.status === 'deactivated' || locked(u)} title={locked(u) ? 'Only a Super Admin can change a Super Admin' : undefined} onChange={(e) => run(() => api('PATCH', `/users/${u.id}`, { roleId: e.target.value }), `${u.name} is now ${roles.find((r) => r.id === e.target.value)?.name}.`)}>
+                  <ColoredSelect className="input compact" aria-label={`Role for ${u.name}`} value={u.roleId ?? ''} disabled={u.status === 'deactivated' || locked(u)} title={locked(u) ? 'Only a Super Admin can change a Super Admin' : undefined} onChange={(e) => run(() => api('PATCH', `/users/${u.id}`, { roleId: e.target.value }), `${u.name} is now ${roles.find((r) => r.id === e.target.value)?.name}.`)}>
                     {(locked(u) ? roles : assignable).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-                  </select>
+                  </ColoredSelect>
                 </td>
                 <td>
-                  <select className="input compact" aria-label={`Team for ${u.name}`} value={u.teamIds[0] ?? ''} disabled={u.status === 'deactivated' || locked(u)} onChange={(e) => run(() => api('PATCH', `/users/${u.id}`, { teamIds: e.target.value ? [e.target.value] : [] }))}>
+                  <ColoredSelect className="input compact" aria-label={`Team for ${u.name}`} value={u.teamIds[0] ?? ''} disabled={u.status === 'deactivated' || locked(u)} onChange={(e) => run(() => api('PATCH', `/users/${u.id}`, { teamIds: e.target.value ? [e.target.value] : [] }))}>
                     <option value="">No team</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                  </select>
+                  </ColoredSelect>
                 </td>
                 <td><Badge tone={toneFor(u.status)}>{u.status === 'deactivated' ? 'Switched off' : u.status === 'invited' ? 'Invited' : 'Active'}</Badge></td>
                 <td className="muted">{u.lastLoginAt ? when(u.lastLoginAt, true) : 'Never'}</td>
@@ -136,7 +137,7 @@ export default function UsersPage() {
             run(() => api('POST', `/users/${leaving.id}/deactivate`, { reassignTo: to }), `${leaving.name} is switched off.`).then(() => setLeaving(null));
           }}>
             <label className="field"><span>Give their contacts, schools, leads and deals to</span>
-              <select className="input" name="reassignTo"><option value="">Nobody, keep them as they are</option>{users?.filter((u) => u.id !== leaving.id && u.status !== 'deactivated').map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
+              <ColoredSelect className="input" name="reassignTo"><option value="">Nobody, keep them as they are</option>{users?.filter((u) => u.id !== leaving.id && u.status !== 'deactivated').map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</ColoredSelect>
             </label>
             <div className="form-actions"><Button variant="danger">Switch off</Button><Button type="button" onClick={() => setLeaving(null)}>Cancel</Button></div>
           </form>

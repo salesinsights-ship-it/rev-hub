@@ -2,6 +2,7 @@
 // The contact page's data-quality and outreach panels: the eight verification checks with "Mark verified", the latest
 // interaction, and one place to reach the contact by email, WhatsApp (click-to-chat, then logged) or LinkedIn (by hand,
 // then logged). Everything logged lands on the contact's timeline with who did it and when.
+import { ColoredSelect } from '@/components/colored-select';
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/client';
 import { when, type Row } from '@/lib/objects';
@@ -164,10 +165,10 @@ export function OutreachPanel({ id, record, canLog, onLogged }: { id: string; re
             : !number ? <p className="error small">Add a mobile number to message on WhatsApp.</p>
             : (
               <>
-                <select className="input compact" aria-label="Message template" value={templateId} onChange={(e) => useTemplate(e.target.value)}>
+                <ColoredSelect className="input compact" aria-label="Message template" value={templateId} onChange={(e) => useTemplate(e.target.value)}>
                   <option value="">Write a message, or start from a template…</option>
                   {templates?.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-                </select>
+                </ColoredSelect>
                 <textarea className="input" rows={4} aria-label="WhatsApp message" value={text} onChange={(e) => setText(e.target.value)} placeholder={`Hello ${String(record.firstName ?? '')}, …`} maxLength={4000} />
                 <div className="toolbar">
                   <a className="btn btn-primary btn-sm" href={`https://wa.me/${number}${text ? `?text=${encodeURIComponent(text)}` : ''}`} target="_blank" rel="noreferrer noopener" onClick={() => setOpened(true)}>

@@ -1,4 +1,6 @@
 'use client';
+import { encodeAdvancedFilter } from '@/components/advanced-filter-builder';
+import { Flight } from '@/components/identity';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type DragEvent, type ReactNode } from 'react';
 import { BarList, ColumnChart, Delta, Metric, shortMoney, SplitBar, Sparkline } from '@/components/dashboard';
@@ -147,12 +149,12 @@ export function Home({ firstName }: { firstName: string }) {
   // Pipeline: open stages only, in board order, across pipelines (stages that share a name are added together).
   const pipeline = useMemo(() => {
     if (!d || !lk) return null;
-    const byName = new Map<string, { value: number; count: number; pos: number }>();
+    const byName = new Map<string, { value: number; count: number; pos: number; ids: string[] }>();
     for (const r of d.stages) {
       const s = r.key ? stageById.get(r.key) : undefined;
       if (!s || s.state !== 'open') continue;
-      const cur = byName.get(s.name) ?? { value: 0, count: 0, pos: s.position };
-      byName.set(s.name, { value: cur.value + r.value, count: cur.count + r.count, pos: Math.min(cur.pos, s.position) });
+      const cur = byName.get(s.name) ?? { value: 0, count: 0, pos: s.position, ids: [] };
+      byName.set(s.name, { value: cur.value + r.value, count: cur.count + r.count, ids: [...cur.ids, s.id], pos: Math.min(cur.pos, s.position) });
     }
     const rows = [...byName.entries()].sort((a, b) => a[1].pos - b[1].pos).map(([name, v]) => ({ name, ...v }));
     return { rows, value: rows.reduce((a, r) => a + r.value, 0), count: rows.reduce((a, r) => a + r.count, 0) };
@@ -175,11 +177,20 @@ export function Home({ firstName }: { firstName: string }) {
   const qualified = d?.status.find((r) => r.key === 'qualified')?.count ?? 0;
   const statusTotal = d?.status.reduce((a, r) => a + r.count, 0) ?? 0;
   const followUps = d ? [...d.overdue, ...d.today] : [];
+  const highPriority = followUps.filter(t => t.priority === 'high').length;
 
   const onDrop = (target: WidgetId) => {
     if (!dragId || dragId === target) return;
     const next = order.filter((x) => x !== dragId);
     next.splice(next.indexOf(target), 0, dragId);
+    void saveLayout({ order: next });
+  };
+  const moveWidget = (id: WidgetId, delta: number) => {
+    const index = order.indexOf(id);
+    if (savingLayout || index + delta < 0 || index + delta >= order.length) return;
+    const next = [...order];
+    next.splice(index, 1);
+    next.splice(index + delta, 0, id);
     void saveLayout({ order: next });
   };
   const reset = () => saveLayout({ order: [...WIDGETS] });
@@ -193,7 +204,7 @@ export function Home({ firstName }: { firstName: string }) {
     },
     pipeline: {
       title: 'Open pipeline by stage', action: <Link className="small" href="/deals/board">Board</Link>,
-      body: pipeline ? (pipeline.rows.length ? <BarList rows={pipeline.rows.map((r) => ({ key: r.name, label: r.name, value: r.value, note: `${r.count} deal${r.count === 1 ? '' : 's'}`, href: '/deals/board' }))} format={shortMoney} /> : <EmptyState icon="deal" title="No open deals">Deals in open stages show up here.</EmptyState>) : loading,
+      body: pipeline ? (pipeline.rows.length ? <BarList rows={pipeline.rows.map((r) => ({ key: r.name, label: r.name, value: r.value, note: `${r.count} deal${r.count === 1 ? '' : 's'}`, href: '/records/deals?af=' + encodeURIComponent(encodeAdvancedFilter({ op: 'and', conditions: [{ field: 'stageId', op: 'in', value: r.ids }] })) }))} format={shortMoney} /> : <EmptyState icon="deal" title="No open deals">Deals in open stages show up here.</EmptyState>) : loading,
     },
     tasks: {
       title: 'Your follow-ups', action: <Link className="small" href="/tasks">All tasks</Link>,
@@ -264,6 +275,7 @@ export function Home({ firstName }: { firstName: string }) {
   return (
     <>
       <section className="home-hero">
+        <Flight />
         <div className="home-hero-text">
           <span className="home-hero-eyebrow">{new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long' })}</span>
           <h1>{greeting()}, {firstName}</h1>
@@ -286,13 +298,13 @@ export function Home({ firstName }: { firstName: string }) {
         </Metric>
         <Metric label="Open pipeline" icon="deal" href="/deals/board" value={pipeline ? shortMoney(pipeline.value) : <Skeleton width={90} height={30} />} sub={pipeline ? `${pipeline.count.toLocaleString('en-IN')} open deal${pipeline.count === 1 ? '' : 's'}` : ' '} />
         <Metric label="Won this month" icon="star" href="/records/deals?sort=updatedAt&dir=desc" value={d ? shortMoney(d.wonMonth.value) : <Skeleton width={90} height={30} />} sub={d ? `${d.wonMonth.count} deal${d.wonMonth.count === 1 ? '' : 's'} closed won` : ' '} />
-        <Metric label="Qualified" icon="check" href="/records/leads?status=qualified" value={d ? `${statusTotal ? Math.round((qualified / statusTotal) * 100) : 0}%` : <Skeleton width={60} height={30} />} sub={d ? `${qualified.toLocaleString('en-IN')} of ${statusTotal.toLocaleString('en-IN')} leads, last ${period} days` : ' '} />
-        <Metric label="Your follow-ups" icon="tasks" href="/tasks" tone={d?.overdue.length ? 'alert' : undefined} value={d ? followUps.length : <Skeleton width={40} height={30} />} sub={d ? (d.overdue.length ? `${d.overdue.length} overdue` : 'Nothing overdue') : ' '} />
+        <Metric ratio={d && statusTotal ? qualified / statusTotal : undefined} label="Qualified" icon="check" href="/records/leads?status=qualified" value={d ? `${statusTotal ? Math.round((qualified / statusTotal) * 100) : 0}%` : <Skeleton width={60} height={30} />} sub={d ? `${qualified.toLocaleString('en-IN')} of ${statusTotal.toLocaleString('en-IN')} leads, last ${period} days` : ' '} />
+        <Metric label="Your follow-ups" icon="tasks" href={d?.overdue.length ? '/tasks?due=overdue' : '/tasks'} tone={d?.overdue.length ? 'alert' : undefined} value={d ? followUps.length : <Skeleton width={40} height={30} />} sub={d ? [d.overdue.length ? `${d.overdue.length} overdue` : followUps.length ? 'Due today' : 'All caught up', highPriority ? highPriority + ' high priority' : ''].filter(Boolean).join(' · ') : ' '} />
       </div>
 
       <div className="widgets-head">
         <h2>Overview</h2>
-        <span className="muted small">Drag a card by <Icon name="grid" size={12} /> to rearrange.</span>
+        <span className="muted small">Drag <Icon name="grid" size={12} /> or focus it and use the arrow keys.</span>
         {order.join() !== WIDGETS.join() && <button type="button" className="link-btn small" disabled={savingLayout} onClick={reset}>Reset layout</button>}
       </div>
       <div className="widgets">
@@ -304,7 +316,14 @@ export function Home({ firstName }: { firstName: string }) {
               onDragLeave={() => setOverId((o) => (o === id ? null : o))}
               onDrop={(e) => { e.preventDefault(); onDrop(id); setOverId(null); setDragId(null); }}>
               <div className="card-head">
-                <span className="drag-handle" draggable={!savingLayout} aria-hidden title="Drag to move" onDragStart={(e) => { setDragId(id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); }} onDragEnd={() => { setDragId(null); setOverId(null); }}><Icon name="grid" size={13} /></span>
+                <button type="button" className="drag-handle" draggable={!savingLayout}
+                  aria-label={'Reorder ' + w.title + ' with arrow keys'} title="Drag or use arrow keys to reorder"
+                  onKeyDown={e => {
+                    if (['ArrowUp', 'ArrowLeft', 'ArrowRight', 'ArrowDown'].includes(e.key)) {
+                      e.preventDefault();
+                      moveWidget(id, ['ArrowUp', 'ArrowLeft'].includes(e.key) ? -1 : 1);
+                    }
+                  }} onDragStart={(e) => { setDragId(id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', id); }} onDragEnd={() => { setDragId(null); setOverId(null); }}><Icon name="grid" size={13} /></button>
                 <h2>{w.title}</h2>{w.action}
               </div>
               {w.body}

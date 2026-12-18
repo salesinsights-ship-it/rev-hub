@@ -2,6 +2,7 @@
 // "Receive a webhook" wizard: 1 Setup, 2 Listen, 3 Map, 4 Rules, 5 Activate. The first save creates a draft with its
 // own address and secret; while it is a draft, requests sent to the address are only recorded, so the fields of a
 // real request can be mapped and tried before anything is written to the CRM.
+import { ColoredSelect } from '@/components/colored-select';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Icon } from '@/components/icons';
@@ -133,13 +134,13 @@ export function ReceiveWizard({ id: initialId }: { id?: string }) {
             </div>
             <div className="form-grid">
               <label className="field"><span>Expected HTTP method</span>
-                <select className="input" value={cfg.method} onChange={(e) => set({ method: e.target.value as InboundConfig['method'] })}><option>POST</option><option>PUT</option><option>PATCH</option></select>
+                <ColoredSelect className="input" value={cfg.method} onChange={(e) => set({ method: e.target.value as InboundConfig['method'] })}><option>POST</option><option>PUT</option><option>PATCH</option></ColoredSelect>
                 <span className="hint">Requests with any other method are refused (405).</span>
               </label>
               <label className="field"><span>Expected content type</span>
-                <select className="input" value={cfg.contentType} onChange={(e) => set({ contentType: e.target.value as InboundConfig['contentType'] })}>
+                <ColoredSelect className="input" value={cfg.contentType} onChange={(e) => set({ contentType: e.target.value as InboundConfig['contentType'] })}>
                   {(Object.keys(IN_CONTENT_LABEL) as InboundConfig['contentType'][]).map((k) => <option key={k} value={k}>{IN_CONTENT_LABEL[k]}</option>)}
-                </select>
+                </ColoredSelect>
                 <span className="hint">Other types are refused (415). Up to 1 MB.</span>
               </label>
             </div>
@@ -185,10 +186,10 @@ export function ReceiveWizard({ id: initialId }: { id?: string }) {
               <p className="muted small">If several contacts match, nothing is changed and the request is marked failed, so you can merge them and replay it. Where a contact first came from is never changed.</p>
             </fieldset>
             <label className="field"><span>Owner of new contacts</span>
-              <select className="input w-select" value={cfg.ownerId ?? ''} onChange={(e) => set({ ownerId: e.target.value || null })}>
+              <ColoredSelect className="input w-select" value={cfg.ownerId ?? ''} onChange={(e) => set({ ownerId: e.target.value || null })}>
                 <option value="">The admin who last saved this integration</option>
                 {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-              </select>
+              </ColoredSelect>
             </label>
           </div>
         )}
@@ -287,18 +288,18 @@ function MapStep({ cfg, set, last, targets, id, save }: { cfg: InboundConfig; se
     <div className="form">
       <div className="form-grid">
         <label className="field"><span>The contact's details are in</span>
-          <select className="input" value={cfg.recordPath} onChange={(e) => set({ recordPath: e.target.value })}>
+          <ColoredSelect className="input" value={cfg.recordPath} onChange={(e) => set({ recordPath: e.target.value })}>
             <option value="">The top level of the request</option>
             {objects.map((o) => <option key={o.path} value={o.path}>{o.path}</option>)}
             {cfg.recordPath && !objects.some((o) => o.path === cfg.recordPath) && <option value={cfg.recordPath}>{cfg.recordPath}</option>}
-          </select>
+          </ColoredSelect>
         </label>
         <label className="field"><span>Unique event ID (optional)</span>
-          <select className="input" value={cfg.eventIdPath} onChange={(e) => set({ eventIdPath: e.target.value })}>
+          <ColoredSelect className="input" value={cfg.eventIdPath} onChange={(e) => set({ eventIdPath: e.target.value })}>
             <option value="">None: use headers or the whole body</option>
             {fields.filter((f) => f.type === 'text' || f.type === 'number').map((f) => <option key={f.path} value={f.path}>{f.path}</option>)}
             {cfg.eventIdPath && !fields.some((f) => f.path === cfg.eventIdPath) && <option value={cfg.eventIdPath}>{cfg.eventIdPath}</option>}
-          </select>
+          </ColoredSelect>
           <span className="hint">Used to skip the same event if it is sent again.</span>
         </label>
       </div>
@@ -307,31 +308,31 @@ function MapStep({ cfg, set, last, targets, id, save }: { cfg: InboundConfig; se
         <div className="ci-map-head" aria-hidden><span>Contact field</span><span>Comes from</span><span>Change</span><span /></div>
         {rows.map((r, i) => (
           <div key={i} className="ci-map-row">
-            <select className="input" value={r.target} onChange={(e) => upd(i, { target: e.target.value })} aria-label="Contact field">
+            <ColoredSelect className="input" value={r.target} onChange={(e) => upd(i, { target: e.target.value })} aria-label="Contact field">
               <option value={r.target}>{label(r.target)}</option>
               {free.map((t) => <option key={t.name} value={t.name}>{t.label}</option>)}
-            </select>
+            </ColoredSelect>
             <div className="ci-map-value">
-              <select className="input" value={r.source !== undefined ? 'field' : 'fixed'} onChange={(e) => upd(i, e.target.value === 'field' ? { source: sources[0]?.rel ?? '', value: undefined } : { source: undefined, value: '' })} aria-label="Value type">
+              <ColoredSelect className="input" value={r.source !== undefined ? 'field' : 'fixed'} onChange={(e) => upd(i, e.target.value === 'field' ? { source: sources[0]?.rel ?? '', value: undefined } : { source: undefined, value: '' })} aria-label="Value type">
                 <option value="field">Request field</option><option value="fixed">Fixed value</option>
-              </select>
+              </ColoredSelect>
               {r.source !== undefined
                 ? (sources.length
-                  ? <select className="input" value={r.source} onChange={(e) => upd(i, { source: e.target.value })} aria-label="Request field">
+                  ? <ColoredSelect className="input" value={r.source} onChange={(e) => upd(i, { source: e.target.value })} aria-label="Request field">
                       {!sources.some((s) => s.rel === r.source) && <option value={r.source}>{r.source || 'Choose a field'}</option>}
                       {sources.map((s) => <option key={s.rel} value={s.rel}>{s.rel}{s.sample !== undefined && s.sample !== null ? ` (${String(s.sample).slice(0, 30)})` : ''}</option>)}
-                    </select>
+                    </ColoredSelect>
                   : <input className="input" value={r.source} onChange={(e) => upd(i, { source: e.target.value })} placeholder="email" aria-label="Request field" />)
                 : (targets.find((t) => t.name === r.target)?.values
-                  ? <select className="input" value={r.value ?? ''} onChange={(e) => upd(i, { value: e.target.value })} aria-label="Fixed value">
+                  ? <ColoredSelect className="input" value={r.value ?? ''} onChange={(e) => upd(i, { value: e.target.value })} aria-label="Fixed value">
                       <option value="">Choose</option>
                       {targets.find((t) => t.name === r.target)!.values!.map((v) => <option key={v}>{v}</option>)}
-                    </select>
+                    </ColoredSelect>
                   : <input className="input" value={r.value ?? ''} onChange={(e) => upd(i, { value: e.target.value })} placeholder="Value" aria-label="Fixed value" />)}
             </div>
-            <select className="input" value={r.transform ?? 'none'} onChange={(e) => upd(i, { transform: e.target.value as Transform })} aria-label="Change" disabled={r.source === undefined}>
+            <ColoredSelect className="input" value={r.transform ?? 'none'} onChange={(e) => upd(i, { transform: e.target.value as Transform })} aria-label="Change" disabled={r.source === undefined}>
               {(Object.keys(TRANSFORM_LABEL) as Transform[]).map((k) => <option key={k} value={k}>{TRANSFORM_LABEL[k]}</option>)}
-            </select>
+            </ColoredSelect>
             <IconButton icon="trash" size="sm" label={`Remove ${label(r.target)}`} onClick={() => set({ mappings: rows.filter((_, j) => j !== i) })} />
           </div>
         ))}

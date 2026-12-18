@@ -1,4 +1,5 @@
 'use client';
+import { hue } from '@/lib/hue';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, qs } from '@/lib/client';
@@ -111,7 +112,7 @@ export function CommandPalette({ onClose, isAdmin }: { onClose: () => void; isAd
             const head = h.group !== lastGroup ? <li key={`g-${h.group}`} className="palette-group" role="presentation">{h.group}</li> : null;
             lastGroup = h.group;
             return [head, (
-              <li key={h.id} id={`pi-${h.id}`} role="option" aria-selected={i === sel} className="palette-item" onMouseMove={() => setSel(i)} onClick={() => go(h)}>
+              <li key={h.id} id={`pi-${h.id}`} role="option" aria-selected={i === sel} className="palette-item" data-hue={hue(h.group)} onMouseMove={() => setSel(i)} onClick={() => go(h)}>
                 <Icon name={h.icon} /><span>{h.label}</span>{h.sub && <small>{h.sub}</small>}
               </li>
             )];

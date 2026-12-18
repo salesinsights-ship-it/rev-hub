@@ -1,4 +1,6 @@
 'use client';
+import { Monogram } from './identity';
+import { ColoredSelect } from '@/components/colored-select';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '@/lib/client';
@@ -230,7 +232,7 @@ export function InlineCell({
       if (cur && !opts.some((x) => x.value === cur)) opts = [{ value: cur, label: cur }, ...opts];
       return (
         <div className="inline-editor">
-          <select
+          <ColoredSelect
             ref={inputRef as React.RefObject<HTMLSelectElement>}
             className="input compact"
             disabled={saving}
@@ -242,7 +244,7 @@ export function InlineCell({
           >
             {!fieldDef.required && <option value="">—</option>}
             {opts.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
-          </select>
+          </ColoredSelect>
           {saving && <span className="spinner inline-spin" aria-hidden />}
           {err && <span className="error small">{err}</span>}
         </div>
@@ -280,10 +282,10 @@ export function InlineCell({
 
   const display = customField ? customCell(customField, rawValue) : cell(o, col!, row, refs);
   const content = isPrimary ? (
-    <Link className="row-title" href={`/records/${slug}/${row.id}`}>{display || 'Untitled'}</Link>
+    <Link className="row-title" href={`/records/${slug}/${row.id}`}>{['contacts', 'school-branches', 'school-groups', 'leads'].includes(slug) && <Monogram name={o.title(row)} />}{display || 'Untitled'}</Link>
   ) : col?.kind === 'status' || col?.kind === 'disposition' ? (
     display ? <Badge tone={toneFor(String(rawValue))}>{display}</Badge> : <span className="muted">—</span>
-  ) : col?.key === 'lifecycleStage' && display ? (
+  ) : (['lifecycleStage', 'stageId', 'originalSource', 'priority', 'emailDisposition'].includes(col?.key ?? '') || customField?.type === 'dropdown') && display ? (
     <Badge tone={toneFor(String(rawValue))}>{display}</Badge>
   ) : (
     display || <span className="muted">—</span>

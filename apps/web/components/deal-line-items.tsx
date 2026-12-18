@@ -1,4 +1,5 @@
 'use client';
+import { ColoredSelect } from '@/components/colored-select';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError } from '@/lib/client';
 import { money } from '@/lib/objects';
@@ -187,7 +188,7 @@ function LineItemDialog({
       <form className="form" onSubmit={submit}>
         <label className="field">
           <span>Product (optional)</span>
-          <select className="input" value={productId} onChange={(e) => {
+          <ColoredSelect className="input" value={productId} onChange={(e) => {
             const id = e.target.value;
             setProductId(id);
             if (!description && id) {
@@ -197,7 +198,7 @@ function LineItemDialog({
           }}>
             <option value="">Custom service / item</option>
             {lk?.products.map((pr) => <option key={pr.id} value={pr.id}>{pr.name}</option>)}
-          </select>
+          </ColoredSelect>
         </label>
         <label className="field">
           <span>Description<span className="req">*</span></span>
@@ -210,11 +211,11 @@ function LineItemDialog({
         <div className="form-grid">
           <label className="field">
             <span>Discount</span>
-            <select className="input" value={discountType} onChange={(e) => setDiscountType(e.target.value as 'none' | 'percent' | 'amount')}>
+            <ColoredSelect className="input" value={discountType} onChange={(e) => setDiscountType(e.target.value as 'none' | 'percent' | 'amount')}>
               <option value="none">No discount</option>
               <option value="percent">Percentage (%)</option>
               <option value="amount">Flat amount ({currency})</option>
-            </select>
+            </ColoredSelect>
           </label>
           {discountType !== 'none' && (
             <label className="field">

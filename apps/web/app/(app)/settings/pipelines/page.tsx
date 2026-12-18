@@ -1,4 +1,5 @@
 'use client';
+import { ColoredSelect } from '@/components/colored-select';
 import { useEffect, useState } from 'react';
 import { isAdminRole, resetLookups, useMe, type Pipeline } from '@/components/lookups';
 import { Icon } from '@/components/icons';
@@ -80,7 +81,7 @@ export default function PipelinesSettings() {
       <Card title="New pipeline">
         <form className="toolbar" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); const form = e.currentTarget; run(() => api('POST', '/pipelines', { name: f.get('name'), productId: f.get('productId') }), 'Pipeline created with the starter stages.').then(() => form.reset()); }}>
           <input className="input grow" name="name" placeholder="Pipeline name" required aria-label="Pipeline name" />
-          <select className="input w-auto" name="productId" required aria-label="Product"><option value="">Product…</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+          <ColoredSelect className="input w-auto" name="productId" required aria-label="Product"><option value="">Product…</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</ColoredSelect>
           <Button icon="plus">Create with starter stages</Button>
         </form>
       </Card>

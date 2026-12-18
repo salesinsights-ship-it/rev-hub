@@ -1,3 +1,4 @@
+import { Mark } from '@/components/identity';
 import { PasswordSignIn } from './password-sign-in';
 import { SignInButton } from './sign-in-button';
 
@@ -17,7 +18,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
   return (
     <main className="signin">
       <section className="signin-hero" aria-hidden>
-        <div className="brand"><img className="brand-mark" src="/icon.png" alt="" width={36} height={36} /><span className="brand-name"><b>Rev Hub</b><small>by <em>Suraasa</em></small></span></div>
+        <div className="brand"><Mark /><span className="brand-name"><b>Rev Hub</b><small>by <em>Suraasa</em></small></span></div>
         <div>
           <h2>Every school, teacher and deal in <span>one place</span>.</h2>
           <p>The revenue workspace for Suraasa&apos;s sales team: leads, follow-ups, pipeline and reports.</p>
@@ -44,7 +45,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
       </section>
       <div className="signin-panel">
         <div className="card signin-card">
-          <div className="brand mobile-brand"><img className="brand-mark" src="/icon.png" alt="" width={28} height={28} /><span className="brand-name"><b>Rev Hub</b><small>by <em>Suraasa</em></small></span></div>
+          <div className="brand mobile-brand"><Mark /><span className="brand-name"><b>Rev Hub</b><small>by <em>Suraasa</em></small></span></div>
           <div className="stack-sm">
             <h1>Sign in</h1>
             <p className="muted">Use your CRM sign-in details. Only people a CRM admin has added can get in.</p>

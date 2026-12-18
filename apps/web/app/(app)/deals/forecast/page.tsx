@@ -1,4 +1,5 @@
 'use client';
+import { ColoredSelect } from '@/components/colored-select';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AdvancedFilterBuilder, FilterSummaryChips, QuickFilterStrip, countFilterConditions, encodeAdvancedFilter,
@@ -71,18 +72,18 @@ export default function DealForecastPage() {
               <button type="button" aria-pressed={period === 'month'} onClick={() => setPeriod('month')}>Monthly</button>
               <button type="button" aria-pressed={period === 'quarter'} onClick={() => setPeriod('quarter')}>Quarterly</button>
             </div>
-            <select className="input" aria-label="Filter by product" value={productId} onChange={(e) => setProductId(e.target.value)}>
+            <ColoredSelect className="input" aria-label="Filter by product" value={productId} onChange={(e) => setProductId(e.target.value)}>
               <option value="">All products</option>
               {lk?.products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-            <select className="input" aria-label="Filter by pipeline" value={pipelineId} onChange={(e) => setPipelineId(e.target.value)}>
+            </ColoredSelect>
+            <ColoredSelect className="input" aria-label="Filter by pipeline" value={pipelineId} onChange={(e) => setPipelineId(e.target.value)}>
               <option value="">All pipelines</option>
               {lk?.pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
-            <select className="input" aria-label="Filter by owner" value={ownerId} onChange={(e) => setOwnerId(e.target.value)}>
+            </ColoredSelect>
+            <ColoredSelect className="input" aria-label="Filter by owner" value={ownerId} onChange={(e) => setOwnerId(e.target.value)}>
               <option value="">All owners</option>
               {lk?.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-            </select>
+            </ColoredSelect>
             {filterFields && <AdvancedFilterBuilder title="Filter forecast deals" fields={filterFields} value={advFilter} onApply={setAdvFilter} />}
             <ButtonLink href="/deals/board" icon="board">Board</ButtonLink>
             <ButtonLink href="/records/deals" icon="table">Table</ButtonLink>

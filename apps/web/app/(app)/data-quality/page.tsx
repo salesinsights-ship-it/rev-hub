@@ -1,4 +1,5 @@
 'use client';
+import { ColoredSelect } from '@/components/colored-select';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { LINKEDIN_STATUS, WHATSAPP_STATUS, CALL_OUTCOME } from '@/components/activities';
@@ -90,8 +91,8 @@ function Overview() {
         <div className="filter-bar">
           <label className="inline-field">From<input className="input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From date" /></label>
           <label className="inline-field">To<input className="input" type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To date" /></label>
-          <select className="input" aria-label="Owner" value={ownerId} onChange={(e) => setOwnerId(e.target.value)}><option value="">Every owner</option>{lk?.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
-          <select className="input" aria-label="Channel" value={channel} onChange={(e) => setChannel(e.target.value)}><option value="">Every channel</option><option value="call">Calls</option><option value="email">Email</option><option value="whatsapp">WhatsApp</option><option value="linkedin">LinkedIn</option></select>
+          <ColoredSelect className="input" aria-label="Owner" value={ownerId} onChange={(e) => setOwnerId(e.target.value)}><option value="">Every owner</option>{lk?.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</ColoredSelect>
+          <ColoredSelect className="input" aria-label="Channel" value={channel} onChange={(e) => setChannel(e.target.value)}><option value="">Every channel</option><option value="call">Calls</option><option value="email">Email</option><option value="whatsapp">WhatsApp</option><option value="linkedin">LinkedIn</option></ColoredSelect>
           <span className="topbar-spacer" />
           <Button size="sm" icon="download" onClick={exportCsv} disabled={!s}>Export CSV</Button>
         </div>

@@ -1,4 +1,5 @@
 'use client';
+import { ColoredSelect } from '@/components/colored-select';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { isAdminRole, useMe } from '@/components/lookups';
@@ -362,18 +363,18 @@ export default function HygienePage() {
                 placeholder="Search health checks…"
                 aria-label="Search health checks"
               />
-              <select className="input" aria-label="Filter by severity" value={checkSeverity} onChange={(e) => setCheckSeverity(e.target.value as 'all' | HygieneCheck['severity'])}>
+              <ColoredSelect className="input" aria-label="Filter by severity" value={checkSeverity} onChange={(e) => setCheckSeverity(e.target.value as 'all' | HygieneCheck['severity'])}>
                 <option value="all">All severities</option>
                 <option value="critical">Critical</option>
                 <option value="high">High</option>
                 <option value="warning">Warning</option>
                 <option value="ok">Passing</option>
-              </select>
-              <select className="input" aria-label="Filter by resolution status" value={checkResolution} onChange={(e) => setCheckResolution(e.target.value as 'all' | 'unresolved' | 'passing')}>
+              </ColoredSelect>
+              <ColoredSelect className="input" aria-label="Filter by resolution status" value={checkResolution} onChange={(e) => setCheckResolution(e.target.value as 'all' | 'unresolved' | 'passing')}>
                 <option value="all">All statuses</option>
                 <option value="unresolved">Unresolved / Flagged</option>
                 <option value="passing">Passing</option>
-              </select>
+              </ColoredSelect>
               <button
                 type="button"
                 className="af-quick-pill"
@@ -479,25 +480,25 @@ export default function HygienePage() {
                 placeholder="Search operational failures…"
                 aria-label="Search operational failures"
               />
-              <select className="input" aria-label="Filter log source" value={logSource} onChange={(e) => setLogSource(e.target.value as 'all' | HygieneLogEntry['source'])}>
+              <ColoredSelect className="input" aria-label="Filter log source" value={logSource} onChange={(e) => setLogSource(e.target.value as 'all' | HygieneLogEntry['source'])}>
                 <option value="all">All sources</option>
                 <option value="integration">Integrations</option>
                 <option value="automation">Automation</option>
                 <option value="email">Email sending</option>
                 <option value="import">Imports</option>
                 <option value="auth">Sign-in failures</option>
-              </select>
-              <select className="input" aria-label="Filter log severity" value={logSeverity} onChange={(e) => setLogSeverity(e.target.value as 'all' | HygieneLogEntry['severity'])}>
+              </ColoredSelect>
+              <ColoredSelect className="input" aria-label="Filter log severity" value={logSeverity} onChange={(e) => setLogSeverity(e.target.value as 'all' | HygieneLogEntry['severity'])}>
                 <option value="all">All severities</option>
                 <option value="danger">Error</option>
                 <option value="warning">Warning</option>
-              </select>
-              <select className="input" aria-label="Filter detection date" value={logWindowDays} onChange={(e) => setLogWindowDays(e.target.value)}>
+              </ColoredSelect>
+              <ColoredSelect className="input" aria-label="Filter detection date" value={logWindowDays} onChange={(e) => setLogWindowDays(e.target.value)}>
                 <option value="all">Any detection time</option>
                 <option value="1">Last 24 hours</option>
                 <option value="7">Last 7 days</option>
                 <option value="30">Last 30 days</option>
-              </select>
+              </ColoredSelect>
               {(logQuery || logSource !== 'all' || logSeverity !== 'all' || logWindowDays !== 'all') && (
                 <button type="button" className="link-btn small" onClick={() => { setLogQuery(''); setLogSource('all'); setLogSeverity('all'); setLogWindowDays('all'); }}>
                   Reset

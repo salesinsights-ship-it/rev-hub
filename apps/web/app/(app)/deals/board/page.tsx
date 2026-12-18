@@ -1,4 +1,7 @@
 'use client';
+import { ColoredSelect } from '@/components/colored-select';
+import { hue } from '@/lib/hue';
+import { Monogram } from '@/components/identity';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
@@ -59,7 +62,8 @@ export default function DealBoard() {
     try {
       await api('PATCH', `/records/deals/${card.id}`, { stageId: to.id, ...extra });
       setPending(null);
-      toast(`“${card.name}” moved to ${to.name}.`, 'success');
+      if (to.state === 'won') setWon(card.id + Date.now());
+      toast(to.state === 'won' ? 'Deal won! ' + card.name : `“${card.name}” moved to ${to.name}.`, 'success');
       await load();
     } catch (e) {
       if (before) setBoard(before);
@@ -71,6 +75,7 @@ export default function DealBoard() {
     }
   }
 
+  const [won, setWon] = useState('');
   const users = Object.fromEntries((lk?.users ?? []).map((u) => [u.id, u.name]));
   const openTotal = board?.stages.filter((s) => s.state === 'open').reduce((a, s) => a + Number(s.total || 0), 0) ?? 0;
   const openCount = board?.stages.filter((s) => s.state === 'open').reduce((a, s) => a + s.count, 0) ?? 0;
@@ -79,9 +84,9 @@ export default function DealBoard() {
       <PageHeader title="Deals"
         description={board ? `${openCount} open deal${openCount === 1 ? '' : 's'} worth ${money(openTotal)} in ${board.pipeline.name}.${board.canEdit ? ' Drag a card, or pick a stage on it, to move it.' : ' Your role can look at deals but not move them.'}` : undefined}
         actions={<>
-          <select className="input" aria-label="Pipeline" value={pipelineId} onChange={(e) => setPipelineId(e.target.value)}>
+          <ColoredSelect className="input" aria-label="Pipeline" value={pipelineId} onChange={(e) => setPipelineId(e.target.value)}>
             {lk?.pipelines.map((p) => <option key={p.id} value={p.id}>{p.name} pipeline</option>)}
-          </select>
+          </ColoredSelect>
           <div className="segmented" role="group" aria-label="Whose deals">
             <button type="button" aria-pressed={ownerId === ''} onClick={() => setOwnerId('')}>Everyone</button>
             <button type="button" aria-pressed={!!me && ownerId === me.id} onClick={() => me && setOwnerId(me.id)}>Mine</button>
@@ -91,6 +96,9 @@ export default function DealBoard() {
           <ButtonLink href="/deals/forecast" icon="deal">Forecast</ButtonLink>
           {board?.canEdit && <ButtonLink href="/records/deals?new=1" variant="primary" icon="plus">New deal</ButtonLink>}
         </>} />
+      {won && <div className="won-burst" aria-hidden key={won} onAnimationEnd={() => setWon('')}>
+        {Array.from({ length: 16 }, (_, i) => <i key={i} style={{ transform: 'rotate(' + (i * 22.5) + 'deg)' }} />)}
+      </div>}
       <div className="card card-flush" style={{ marginBottom: 12 }}>
         <QuickFilterStrip moduleKey="deal" value={advFilter} onChange={setAdvFilter} />
         {filterFields && <FilterSummaryChips fields={filterFields} value={advFilter} onChange={setAdvFilter} />}
@@ -106,12 +114,13 @@ export default function DealBoard() {
       {board && board.stages.some((s) => s.count > 0) && (
         <div className="board" aria-label={`${board.pipeline.name} pipeline`}>
           {board.stages.map((s) => (
-            <section key={s.id} className={`lane ${s.state}${over === s.id ? ' drop' : ''}${dragging ? ' armed' : ''}`} aria-label={`${s.name}, ${s.count} deals`}
+            <section key={s.id} data-hue={hue(s.state === 'open' ? s.name : s.state)} className={`lane ${s.state}${over === s.id ? ' drop' : ''}${dragging ? ' armed' : ''}`} aria-label={`${s.name}, ${s.count} deals`}
               onDragOver={(e) => { if (dragging && board.canEdit) { e.preventDefault(); setOver(s.id); } }}
               onDragLeave={() => setOver((o) => (o === s.id ? '' : o))}
               onDrop={(e) => { e.preventDefault(); setOver(''); if (dragging && s.deals.every((d) => d.id !== dragging.id)) move(dragging, s); setDragging(null); }}>
               <header>
                 <span className="lane-name">{s.name}<span className="lane-count">{s.count}</span></span>
+                <span className="probability" aria-hidden><i style={{ width: s.probability + '%' }} /></span>
                 <span className="lane-sum">{money(s.total) || '₹0'} · {s.probability}%</span>
               </header>
               {over === s.id && dragging && s.deals.every((d) => d.id !== dragging.id) && <div className="drop-slot" aria-hidden>Drop to move here</div>}
@@ -121,12 +130,12 @@ export default function DealBoard() {
                   onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', d.id); setDragging(d); }} onDragEnd={() => { setDragging(null); setOver(''); }}>
                   <Link href={`/records/deals/${d.id}`}>{d.name}</Link>
                   <span className="amount">{d.amount !== null ? money(d.amount, d.currency) : <span className="muted">No amount</span>}</span>
-                  <span className="meta"><span>{d.ownerId ? users[d.ownerId] ?? '' : 'No owner'}</span><span>{d.daysInStage}d in stage</span></span>
+                  <span className="meta"><span>{d.ownerId && users[d.ownerId] && <Monogram name={users[d.ownerId]!} />}{d.ownerId ? users[d.ownerId] ?? '' : 'No owner'}</span><span>{d.daysInStage}d in stage</span></span>
                   {d.closeDate && <span className="meta"><span>Close {when(d.closeDate)}</span></span>}
                   {board.canEdit && (
-                    <select className="input compact" aria-label={`Move ${d.name} to stage`} value={s.id} onChange={(e) => { const to = board.stages.find((x) => x.id === e.target.value); if (to) move(d, to); }}>
+                    <ColoredSelect className="input compact" aria-label={`Move ${d.name} to stage`} value={s.id} onChange={(e) => { const to = board.stages.find((x) => x.id === e.target.value); if (to) move(d, to); }}>
                       {board.stages.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-                    </select>
+                    </ColoredSelect>
                   )}
                 </article>
               ))}

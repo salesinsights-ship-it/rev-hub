@@ -1,6 +1,7 @@
 'use client';
 // Notes, calls and meetings logged on a record: the "Log activity" form and one entry in the record's timeline.
 // Times are entered and shown in India time, like tasks.
+import { ColoredSelect } from '@/components/colored-select';
 import { useState, type FormEvent } from 'react';
 import { api } from '@/lib/client';
 import { when } from '@/lib/objects';
@@ -77,13 +78,13 @@ function Fields({ type, initial, autoFocus }: { type: LoggableType; initial?: Ac
     return (
       <>
         <div className="toolbar">
-          <select className="input compact" name="outcome" required aria-label={`${ACTIVITY_LABEL[type]} status`} defaultValue={initial?.outcome ?? ''} autoFocus={autoFocus}>
+          <ColoredSelect className="input compact" name="outcome" required aria-label={`${ACTIVITY_LABEL[type]} status`} defaultValue={initial?.outcome ?? ''} autoFocus={autoFocus}>
             <option value="" disabled>Status</option>
             {Object.entries(list).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-          <select className="input compact" name="direction" aria-label="Direction" defaultValue={initial?.direction ?? 'outbound'}>
+          </ColoredSelect>
+          <ColoredSelect className="input compact" name="direction" aria-label="Direction" defaultValue={initial?.direction ?? 'outbound'}>
             <option value="outbound">We sent it</option><option value="inbound">They sent it</option>
-          </select>
+          </ColoredSelect>
           {time}
         </div>
         <textarea className="input" name="body" maxLength={20000} rows={2} aria-label={type === 'whatsapp' ? 'Message' : 'Message or note'} placeholder={type === 'whatsapp' ? 'The message, or what they replied (optional)' : 'Connection note, message or reply (optional)'} defaultValue={initial?.body ?? ''} />
@@ -93,13 +94,13 @@ function Fields({ type, initial, autoFocus }: { type: LoggableType; initial?: Ac
   if (type === 'call') return (
     <>
       <div className="toolbar">
-        <select className="input compact" name="outcome" required aria-label="How the call went" defaultValue={initial?.outcome ?? ''} autoFocus={autoFocus}>
+        <ColoredSelect className="input compact" name="outcome" required aria-label="How the call went" defaultValue={initial?.outcome ?? ''} autoFocus={autoFocus}>
           <option value="" disabled>How did it go?</option>
           {Object.entries(CALL_OUTCOME).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-        </select>
-        <select className="input compact" name="direction" aria-label="Direction" defaultValue={initial?.direction ?? 'outbound'}>
+        </ColoredSelect>
+        <ColoredSelect className="input compact" name="direction" aria-label="Direction" defaultValue={initial?.direction ?? 'outbound'}>
           <option value="outbound">Outgoing</option><option value="inbound">Incoming</option>
-        </select>
+        </ColoredSelect>
         {duration}
         {time}
       </div>

@@ -1,4 +1,5 @@
 'use client';
+import { ColoredSelect } from '@/components/colored-select';
 import { useEffect, useMemo, useState } from 'react';
 import { useLookups, useMe } from '@/components/lookups';
 import { RefPicker } from '@/components/ref-picker';
@@ -396,10 +397,10 @@ function ConditionValueInput({
       );
     }
     return (
-      <select className="input compact" aria-label={`${field.label} value`} value={String(cond.value ?? '')} onChange={(e) => onChange({ value: e.target.value })}>
+      <ColoredSelect className="input compact" aria-label={`${field.label} value`} value={String(cond.value ?? '')} onChange={(e) => onChange({ value: e.target.value })}>
         <option value="">Choose…</option>
         {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-      </select>
+      </ColoredSelect>
     );
   }
 
@@ -503,7 +504,7 @@ function GroupEditor({
               const f = byName.get(item.field) ?? fields[0];
               return (
                 <div className="af-cond-row">
-                  <select
+                  <ColoredSelect
                     className="input compact"
                     aria-label="Filter field"
                     value={f?.name ?? item.field}
@@ -535,9 +536,9 @@ function GroupEditor({
                         {groups.custom.map((x) => <option key={x.name} value={x.name}>{x.label}</option>)}
                       </optgroup>
                     )}
-                  </select>
+                  </ColoredSelect>
 
-                  <select
+                  <ColoredSelect
                     className="input compact"
                     aria-label="Filter operator"
                     value={item.op}
@@ -555,7 +556,7 @@ function GroupEditor({
                     {(f?.operators ?? [item.op]).map((op) => (
                       <option key={op} value={op}>{OP_LABELS[op] ?? op}</option>
                     ))}
-                  </select>
+                  </ColoredSelect>
 
                   {f && (
                     <ConditionValueInput

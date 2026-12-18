@@ -1,4 +1,5 @@
 'use client';
+import { ColoredSelect } from '@/components/colored-select';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Badge, Button, Dialog, EmptyState, Skeleton, useFeedback } from '@/components/ui';
@@ -151,10 +152,10 @@ export function ExecutionHistory({ integrationId, names, refreshKey = 0, onChang
   return (
     <div className="stack-sm">
       <div className="toolbar">
-        <select className="input compact" value={f.status} onChange={(e) => set({ status: e.target.value })} aria-label="Status">
+        <ColoredSelect className="input compact" value={f.status} onChange={(e) => set({ status: e.target.value })} aria-label="Status">
           <option value="">All statuses</option>
           {Object.entries(EXEC_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-        </select>
+        </ColoredSelect>
         <label className="ci-date"><span className="muted small">From</span><input className="input compact" type="date" value={f.from} onChange={(e) => set({ from: e.target.value })} /></label>
         <label className="ci-date"><span className="muted small">To</span><input className="input compact" type="date" value={f.to} onChange={(e) => set({ to: e.target.value })} /></label>
         <input className="input grow" type="search" value={f.q} onChange={(e) => set({ q: e.target.value })} placeholder="Event (contact.created) or execution ID" aria-label="Search by event or execution ID" />

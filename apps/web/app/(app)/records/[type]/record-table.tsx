@@ -1,4 +1,6 @@
 'use client';
+import { hue } from '@/lib/hue';
+import { ColoredSelect } from '@/components/colored-select';
 import type React from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -45,6 +47,10 @@ export function RecordTable({ slug }: { slug: string }) {
   const lk = useLookups();
   const fields = useFields(slug);
   const filterFields = useFilterFields(slug);
+  const [dense, setDense] = useState(false);
+  useEffect(() => {
+    try { setDense(localStorage.getItem('rev.dense') === 'true'); } catch { /* private browsing */ }
+  }, []);
   const [page, setPage] = useState<Page | null>(null);
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
@@ -355,18 +361,18 @@ export function RecordTable({ slug }: { slug: string }) {
               }}
             />
           )}
-          <select className="input" aria-label="Owner" value={params.ownerId} onChange={(e) => go({ ownerId: e.target.value })}>
+          <ColoredSelect className="input" aria-label="Owner" value={params.ownerId} onChange={(e) => go({ ownerId: e.target.value })}>
             <option value="">Any owner</option>
             {me && <option value={me.id}>Me</option>}
             {lk?.users.filter((u) => u.id !== me?.id).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
             <option value="none">No owner</option>
-          </select>
+          </ColoredSelect>
           {fields && o.filters.filter((f) => f !== 'ownerId').map((f) => {
             const def = fields?.find((x) => x.name === f);
-            if (f === 'pipelineId') return <select key={f} className="input" aria-label="Pipeline" value={params.pipelineId} onChange={(e) => go({ pipelineId: e.target.value })}><option value="">Any pipeline</option>{lk?.pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>;
-            if (f === 'productId') return <select key={f} className="input" aria-label="Product" value={params.productId} onChange={(e) => go({ productId: e.target.value })}><option value="">Any product</option>{lk?.products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>;
+            if (f === 'pipelineId') return <ColoredSelect key={f} className="input" aria-label="Pipeline" value={params.pipelineId} onChange={(e) => go({ pipelineId: e.target.value })}><option value="">Any pipeline</option>{lk?.pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</ColoredSelect>;
+            if (f === 'productId') return <ColoredSelect key={f} className="input" aria-label="Product" value={params.productId} onChange={(e) => go({ productId: e.target.value })}><option value="">Any product</option>{lk?.products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</ColoredSelect>;
             const choiceList = def?.values ?? def?.suggestions;
-            if (choiceList?.length) return <select key={f} className="input" aria-label={def?.label ?? f} value={params[f]} onChange={(e) => go({ [f]: e.target.value })}><option value="">Any {(def?.label ?? f).toLowerCase()}</option>{choiceList.map((x) => <option key={x} value={x}>{LEAD_STATUS[x] ?? x}</option>)}</select>;
+            if (choiceList?.length) return <ColoredSelect key={f} className="input" aria-label={def?.label ?? f} value={params[f]} onChange={(e) => go({ [f]: e.target.value })}><option value="">Any {(def?.label ?? f).toLowerCase()}</option>{choiceList.map((x) => <option key={x} value={x}>{LEAD_STATUS[x] ?? x}</option>)}</ColoredSelect>;
             return <input key={`${f}:${params[f]}`} className="input" aria-label={def?.label ?? f} placeholder={def?.label ?? f} defaultValue={params[f]} onBlur={(e) => go({ [f]: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter') go({ [f]: e.currentTarget.value }); }} />;
           })}
           {fields && <CustomFilters fields={fields} values={params} onChange={(k, v) => go({ [k]: v })} />}
@@ -391,6 +397,10 @@ export function RecordTable({ slug }: { slug: string }) {
               onFieldAdded={(name) => setCols([...visibleColKeys, name])}
             />
           )}
+          {view === 'table' && <button type="button" className="btn btn-sm density-control" aria-pressed={dense} onClick={() => {
+            setDense(!dense);
+            try { localStorage.setItem('rev.dense', String(!dense)); } catch { /* private browsing */ }
+          }}><Icon name="table" size={14} /> Compact</button>}
           {!binView && <div className="segmented view-switch" role="group" aria-label="Show as">
             {views.map((v) => <button key={v} type="button" aria-pressed={view === v} onClick={() => chooseView(v)} title={`Show as ${VIEW_LABEL[v].toLowerCase()}`}><Icon name={VIEW_ICON[v]} size={14} /><span>{VIEW_LABEL[v]}</span></button>)}
           </div>}
@@ -431,7 +441,7 @@ export function RecordTable({ slug }: { slug: string }) {
               const rows = page?.rows.filter((r) => r.status === status) ?? [];
               const dropOk = !!leadDrag && leadDrag.status !== status && status !== 'disqualified';
               return (
-                <section key={status} className={`lane${leadOver === status && dropOk ? ' drop' : ''}${leadDrag ? ' armed' : ''}${leadDrag && status === 'disqualified' ? ' no-drop' : ''}`} aria-label={label}
+                <section key={status} data-hue={hue(label)} className={`lane${leadOver === status && dropOk ? ' drop' : ''}${leadDrag ? ' armed' : ''}${leadDrag && status === 'disqualified' ? ' no-drop' : ''}`} aria-label={label}
                   onDragOver={(e) => { if (dropOk) { e.preventDefault(); setLeadOver(status); } }}
                   onDragLeave={() => setLeadOver((o) => (o === status ? '' : o))}
                   onDrop={(e) => { e.preventDefault(); if (leadDrag && dropOk) moveLead(leadDrag, status, label); setLeadDrag(null); setLeadOver(''); }}>
@@ -455,7 +465,7 @@ export function RecordTable({ slug }: { slug: string }) {
             })}
           </div>
         ) : (
-          <div className="table-wrap" tabIndex={0} aria-label={`${o.plural} table, scroll horizontally to see all columns`}>
+          <div className="table-wrap records-grid" data-dense={dense} tabIndex={0} aria-label={`${o.plural} table, scroll horizontally to see all columns`}>
             <table>
               <thead>
                 <tr>
@@ -549,9 +559,9 @@ export function RecordTable({ slug }: { slug: string }) {
           <div className="table-foot">
             <span>{from.toLocaleString('en-IN')}–{to.toLocaleString('en-IN')} of {page.total.toLocaleString('en-IN')}</span>
             <div className="pager">
-              <select className="input compact" aria-label="Rows per page" value={params.limit} onChange={(e) => go({ limit: e.target.value })}>
+              <ColoredSelect className="input compact" aria-label="Rows per page" value={params.limit} onChange={(e) => go({ limit: e.target.value })}>
                 {['50', '100', '200'].map((n) => <option key={n} value={n}>{n} per page</option>)}
-              </select>
+              </ColoredSelect>
               <Button size="sm" icon="chevronLeft" disabled={page.offset === 0} onClick={() => go({ offset: String(Math.max(0, page.offset - page.limit)) })}>Previous</Button>
               <Button size="sm" disabled={to >= page.total} onClick={() => go({ offset: String(page.offset + page.limit) })}>Next<Icon name="chevronRight" /></Button>
             </div>

@@ -1,5 +1,7 @@
 'use client';
 // Screen pieces for custom fields: form inputs, Manage Columns (show/hide/reorder + quick Add Column), and custom filters.
+import { hue } from '@/lib/hue';
+import { ColoredSelect } from '@/components/colored-select';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '@/lib/client';
 import { CUSTOM_TYPES, customDisplay } from '@/lib/custom';
@@ -25,7 +27,7 @@ export function CustomInput({ id, field: f, value, onChange }: { id: string; fie
         {(f.values ?? []).map((o) => {
           const on = list.includes(o);
           return (
-            <label key={o} className={`cf-chip${on ? ' on' : ''}`}>
+            <label key={o} data-hue={hue(o)} className={`cf-chip${on ? ' on' : ''}`}>
               <input type="checkbox" checked={on} onChange={() => onChange(on ? list.filter((x) => x !== o) : [...list, o])} />
               {o}
             </label>
@@ -36,11 +38,11 @@ export function CustomInput({ id, field: f, value, onChange }: { id: string; fie
   }
   if (f.type === 'dropdown') {
     return (
-      <select id={id} className="input" value={String(value ?? '')} required={f.required} onChange={(e) => onChange(e.target.value || null)}>
+      <ColoredSelect id={id} className="input" value={String(value ?? '')} required={f.required} onChange={(e) => onChange(e.target.value || null)}>
         <option value="">{f.required ? 'Choose…' : '—'}</option>
         {(f.values ?? []).map((o) => <option key={o} value={o}>{o}</option>)}
         {typeof value === 'string' && value && !(f.values ?? []).includes(value) && <option value={value}>{value} (no longer a choice)</option>}
-      </select>
+      </ColoredSelect>
     );
   }
   if (f.type === 'textarea') {
@@ -261,9 +263,9 @@ export function CustomFilters({ fields, values, onChange }: { fields: Field[]; v
         const label = `${f.label} filter`;
         let control;
         if (f.type === 'dropdown' || f.type === 'multi_select') {
-          control = <select className="input" aria-label={label} value={v} onChange={(e) => set(e.target.value)}><option value="">Any {f.label.toLowerCase()}</option>{(f.values ?? []).map((o) => <option key={o} value={o}>{o}</option>)}<option value="none">No value</option></select>;
+          control = <ColoredSelect className="input" aria-label={label} value={v} onChange={(e) => set(e.target.value)}><option value="">Any {f.label.toLowerCase()}</option>{(f.values ?? []).map((o) => <option key={o} value={o}>{o}</option>)}<option value="none">No value</option></ColoredSelect>;
         } else if (f.type === 'checkbox') {
-          control = <select className="input" aria-label={label} value={v} onChange={(e) => set(e.target.value)}><option value="">{f.label}: any</option><option value="true">{f.label}: yes</option><option value="false">{f.label}: no</option></select>;
+          control = <ColoredSelect className="input" aria-label={label} value={v} onChange={(e) => set(e.target.value)}><option value="">{f.label}: any</option><option value="true">{f.label}: yes</option><option value="false">{f.label}: no</option></ColoredSelect>;
         } else {
           control = <input key={`${f.name}:${v}`} className="input" aria-label={label} placeholder={f.label} type={f.type === 'date' ? 'date' : f.type === 'number' ? 'number' : 'text'} defaultValue={v}
             onBlur={(e) => { if (e.target.value !== v) set(e.target.value); }} onKeyDown={(e) => { if (e.key === 'Enter') set(e.currentTarget.value); }} />;
@@ -276,10 +278,10 @@ export function CustomFilters({ fields, values, onChange }: { fields: Field[]; v
         );
       })}
       {available.length > 0 && (
-        <select className="input w-auto" aria-label="Add a filter on a custom field" value="" onChange={(e) => { if (e.target.value) setAdded((a) => [...a, e.target.value]); }}>
+        <ColoredSelect className="input w-auto" aria-label="Add a filter on a custom field" value="" onChange={(e) => { if (e.target.value) setAdded((a) => [...a, e.target.value]); }}>
           <option value="">+ Filter</option>
           {available.map((f) => <option key={f.name} value={f.name}>{f.label}</option>)}
-        </select>
+        </ColoredSelect>
       )}
     </>
   );

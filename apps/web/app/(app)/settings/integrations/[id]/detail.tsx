@@ -1,4 +1,5 @@
 'use client';
+import { ColoredSelect } from '@/components/colored-select';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -160,9 +161,9 @@ function TestDialog({ x, onClose, onDone }: { x: Integration; onClose: () => voi
     <Dialog wide title="Send a test" onClose={onClose} description="Sends one real request now with the saved settings, using the most recent matching record (or clearly labelled test values if there is none).">
       <div className="stack">
         <div className="row">
-          <select className="input compact" value={event} onChange={(e) => setEvent(e.target.value)} aria-label="Event to test">
+          <ColoredSelect className="input compact" value={event} onChange={(e) => setEvent(e.target.value)} aria-label="Event to test">
             {(x.config.events ?? []).map((e) => <option key={e} value={e}>{e}</option>)}
-          </select>
+          </ColoredSelect>
           <Button variant="primary" loading={busy} disabled={busy || !event} onClick={send}>Send test request</Button>
         </div>
         {error && <Alert>{error}</Alert>}

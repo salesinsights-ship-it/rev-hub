@@ -1,6 +1,7 @@
 'use client';
 // Shared building blocks for every screen: buttons, badges, page headers, dialogs, toasts,
 // confirmations, empty and loading states. Styles live in app/globals.css under "Components".
+import { hue } from '@/lib/hue';
 import Link from 'next/link';
 import {
   createContext, useCallback, useContext, useEffect, useId, useRef, useState,
@@ -35,7 +36,7 @@ export function IconButton({ icon, label, size = 'md', ...rest }: ButtonHTMLAttr
 
 export type Tone = 'neutral' | 'info' | 'success' | 'warning' | 'danger' | 'brand';
 export function Badge({ tone = 'neutral', children }: { tone?: Tone; children: ReactNode }) {
-  return <span className={`badge badge-${tone}`}>{children}</span>;
+  return <span data-hue={typeof children === 'string' && (tone === 'neutral' || tone === 'brand' || /^(New|Qualified|Verified|High|Medium|Low|Connected|Attempting|In progress|Interested|Open)$/i.test(children)) ? hue(children) : undefined} className={`badge badge-${tone}`}>{children}</span>;
 }
 
 /** Colour for a lead status, contact disposition, or deal stage state. */
@@ -115,13 +116,18 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), selec
 export function Dialog({ title, description, onClose, children, side, wide }: { title: string; description?: ReactNode; onClose: () => void; children: ReactNode; side?: boolean; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  const dismiss = () => {
+    if (ref.current?.querySelector('form.record-entry[aria-busy=true]')) return;
+    if (!ref.current?.querySelector('[data-record-dirty=true]') || window.confirm('Discard your unsaved changes?')) onClose();
+  };
+  closeRef.current = dismiss;
   const titleId = useId();
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     const el = ref.current!;
     (el.querySelector<HTMLElement>('[autofocus], input:not([type=hidden]), select, textarea') ?? el.querySelector<HTMLElement>(FOCUSABLE) ?? el).focus();
     const onKey = (e: KeyboardEvent) => {
+      if ((e.target as Element).closest('.choice-menu, .picker:has([aria-expanded="true"])')) return;
       if (e.key === 'Escape') { e.stopPropagation(); closeRef.current(); }
       if (e.key !== 'Tab') return;
       const items = [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null);
@@ -135,11 +141,11 @@ export function Dialog({ title, description, onClose, children, side, wide }: { 
     return () => { el.removeEventListener('keydown', onKey); document.body.classList.remove('no-scroll'); before?.focus?.(); };
   }, []);
   return (
-    <div className={cls('overlay', side && 'overlay-side')} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <div className={cls('overlay', side && 'overlay-side')} onMouseDown={(e) => { if (e.target === e.currentTarget) dismiss(); }}>
       <div ref={ref} className={cls('dialog', side && 'dialog-side', wide && 'dialog-wide')} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
         <div className="dialog-head">
           <div><h2 id={titleId}>{title}</h2>{description && <p className="page-description">{description}</p>}</div>
-          <IconButton icon="x" label="Close" onClick={onClose} />
+          <IconButton icon="x" label="Close" onClick={dismiss} />
         </div>
         <div className="dialog-body">{children}</div>
       </div>

@@ -1,4 +1,5 @@
 'use client';
+import { ColoredSelect } from '@/components/colored-select';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '@/lib/client';
@@ -88,9 +89,9 @@ export function ImportWizard() {
         <Card>
           <div className="form">
             <label className="field w-select"><span>What are you importing?</span>
-              <select className="input" value={slug} onChange={(e) => { setSlug(e.target.value); setFile(null); setPreview(null); setStatus(null); }}>
+              <ColoredSelect className="input" value={slug} onChange={(e) => { setSlug(e.target.value); setFile(null); setPreview(null); setStatus(null); }}>
                 {OBJECTS.map((x) => <option key={x.slug} value={x.slug}>{x.plural}</option>)}
-              </select>
+              </ColoredSelect>
             </label>
             <label className={`dropzone${over ? ' over' : ''}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
               onDrop={(e) => { e.preventDefault(); setOver(false); choose(e.dataTransfer.files?.[0]); }}>
@@ -115,10 +116,10 @@ export function ImportWizard() {
                     <td><strong>{h}</strong></td>
                     <td className="muted">{preview.sample.map((r) => r[i]).filter(Boolean).slice(0, 2).join(' · ')}</td>
                     <td>
-                      <select className="input compact" aria-label={`Field for ${h}`} value={mapping[h] ?? ''} onChange={(e) => setMapping((m) => ({ ...m, [h]: e.target.value }))}>
+                      <ColoredSelect className="input compact" aria-label={`Field for ${h}`} value={mapping[h] ?? ''} onChange={(e) => setMapping((m) => ({ ...m, [h]: e.target.value }))}>
                         <option value="">Don’t import</option>
                         {preview.fields.map((f) => <option key={f.name} value={f.name}>{f.label}</option>)}
-                      </select>
+                      </ColoredSelect>
                       {mapping[h] ? null : <span className="muted small"> skipped</span>}
                     </td>
                   </tr>
@@ -129,24 +130,24 @@ export function ImportWizard() {
           <div className="pad form">
             <div className="toolbar">
               <label className="field"><span>Existing records</span>
-                <select className="input" value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
+                <ColoredSelect className="input" value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
                   <option value="create">Only create new records</option>
                   <option value="both">Create new and update matches</option>
                   <option value="update">Only update matches</option>
-                </select>
+                </ColoredSelect>
               </label>
               {mode !== 'create' && (
                 <label className="field"><span>Match on</span>
-                  <select className="input" value={matchOn} onChange={(e) => setMatchOn(e.target.value)}>
+                  <ColoredSelect className="input" value={matchOn} onChange={(e) => setMatchOn(e.target.value)}>
                     {preview.matchOn.map((m) => <option key={m} value={m}>{preview.fields.find((f) => f.name === m)?.label ?? m}</option>)}
-                  </select>
+                  </ColoredSelect>
                 </label>
               )}
             </div>
             <label className="field w-select"><span>Where did this data come from?</span>
-              <select className="input" value={source} onChange={(e) => setSource(e.target.value)}>
+              <ColoredSelect className="input" value={source} onChange={(e) => setSource(e.target.value)}>
                 {SOURCES.map((x) => <option key={x} value={x}>{x === 'Scraped' ? 'Scraped (web or data provider)' : x}</option>)}
-              </select>
+              </ColoredSelect>
             </label>
             <p className="muted small">New records get this as their Original source and the file name as its detail, unless your file has those columns. It never changes afterwards.</p>
             {slug === 'contacts' && (

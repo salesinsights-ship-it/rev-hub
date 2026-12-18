@@ -178,7 +178,13 @@ await check('10a. Invalid form submission is explained', async () => {
   await d.getByLabel('Email').fill(`dup.${stamp}@example`);
   await d.getByRole('button', { name: 'Create' }).click();
   await d.locator('.alert-danger').waitFor();
-  await p.keyboard.press('Escape');
+  await d.locator('[data-save-error]:focus').waitFor({ timeout: 5000 });
+  const refuse = p.waitForEvent('dialog', { timeout: 4000 }).then(popup => popup.dismiss());
+  await Promise.all([refuse, p.keyboard.press('Escape')]);
+  if (!(await d.isVisible())) throw new Error('Discarded a draft without approval');
+  const discard = p.waitForEvent('dialog', { timeout: 4000 }).then(popup => popup.accept());
+  await Promise.all([discard, d.getByRole('button', { name: 'Close', exact: true }).click()]);
+  await d.waitFor({ state: 'hidden', timeout: 3000 });
 });
 
 await check('10b. Closing a deal as won asks for amount and date', async () => {
@@ -187,6 +193,7 @@ await check('10b. Closing a deal as won asks for amount and date', async () => {
   await p.getByLabel('Stage').selectOption({ label: 'Closed won' });
   await p.getByRole('button', { name: 'Save changes' }).click();
   await p.locator('.alert-danger', { hasText: /amount and close date/i }).waitFor();
+  p.once('dialog', popup => popup.accept());
   await p.getByRole('button', { name: 'Cancel' }).click();
 });
 
@@ -285,6 +292,59 @@ await check('Saved columns and filters survive a fresh page without browser stor
   await p.getByRole('columnheader', { name: /Last activity/i }).waitFor({ timeout: 8000 });
   await p.getByLabel('Saved view', { exact: true }).selectOption({ label: title });
   await p.waitForURL(/designation=Principal/);
+});
+
+await check('Dashboard stage opens the related filtered deals', async () => {
+  await p.goto(BASE);
+  const link = p.locator('.barlist a[href*="deals?af="]').first();
+  await link.waitFor({ timeout: 12000 });
+  const count = Number((await link.locator('small').innerText()).split(' ')[0]);
+  await link.click();
+  await p.waitForURL(/records\/deals\?af=/, { timeout: 8000 });
+  await p.locator('tbody a.row-title').first().waitFor({ timeout: 8000 });
+  await p.getByText(count + ' matching', { exact: true }).waitFor({ timeout: 5000 });
+});
+
+await check('Search, empty results, keyboard selection and compact density persist', async () => {
+  await p.goto(BASE + '/records/contacts');
+  const picker = p.locator('select[aria-label="Disposition"]');
+  await picker.click({ timeout: 6000 });
+  const search = p.locator('.choice-menu input');
+  await search.fill('NoSuchStatus', { timeout: 4000 });
+  await p.getByText('No matches. Try a shorter search.').waitFor({ timeout: 3000 });
+  await search.fill('Verified');
+  await search.press('Enter');
+  await p.waitForURL(/leadStatus=Verified/, { timeout: 5000 });
+  if (await picker.getAttribute('data-hue') !== 'green') throw new Error('Selection lost its color');
+  await picker.click();
+  await p.locator('.choice-menu [role=option]').first().click();
+  await p.locator('.records-grid').waitFor();
+  await p.getByRole('button', { name: 'Compact', exact: true }).click();
+  await p.reload();
+  await p.locator('.records-grid[data-dense=true]').waitFor({ timeout: 5000 });
+});
+
+await check('Escape closes a picker without dismissing the new lead dialog', async () => {
+  await p.goto(BASE + '/records/leads?new=1');
+  const modal = p.getByRole('dialog', { name: 'New lead' });
+  await modal.locator('#f-status').press('Enter', { timeout: 5000 });
+  await modal.locator('.choice-menu').waitFor({ timeout: 3000 });
+  await p.keyboard.press('Escape');
+  await modal.locator('.choice-menu').waitFor({ state: 'hidden', timeout: 3000 });
+  if (!(await modal.isVisible())) throw new Error('Escape closed the parent dialog');
+});
+
+await check('Theme persists and system mode follows changes', async () => {
+  await p.goto(BASE);
+  await p.getByRole('button', { name: /Theme: system/ }).click({ timeout: 5000 });
+  await p.reload();
+  await p.locator('html[data-theme=dark]').waitFor({ timeout: 3000 });
+  await p.getByRole('button', { name: /Theme: dark/ }).click();
+  await p.getByRole('button', { name: /Theme: light/ }).click();
+  for (const colorScheme of ['dark', 'light']) {
+    await p.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+    await p.locator('html[data-theme=' + colorScheme + ']').waitFor({ timeout: 3000 });
+  }
 });
 
 await check('No uncaught errors in the browser', async () => { if (pageErrors.length) throw new Error(pageErrors.join(' | ')); });

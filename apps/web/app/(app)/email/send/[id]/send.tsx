@@ -1,4 +1,5 @@
 'use client';
+import { ColoredSelect } from '@/components/colored-select';
 import { EmailFiles, encodeFiles, storedFiles } from '@/components/email-files';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -128,10 +129,10 @@ function Compose({ batch, onStarted }: { batch: Batch; onStarted: () => void }) 
               <EmptyState icon="mail" title="No email templates yet" action={<ButtonLink size="sm" icon="plus" href="/email/templates/new">New template</ButtonLink>}>Make a template first, then come back to this page.</EmptyState>
             ) : (
               <label className="field"><span>Template</span>
-                <select className="input" value={templateId} disabled={busy} onChange={(e) => { setError(''); setTemplateId(e.target.value); }}>
+                <ColoredSelect className="input" value={templateId} disabled={busy} onChange={(e) => { setError(''); setTemplateId(e.target.value); }}>
                   <option value="">Choose a template…</option>
                   {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                </select>
+                </ColoredSelect>
                 <span className="hint"><Link href="/email/templates" target="_blank">Manage templates</Link> (opens in a new tab)</span>
               </label>
             )}
@@ -193,9 +194,9 @@ function Compose({ batch, onStarted }: { batch: Batch; onStarted: () => void }) 
 
         <aside className="em-preview" aria-label="Preview">
           <label className="field"><span>Preview as</span>
-            <select className="input" value={previewFor} onChange={(e) => setPreviewFor(e.target.value)} disabled={!summary}>
+            <ColoredSelect className="input" value={previewFor} onChange={(e) => setPreviewFor(e.target.value)} disabled={!summary}>
               {summary?.sample.filter((x) => x.status === 'queued').map((x) => <option key={x.contactId} value={x.contactId}>{x.name || 'No name'} ({x.email})</option>)}
-            </select>
+            </ColoredSelect>
           </label>
           {preview && preview.emptyFields.length > 0 && <Alert tone="warning">This contact has no {preview.emptyFields.join(', ').replace(/_/g, ' ')}, so that part is left blank.</Alert>}
           <div className="em-mail">

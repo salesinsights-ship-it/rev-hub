@@ -1,6 +1,7 @@
 'use client';
 // Report builder: choose the record type, what to calculate, how to group it, the date range and filters, and
 // the chart. The preview on the right runs the settings as they change; Save keeps them as a report.
+import { ColoredSelect } from '@/components/colored-select';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { isAdminRole, useLookups, useMe } from '@/components/lookups';
@@ -72,7 +73,7 @@ export function useReportRun(slug: string, definition: Definition | null) {
 function ValueInput({ f, filter, onChange }: { f: RField; filter: RFilter; onChange: (v: unknown) => void }) {
   const lk = useLookups();
   if (filter.op === 'is_empty' || filter.op === 'is_not_empty') return null;
-  if (f.kind === 'bool') return <select className="input" aria-label="Value" value={String(filter.value ?? 'true')} onChange={(e) => onChange(e.target.value === 'true')}><option value="true">Yes</option><option value="false">No</option></select>;
+  if (f.kind === 'bool') return <ColoredSelect className="input" aria-label="Value" value={String(filter.value ?? 'true')} onChange={(e) => onChange(e.target.value === 'true')}><option value="true">Yes</option><option value="false">No</option></ColoredSelect>;
   if (f.kind === 'number') return <input className="input" type="number" step="any" aria-label="Value" value={String(filter.value ?? '')} onChange={(e) => onChange(e.target.value)} />;
   if (f.kind === 'date') return <input className="input" type="date" aria-label="Value" value={String(filter.value ?? '')} onChange={(e) => onChange(e.target.value)} />;
   if (f.kind === 'text' && filter.op === 'contains') return <input className="input" aria-label="Value" value={String(filter.value ?? '')} onChange={(e) => onChange(e.target.value)} />;
@@ -167,30 +168,30 @@ export function ReportBuilder({ report, template }: { report: SavedReport | null
           <fieldset disabled={readOnly} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
             <div className="rp-section">
               <h3>Records</h3>
-              <select className="input" aria-label="Record type" value={slug} onChange={(e) => { setSlug(e.target.value); upd({ measure: { fn: 'count' }, groupBy: null, dateField: null, range: { preset: 'all' }, filters: [] }); }}>
+              <ColoredSelect className="input" aria-label="Record type" value={slug} onChange={(e) => { setSlug(e.target.value); upd({ measure: { fn: 'count' }, groupBy: null, dateField: null, range: { preset: 'all' }, filters: [] }); }}>
                 {OBJECTS.map((x) => <option key={x.slug} value={x.slug}>{x.plural}</option>)}
-              </select>
+              </ColoredSelect>
             </div>
             <div className="rp-section">
               <h3>Show</h3>
               <div className="rp-inline">
-                <select className="input" aria-label="Calculation" value={d.measure.fn} onChange={(e) => { const fn = e.target.value as Definition['measure']['fn']; upd({ measure: fn === 'count' ? { fn } : { fn, field: d.measure.field ?? numbers[0]?.name ?? null } }); }}>
+                <ColoredSelect className="input" aria-label="Calculation" value={d.measure.fn} onChange={(e) => { const fn = e.target.value as Definition['measure']['fn']; upd({ measure: fn === 'count' ? { fn } : { fn, field: d.measure.field ?? numbers[0]?.name ?? null } }); }}>
                   {FN.map(([v, l]) => <option key={v} value={v} disabled={v !== 'count' && numbers.length === 0}>{l}</option>)}
-                </select>
+                </ColoredSelect>
                 {d.measure.fn !== 'count' && (
-                  <select className="input" aria-label="Number field" value={d.measure.field ?? ''} onChange={(e) => upd({ measure: { ...d.measure, field: e.target.value } })}>
+                  <ColoredSelect className="input" aria-label="Number field" value={d.measure.field ?? ''} onChange={(e) => upd({ measure: { ...d.measure, field: e.target.value } })}>
                     {numbers.map((f) => <option key={f.name} value={f.name}>{f.label}</option>)}
-                  </select>
+                  </ColoredSelect>
                 )}
               </div>
               {d.measure.fn !== 'count' && numbers.length === 0 && <small className="muted">{o.plural} have no number fields. Add one in Settings, Custom fields.</small>}
             </div>
             <div className="rp-section">
               <h3>Group by</h3>
-              <select className="input" aria-label="Group by" value={d.groupBy ?? ''} onChange={(e) => { const g = byName.get(e.target.value); upd({ groupBy: e.target.value || null, bucket: g?.kind === 'date' ? d.bucket ?? 'month' : undefined, chart: !e.target.value ? 'table' : g?.kind === 'date' ? (d.chart === 'bar' ? 'column' : d.chart ?? 'line') : d.chart === 'line' || d.chart === 'table' ? 'bar' : d.chart }); }}>
+              <ColoredSelect className="input" aria-label="Group by" value={d.groupBy ?? ''} onChange={(e) => { const g = byName.get(e.target.value); upd({ groupBy: e.target.value || null, bucket: g?.kind === 'date' ? d.bucket ?? 'month' : undefined, chart: !e.target.value ? 'table' : g?.kind === 'date' ? (d.chart === 'bar' ? 'column' : d.chart ?? 'line') : d.chart === 'line' || d.chart === 'table' ? 'bar' : d.chart }); }}>
                 <option value="">Nothing (one total)</option>
                 {(fields ?? []).filter((f) => f.groupable).map((f) => <option key={f.name} value={f.name}>{f.label}{f.custom ? ' (custom)' : ''}</option>)}
-              </select>
+              </ColoredSelect>
               {group?.kind === 'date' && (
                 <div className="segmented rp-segmented" role="group" aria-label="Group dates by">
                   {BUCKETS.map(([v, l]) => <button key={v} type="button" aria-pressed={(d.bucket ?? 'month') === v} onClick={() => upd({ bucket: v })}>{l}</button>)}
@@ -198,23 +199,23 @@ export function ReportBuilder({ report, template }: { report: SavedReport | null
               )}
               {d.groupBy && group?.kind !== 'date' && (
                 <div className="rp-inline">
-                  <select className="input" aria-label="Order" value={d.sort ?? 'value_desc'} onChange={(e) => upd({ sort: e.target.value as Definition['sort'] })}>
+                  <ColoredSelect className="input" aria-label="Order" value={d.sort ?? 'value_desc'} onChange={(e) => upd({ sort: e.target.value as Definition['sort'] })}>
                     <option value="value_desc">Largest first</option><option value="value_asc">Smallest first</option><option value="label">A to Z</option>
-                  </select>
-                  <select className="input" aria-label="How many groups" value={d.limit ?? 20} onChange={(e) => upd({ limit: Number(e.target.value) })}>
+                  </ColoredSelect>
+                  <ColoredSelect className="input" aria-label="How many groups" value={d.limit ?? 20} onChange={(e) => upd({ limit: Number(e.target.value) })}>
                     {[5, 10, 20, 50, 100].map((n) => <option key={n} value={n}>Top {n}</option>)}
-                  </select>
+                  </ColoredSelect>
                 </div>
               )}
             </div>
             <div className="rp-section">
               <h3>Date range</h3>
-              <select className="input" aria-label="Date range" value={preset} onChange={(e) => upd({ range: { preset: e.target.value }, dateField: e.target.value === 'all' ? null : d.dateField ?? (group?.kind === 'date' ? group.name : 'createdAt') })}>
+              <ColoredSelect className="input" aria-label="Date range" value={preset} onChange={(e) => upd({ range: { preset: e.target.value }, dateField: e.target.value === 'all' ? null : d.dateField ?? (group?.kind === 'date' ? group.name : 'createdAt') })}>
                 {RANGES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-              </select>
+              </ColoredSelect>
               {preset !== 'all' && (
                 <label className="field"><span>Using</span>
-                  <select className="input" value={d.dateField ?? 'createdAt'} onChange={(e) => upd({ dateField: e.target.value })}>{dates.map((f) => <option key={f.name} value={f.name}>{f.label}</option>)}</select>
+                  <ColoredSelect className="input" value={d.dateField ?? 'createdAt'} onChange={(e) => upd({ dateField: e.target.value })}>{dates.map((f) => <option key={f.name} value={f.name}>{f.label}</option>)}</ColoredSelect>
                 </label>
               )}
               {preset === 'custom' && (
@@ -232,13 +233,13 @@ export function ReportBuilder({ report, template }: { report: SavedReport | null
                 return (
                   <div key={i} className="rp-filter">
                     <div className="rp-filter-head">
-                      <select className="input" aria-label="Filter field" value={flt.field} onChange={(e) => { const nf = byName.get(e.target.value)!; set({ field: e.target.value, op: OPS[nf.kind][0][0], value: nf.kind === 'bool' ? true : undefined }); }}>
+                      <ColoredSelect className="input" aria-label="Filter field" value={flt.field} onChange={(e) => { const nf = byName.get(e.target.value)!; set({ field: e.target.value, op: OPS[nf.kind][0][0], value: nf.kind === 'bool' ? true : undefined }); }}>
                         {missing(flt.field) && <option value={flt.field}>(removed field)</option>}
                         {(fields ?? []).map((x) => <option key={x.name} value={x.name}>{x.label}</option>)}
-                      </select>
+                      </ColoredSelect>
                       <button type="button" className="cf-filter-x" aria-label="Remove filter" onClick={() => upd({ filters: d.filters!.filter((_, j) => j !== i) })}>×</button>
                     </div>
-                    {f && <select className="input" aria-label="Condition" value={flt.op} onChange={(e) => set({ op: e.target.value, value: f.kind === 'bool' ? flt.value ?? true : e.target.value === 'contains' || flt.op === 'contains' ? undefined : flt.value })}>{OPS[f.kind].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>}
+                    {f && <ColoredSelect className="input" aria-label="Condition" value={flt.op} onChange={(e) => set({ op: e.target.value, value: f.kind === 'bool' ? flt.value ?? true : e.target.value === 'contains' || flt.op === 'contains' ? undefined : flt.value })}>{OPS[f.kind].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</ColoredSelect>}
                     {f && <ValueInput f={f} filter={flt} onChange={(value) => set({ value })} />}
                   </div>
                 );
@@ -254,9 +255,9 @@ export function ReportBuilder({ report, template }: { report: SavedReport | null
             <div className="rp-section">
               <h3>About and sharing</h3>
               <textarea className="input cf-textarea" rows={2} maxLength={500} aria-label="Description" placeholder="What this report is for (optional)" value={description} onChange={(e) => { setDescription(e.target.value); setDirty(true); }} />
-              <select className="input" aria-label="Who can see this report" value={visibility} disabled={!canShare || (!!report && !report.mine && !isAdminRole(me?.role))} onChange={(e) => { setVisibility(e.target.value as 'private' | 'everyone'); setDirty(true); }}>
+              <ColoredSelect className="input" aria-label="Who can see this report" value={visibility} disabled={!canShare || (!!report && !report.mine && !isAdminRole(me?.role))} onChange={(e) => { setVisibility(e.target.value as 'private' | 'everyone'); setDirty(true); }}>
                 <option value="private">Only me</option><option value="everyone">Everyone in the CRM</option>
-              </select>
+              </ColoredSelect>
               <small className="muted">Everyone sees only the records their own role allows, so a shared report never shows more than that.</small>
             </div>
           </fieldset>

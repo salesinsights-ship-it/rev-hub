@@ -9,22 +9,29 @@ const KEY = 'crm.theme';
 
 export const THEME_SCRIPT = `(function(){try{var t=localStorage.getItem('${KEY}');if(t!=='light'&&t!=='dark'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}document.documentElement.setAttribute('data-theme',t)}catch(e){document.documentElement.setAttribute('data-theme','light')}})();`;
 
-const current = (): Theme => (typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light');
+type Preference = Theme | 'system';
 
-export function useTheme() {
-  const [theme, setTheme] = useState<Theme>('light');
-  useEffect(() => { setTheme(current()); }, []);
-  const set = (t: Theme) => {
-    document.documentElement.setAttribute('data-theme', t);
-    try { localStorage.setItem(KEY, t); } catch { /* storage off: the choice lasts for this page only */ }
-    setTheme(t);
-  };
-  return { theme, setTheme: set, toggle: () => set(current() === 'dark' ? 'light' : 'dark') };
-}
-
-/** Sun/moon button: shows what you will switch to. */
 export function ThemeToggle({ className }: { className?: string }) {
-  const { theme, toggle } = useTheme();
-  const toDark = theme !== 'dark';
-  return <IconButton className={className} icon={toDark ? 'moon' : 'sun'} label={toDark ? 'Switch to dark mode' : 'Switch to light mode'} onClick={toggle} />;
+  const [choice, setChoice] = useState<Preference>();
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(KEY);
+      setChoice(saved === 'light' || saved === 'dark' ? saved : 'system');
+    } catch { setChoice('system'); }
+  }, []);
+  useEffect(() => {
+    if (!choice) return;
+    const media = matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => { document.documentElement.dataset.theme = choice === 'system' ? media.matches ? 'dark' : 'light' : choice; };
+    apply();
+    media.addEventListener('change', apply);
+    return () => media.removeEventListener('change', apply);
+  }, [choice]);
+  if (!choice) return <span style={{ width: 32 }} />;
+  const next = choice === 'system' ? 'dark' : choice === 'dark' ? 'light' : 'system';
+  return <IconButton className={className} icon={choice === 'system' ? 'grid' : choice === 'dark' ? 'moon' : 'sun'}
+    label={`Theme: ${choice}. Switch to ${next} mode`} onClick={() => {
+      setChoice(next);
+      try { localStorage.setItem(KEY, next); } catch { /* current session only */ }
+    }} />;
 }

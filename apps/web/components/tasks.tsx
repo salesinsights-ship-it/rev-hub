@@ -1,4 +1,5 @@
 'use client';
+import { ColoredSelect } from '@/components/colored-select';
 import Link from 'next/link';
 import { useState } from 'react';
 import { api } from '@/lib/client';
@@ -69,11 +70,11 @@ export function NewTask({ link, onCreated, autoFocus }: { link?: { objectType: s
     }}>
       <input className="input" name="subject" required placeholder="Add a follow-up, e.g. Call the principal about the demo" aria-label="Task" autoFocus={autoFocus} maxLength={255} />
       <div className="toolbar">
-        <select className="input compact" name="taskType" aria-label="Type" defaultValue="call">{Object.entries(TASK_TYPE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        <ColoredSelect className="input compact" name="taskType" aria-label="Type" defaultValue="call">{Object.entries(TASK_TYPE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</ColoredSelect>
         <input className="input compact" type="date" name="date" aria-label="Due date" />
         <input className="input compact" type="time" name="time" aria-label="Due time" defaultValue="10:00" />
-        <select className="input compact" name="priority" aria-label="Priority" defaultValue="normal"><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option></select>
-        <select className="input compact" name="ownerId" aria-label="Owner" defaultValue=""><option value="">Me</option>{lk?.users.filter((u) => u.id !== me?.id).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
+        <ColoredSelect className="input compact" name="priority" aria-label="Priority" defaultValue="normal"><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option></ColoredSelect>
+        <ColoredSelect className="input compact" name="ownerId" aria-label="Owner" defaultValue=""><option value="">Me</option>{lk?.users.filter((u) => u.id !== me?.id).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</ColoredSelect>
         <Button size="sm" variant="primary" icon="plus" loading={busy}>Add task</Button>
       </div>
       {error && <p role="alert" className="error">{error}</p>}

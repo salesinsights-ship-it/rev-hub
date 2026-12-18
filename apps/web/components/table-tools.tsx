@@ -1,4 +1,5 @@
 'use client';
+import { ColoredSelect } from '@/components/colored-select';
 import { useEffect, useState, type ReactNode } from 'react';
 import { api, ApiError } from '@/lib/client';
 import { LEAD_STATUS } from '@/lib/objects';
@@ -34,15 +35,15 @@ export function BulkBar({ slug, fields, count, total, allMatching, onAllMatching
       <span className="sr-only">Change a field for the selected records:</span>
       {!allMatching && count < total && <button className="link-btn" onClick={onAllMatching}>Select all {total.toLocaleString('en-IN')} matching</button>}
       {extra}
-      <select className="input compact" aria-label="Field to change" value={field} onChange={(e) => { setField(e.target.value); setValue(''); setReason(''); }}>
+      <ColoredSelect className="input compact" aria-label="Field to change" value={field} onChange={(e) => { setField(e.target.value); setValue(''); setReason(''); }}>
         {editable.map((x) => <option key={x.name} value={x.name}>{x.name === 'ownerId' ? 'Owner' : x.label}</option>)}
-      </select>
+      </ColoredSelect>
       {f?.type === 'user' ? (
-        <select className="input compact" aria-label="New value" value={value} onChange={(e) => setValue(e.target.value)}><option value="">No owner</option>{lk?.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
+        <ColoredSelect className="input compact" aria-label="New value" value={value} onChange={(e) => setValue(e.target.value)}><option value="">No owner</option>{lk?.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</ColoredSelect>
       ) : f?.custom && f.type === 'checkbox' ? (
-        <select className="input compact" aria-label="New value" value={value} onChange={(e) => setValue(e.target.value)}><option value="">— clear —</option><option value="true">Yes</option><option value="false">No</option></select>
+        <ColoredSelect className="input compact" aria-label="New value" value={value} onChange={(e) => setValue(e.target.value)}><option value="">— clear —</option><option value="true">Yes</option><option value="false">No</option></ColoredSelect>
       ) : f?.values || f?.suggestions?.length ? (
-        <select className="input compact" aria-label="New value" value={value} onChange={(e) => setValue(e.target.value)}><option value="">— clear —</option>{(f.values ?? f.suggestions ?? []).map((v) => <option key={v} value={v}>{LEAD_STATUS[v] ?? v}</option>)}</select>
+        <ColoredSelect className="input compact" aria-label="New value" value={value} onChange={(e) => setValue(e.target.value)}><option value="">— clear —</option>{(f.values ?? f.suggestions ?? []).map((v) => <option key={v} value={v}>{LEAD_STATUS[v] ?? v}</option>)}</ColoredSelect>
       ) : (
         <input className="input compact" aria-label="New value" value={value} onChange={(e) => setValue(e.target.value)} placeholder="New value (empty clears it)" type={f?.type === 'date' ? 'date' : f?.type === 'int' || f?.type === 'money' || f?.type === 'number' ? 'number' : 'text'} />
       )}
@@ -110,7 +111,7 @@ export function ViewsMenu({
 
   return (
     <>
-      <select
+      <ColoredSelect
         className="input"
         aria-label="Saved view"
         value={activeViewId ?? ''}
@@ -133,7 +134,7 @@ export function ViewsMenu({
         ))}
         {activeView && activeView.mine && <option value="__update">Update “{activeView.name}”</option>}
         <option value="__save">Save / manage views…</option>
-      </select>
+      </ColoredSelect>
       {saving && (
         <Dialog title="Save or manage views" description="Keep your search, advanced filters, sort order, and columns for one-click reuse." onClose={() => { setSaving(false); setRenamingId(null); }}>
           <form
@@ -165,7 +166,7 @@ export function ViewsMenu({
           >
             <label className="field"><span>New view name<span className="req">*</span></span><input className="input" name="name" required placeholder="For example: Qualified leads this month" /></label>
             <label className="field"><span>Who can use it</span>
-              <select className="input" name="visibility" disabled={!canShare}><option value="private">Only me</option><option value="team">My team</option><option value="everyone">Everyone</option></select>
+              <ColoredSelect className="input" name="visibility" disabled={!canShare}><option value="private">Only me</option><option value="team">My team</option><option value="everyone">Everyone</option></ColoredSelect>
             </label>
             <label className="cf-check">
               <input type="checkbox" name="isDefault" />

@@ -1,4 +1,6 @@
 'use client';
+import { Icon } from '@/components/icons';
+import { hue } from '@/lib/hue';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -31,7 +33,8 @@ export default function ReportsPage() {
           <h2>{list.length ? 'Start from an example' : 'No reports yet. Start from an example, or build your own.'}</h2>
           <div className="rp-templates">
             {TEMPLATES.map((t) => (
-              <button key={t.id} type="button" className="rp-template" onClick={() => router.push(`/reports/new?template=${t.id}`)}>
+              <button key={t.id} type="button" className="rp-template" data-hue={hue(t.slug)} onClick={() => router.push(`/reports/new?template=${t.id}`)}>
+                <Icon name={t.slug === 'deals' ? 'deal' : t.slug === 'leads' ? 'lead' : t.slug === 'contacts' ? 'contact' : 'board'} size={18} />
                 <strong>{t.name}</strong><small>{t.hint}</small>
               </button>
             ))}

@@ -1,4 +1,5 @@
 'use client';
+import { ColoredSelect } from '@/components/colored-select';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { NewTask, TaskRow, type Task } from '@/components/tasks';
@@ -18,7 +19,7 @@ function Tasks() {
   const me = useMe();
   const lk = useLookups();
   const sp = useSearchParams();
-  const [tab, setTab] = useState<TabKey>('today');
+  const [tab, setTab] = useState<TabKey>(() => TABS.find(([key]) => key === sp.get('due'))?.[0] ?? 'today');
   const [mine, setMine] = useState(true);
   const [ownerId, setOwnerId] = useState('');
   const [searchInput, setSearchInput] = useState('');
@@ -58,14 +59,14 @@ function Tasks() {
       const [list, allCounts] = await Promise.all([
         api<Task[]>('GET', `/tasks?${buildQs(tab)}`, undefined, undefined, signal),
         Promise.all(
-          TABS.filter(([t]) => t !== 'done').map(([t]) =>
+          TABS.filter(([t]) => t !== 'done' && t !== tab).map(([t]) =>
             api<Task[]>('GET', `/tasks?${buildQs(t)}`, undefined, undefined, signal).then((r) => [t, r.length] as const),
           ),
         ),
       ]);
       if (seq === seqRef.current) {
         setTasks(list);
-        setCounts(Object.fromEntries(allCounts));
+        setCounts({ ...Object.fromEntries(allCounts), ...(tab === 'done' ? {} : { [tab]: list.length }) });
       }
     } catch (e) {
       if ((e as Error).name === 'AbortError') return;
@@ -111,25 +112,25 @@ function Tasks() {
             onChange={(e) => setSearchInput(e.target.value)}
           />
           {!mine && (
-            <select className="input" aria-label="Owner" value={ownerId} onChange={(e) => setOwnerId(e.target.value)}>
+            <ColoredSelect className="input" aria-label="Owner" value={ownerId} onChange={(e) => setOwnerId(e.target.value)}>
               <option value="">Any owner</option>
               {lk?.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
               <option value="none">Unassigned</option>
-            </select>
+            </ColoredSelect>
           )}
-          <select className="input" aria-label="Priority" value={priority} onChange={(e) => setPriority(e.target.value)}>
+          <ColoredSelect className="input" aria-label="Priority" value={priority} onChange={(e) => setPriority(e.target.value)}>
             <option value="">Any priority</option>
             <option value="high">High priority</option>
             <option value="normal">Normal priority</option>
             <option value="low">Low priority</option>
-          </select>
-          <select className="input" aria-label="Task type" value={taskType} onChange={(e) => setTaskType(e.target.value)}>
+          </ColoredSelect>
+          <ColoredSelect className="input" aria-label="Task type" value={taskType} onChange={(e) => setTaskType(e.target.value)}>
             <option value="">Any type</option>
             <option value="to_do">To-do</option>
             <option value="call">Call</option>
             <option value="email">Email</option>
             <option value="whatsapp">WhatsApp</option>
-          </select>
+          </ColoredSelect>
           <input className="input" type="date" aria-label="Due from date" title="Due from" value={dueFrom} onChange={(e) => setDueFrom(e.target.value)} />
           <input className="input" type="date" aria-label="Due to date" title="Due to" value={dueTo} onChange={(e) => setDueTo(e.target.value)} />
           {filtersActive && <button type="button" className="link-btn chip-clear" onClick={clearFilters}>Clear filters</button>}
@@ -145,7 +146,7 @@ function Tasks() {
 
       <div className="tabs" role="tablist" aria-label="Due">
         {TABS.map(([k, label]) => (
-          <button key={k} role="tab" aria-selected={tab === k} className="tab" onClick={() => setTab(k)}>
+          <button key={k} role="tab" aria-selected={tab === k} className="tab" data-due={k} onClick={() => setTab(k)}>
             {label}{counts[k] ? <span className="count">{counts[k]}</span> : null}
           </button>
         ))}
