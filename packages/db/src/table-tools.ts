@@ -373,7 +373,7 @@ export async function saveUserColumns(t: TenantDb, actor: Actor, key: string, co
   for (const raw of columns) {
     const k = String(raw ?? '').trim();
     if (!k) continue;
-    if (!(k in def.fields) && !(def.key === 'contact' && k === 'lastActivityAt') && !EXTRA_BUILTINS.has(k) && !custom.has(k)) throw invalid(`Unknown column "${k}"`);
+    if (!(k in def.fields) && !(def.key === 'contact' && ['lastActivityAt', 'emailDisposition'].includes(k)) && !EXTRA_BUILTINS.has(k) && !custom.has(k)) throw invalid(`Unknown column "${k}"`);
     if (!cleanCols.includes(k)) cleanCols.push(k);
   }
   if (cleanCols.length === 0) throw invalid('Keep at least one column visible');

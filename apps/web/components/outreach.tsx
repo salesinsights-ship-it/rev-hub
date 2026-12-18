@@ -96,7 +96,27 @@ const waNumber = (r: Row) => {
   return digits.length === 10 ? '91' + digits : digits;
 };
 
-export function ContactChannels({ record }: { record: Row }) {
+// Visible tabs receive a signal only. Each tab reloads its own permitted records.
+export function useEmailRefresh(enabled: boolean, pending: boolean, refresh: () => Promise<void>) {
+  useEffect(() => {
+    if (!enabled) return;
+    const update = () => {
+      if (document.visibilityState === 'visible') void refresh().catch(() => { /* retain current rows until the next refresh */ });
+    };
+    const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('revhub-email-results');
+    if (channel) channel.onmessage = update;
+    document.addEventListener('visibilitychange', update);
+    // A background worker can finish a queued batch after the send page closes.
+    const timer = pending ? window.setInterval(update, 15000) : undefined;
+    return () => {
+      channel?.close();
+      document.removeEventListener('visibilitychange', update);
+      window.clearInterval(timer);
+    };
+  }, [enabled, pending, refresh]);
+}
+
+export function ContactChannels({ record, showEmail = true }: { record: Row; showEmail?: boolean }) {
   const phone = waNumber(record);
   const profile = String(record.linkedinUrl ?? '');
   const channels = [
@@ -112,7 +132,7 @@ export function ContactChannels({ record }: { record: Row }) {
     {channels.map(c => c.url
       ? <a key={c.title} data-channel={c.title} href={c.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${c.title}`} title={`Open ${c.title}`}>{c.icon}</a>
       : <span key={c.title} role="img" aria-label={c.hint} title={c.hint}>{c.icon}</span>)}
-    {status && <span className="rh-mail-status" data-state={status}><Icon name="mail" size={13} />{status}</span>}
+    {showEmail && status && <span title={'Email disposition: ' + status} className="rh-mail-status" data-state={status}><Icon name="mail" size={13} />{status}</span>}
   </span>;
 }
 

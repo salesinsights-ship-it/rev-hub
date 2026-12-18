@@ -135,7 +135,14 @@ describe('a bulk send', () => {
     const toVp = mailer.sent.find((s) => s.email.to === 'meera@greenwood.test')!.email;
     for (const msg of mailer.sent) expect(msg.email.attachments).toEqual([{ filename: 'Guide.pdf', contentType: 'application/pdf', content: Buffer.from('%PDF-1.7 example') }]);
     const detail = await api().get(`/api/records/contacts/${C.vp}`).set(as(REP)).expect(200);
-    expect(detail.body.record.emailDisposition).toBe('Sent');
+    expect(detail.body.record).toMatchObject({ emailDisposition: 'Sent', lastChannel: 'email', lastDisposition: 'Sent' });
+    const contacts = (await api().get('/api/records/contacts').set(as(ADMIN)).expect(200)).body.rows;
+    for (const id of [C.vp, C.principal, C.trustee]) {
+      expect(contacts).toContainEqual(expect.objectContaining({ id, emailDisposition: 'Sent' }));
+    }
+    for (const id of [C.left, C.nobody]) {
+      expect(contacts).toContainEqual(expect.objectContaining({ id, emailDisposition: null }));
+    }
     expect(JSON.stringify(view)).not.toContain('JVBER');
     expect(toVp.from).toEqual({ name: 'Suraasa Sales', address: 'sales@suraasa.com' });
     expect(toVp.text).toMatch(/^Dear Meera,\n\nRegards,\nSuraasa Sales\n\n--\nIf you would rather not get these emails, unsubscribe here: https:\/\/crm\.example\/unsubscribe\?t=/);
@@ -213,6 +220,9 @@ describe('a bulk send', () => {
     expect(stored.body.attachments).toHaveLength(1);
     // 3 went out earlier today (one bounced, still counted by Gmail), so 1 more fits.
     expect(view).toMatchObject({ status: 'sending', counts: { sent: 1, queued: 2 } });
+    const states = await Promise.all(ids.map(async id =>
+      (await api().get('/api/records/contacts/' + id).set(as(ADMIN)).expect(200)).body.record.emailDisposition));
+    expect(states.sort()).toEqual(['Queued', 'Queued', 'Sent']);
     const acct = (await api().get('/api/email/accounts').set(as(REP)).expect(200)).body[0];
     expect(acct).toMatchObject({ sentLast24h: 4, queued: 2 });
     await api().post(`/api/email/batches/${b}/cancel`).set(as(REP)).expect(204);
@@ -223,6 +233,7 @@ describe('a bulk send', () => {
     await api().patch(`/api/email/accounts/${account}`).set(as(ADMIN)).send({ dailyLimit: 100 }).expect(200);
     mailer.failFor.add('ghost@nowhere.test');
     const id = (await api().post('/api/records/contacts').set(as(ADMIN)).send({ firstName: 'Ghost', email: 'ghost@nowhere.test' }).expect(201)).body.id;
+    const earlierDraft = (await api().post('/api/email/batches').set(as(REP)).send({ ids: [id] }).expect(201)).body.id;
     const b = (await api().post('/api/email/batches').set(as(REP)).send({ ids: [id] }).expect(201)).body.id;
     await api().post(`/api/email/batches/${b}/start`).set(as(REP)).send({ templateId: template, accountId: account }).expect(200);
     const view = (await api().post(`/api/email/batches/${b}/continue`).set(as(REP)).expect(200)).body;
@@ -230,6 +241,11 @@ describe('a bulk send', () => {
     const rec = (await api().get(`/api/email/batches/${b}/recipients`).set(as(REP)).expect(200)).body[0];
     expect((await api().get(`/api/records/contacts/${id}`).set(as(ADMIN)).expect(200)).body.record.emailDisposition).toBe('Failed');
     expect(rec.error).toMatch(/does not exist/);
+    // Starting a previously saved draft must supersede the newer draft's failure.
+    mailer.failFor.delete('ghost@nowhere.test');
+    await api().post('/api/email/batches/' + earlierDraft + '/start').set(as(REP)).send({ templateId: template, accountId: account }).expect(200);
+    await api().post('/api/email/batches/' + earlierDraft + '/continue').set(as(REP)).expect(200);
+    expect((await api().get('/api/records/contacts/' + id).set(as(ADMIN)).expect(200)).body.record.emailDisposition).toBe('Sent');
   });
 
   it('refuses signed-out requests, except the public unsubscribe routes', async () => {

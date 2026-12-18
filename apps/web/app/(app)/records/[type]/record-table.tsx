@@ -7,7 +7,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { OBJECT_ICON } from '@/components/command-palette';
 import { Icon } from '@/components/icons';
-import { ContactChannels } from '@/components/outreach';
+import { ContactChannels, useEmailRefresh } from '@/components/outreach';
 import { InlineCell } from '@/components/inline-cell';
 import { Alert, Badge, Button, ButtonLink, Dialog, EmptyState, PageHeader, Skeleton, SkeletonRows, toneFor, useFeedback } from '@/components/ui';
 import { RecordForm } from '@/components/record-form';
@@ -31,7 +31,7 @@ const VIEW_ICON = { table: 'table', cards: 'grid', board: 'board' } as const;
 const viewsFor = (key: string): View[] => (key === 'lead' ? ['table', 'cards', 'board'] : ['table', 'cards']);
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('');
 const SORTABLE: Record<string, string> = {
-  name: '', updatedAt: 'updatedAt', createdAt: 'createdAt', amount: 'amount', closeDate: 'closeDate',
+  name: '', emailDisposition: '', updatedAt: 'updatedAt', createdAt: 'createdAt', amount: 'amount', closeDate: 'closeDate',
   city: 'city', state: 'state', email: 'email', designation: 'designation', status: 'status', branchCount: '',
   firstName: 'firstName', lastName: 'lastName', lifecycleStage: 'lifecycleStage', leadStatus: 'leadStatus',
   schoolName: 'schoolName', title: 'title',
@@ -215,6 +215,7 @@ export function RecordTable({ slug }: { slug: string }) {
     });
     return () => ctrl.abort();
   }, [fetchRecords, attempt]);
+  useEmailRefresh(o.key === 'contact' && !!page, !!page?.rows.some(r => r.emailDisposition === 'Queued' || r.emailDisposition === 'Sending'), fetchRecords);
   const reload = () => fetchRecords();
   useEffect(() => { const h = setTimeout(() => { if (q !== (sp.get('q') ?? '')) go({ q }); }, 300); return () => clearTimeout(h); }, [q, go, sp]);
 
@@ -529,7 +530,7 @@ export function RecordTable({ slug }: { slug: string }) {
                               {i === 0 && o.key === 'contact' && !binView ? (
                                 <div className="contact-identity">
                                   {content}
-                                  <ContactChannels record={r} />
+                                  <ContactChannels record={r} showEmail={!visibleColKeys.includes('emailDisposition')} />
                                 </div>
                               ) : content}
                             </td>
@@ -684,6 +685,7 @@ function RecordCard({ o, slug, row, refs, canBulk, selected, allMatching, onTogg
         <Link className="record-card-title" href={`/records/${slug}/${row.id}`}>{title}</Link>
         {status && statusVal && !compact && <Badge tone={toneFor(String(row[status.key]))}>{statusVal}</Badge>}
       </div>
+      {o.key === 'contact' && !!row.emailDisposition && <div>Email disposition · {String(row.emailDisposition)}</div>}
       <dl className="record-card-facts">
         {facts.map((c) => { const v = cell(o, c, row, refs); return <div key={c.key}><dt>{c.label}</dt><dd className={v ? undefined : 'muted'}>{v || '—'}</dd></div>; })}
         {!compact && (extraCustom ?? []).slice(0, 2).map((f) => { const v = customCell(f, valueOf(row, f.name)); return <div key={f.name}><dt>{f.label}</dt><dd className={v ? undefined : 'muted'}>{v || '—'}</dd></div>; })}

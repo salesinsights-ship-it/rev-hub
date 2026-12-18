@@ -368,6 +368,47 @@ await check('Theme persists and system mode follows changes', async () => {
   }
 });
 
+await check('Contacts refreshes a queued email to Sent without reloading the page', async () => {
+  let status = 'Queued';
+  const progress = await ctx.newPage();
+  const counts = { sent: 0, queued: 2, sending: 0, failed: 0, replied: 0, skipped: 0, cancelled: 0 };
+  const batch = { id: 'mock-batch', status: 'sending', counts, createdAt: new Date().toISOString() };
+  await progress.route('**/api/email/batches/mock-batch**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith('/continue')) {
+      status = 'Sent';
+      counts.sent = 1;
+      counts.queued = 1;
+    }
+    const json = url.pathname.endsWith('/recipients')
+      ? [{ contactId: 'sample', name: 'Sample', status: status.toLowerCase() }, { contactId: 'second', name: 'Second', status: 'queued' }]
+      : batch;
+    return route.fulfill({ json });
+  });
+  const pattern = '**/api/records/contacts?*';
+  await p.route(pattern, async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.rows[0].emailDisposition = status;
+    await route.fulfill({ response, json });
+  });
+  try {
+    await p.goto(BASE + '/records/contacts');
+    await p.locator('.rh-mail-status[data-state="Queued"]').first().waitFor({ timeout: 5000 });
+    await progress.goto(BASE + '/email/send/mock-batch');
+    await progress.locator('tbody tr').first().getByText('Sent', { exact: true }).waitFor({ timeout: 8000 });
+    await p.locator('.rh-mail-status[data-state="Sent"]').first().waitFor({ timeout: 5000 });
+    await p.getByRole('button', { name: /^Columns/ }).click();
+    const saved = p.waitForResponse(r => r.url().endsWith('/contacts/columns') && r.request().method() === 'PUT');
+    await p.getByRole('checkbox', { name: 'Email disposition' }).check();
+    if (!(await saved).ok()) throw new Error('Email column save was rejected');
+    await p.evaluate(() => localStorage.removeItem('crm.columns.contacts'));
+    await p.reload();
+    await p.getByRole('columnheader', { name: 'Email disposition' }).waitFor({ timeout: 5000 });
+    await p.locator('tbody tr').first().getByText('Sent', { exact: true }).waitFor({ timeout: 5000 });
+  } finally { await progress.close(); await p.unroute(pattern); }
+});
+
 await check('No uncaught errors in the browser', async () => { if (pageErrors.length) throw new Error(pageErrors.join(' | ')); });
 
 await browser.close();

@@ -443,6 +443,12 @@ export async function hasSendableEmails(db: Db): Promise<boolean> {
   return r.rows.length > 0;
 }
 
+// A delayed mail worker must not overwrite a more recent call or message.
+async function touchEmailContact(tx: TenantDb, contactId: string, at: Date, disposition: 'Sent' | 'Replied' | 'Received') {
+  await tx.update(contacts, { lastActivityAt: at, lastChannel: 'email', lastDisposition: disposition },
+    and(eq(contacts.id, contactId), sql`(${contacts.lastActivityAt} IS NULL OR ${contacts.lastActivityAt} <= ${at})`) as SQL);
+}
+
 /** An email went out: mark it, log it on the contact's timeline, touch lastActivityAt, and emit an engagement event. */
 export async function markEmailSent(t: TenantDb, e: ClaimedEmail, sent: { messageId: string; from: string; subject: string; text: string; at?: Date }) {
   const activityId = newId();
@@ -455,7 +461,7 @@ export async function markEmailSent(t: TenantDb, e: ClaimedEmail, sent: { messag
     });
     await tx.insert(activityLinks, { activityId, objectType: 'contact', recordId: e.contactId });
     await tx.update(emailMessages, { status: 'sent', sentAt: at, lockedUntil: null, error: null, messageId: sent.messageId.slice(0, 255), activityId }, eq(emailMessages.id, e.id));
-    await tx.update(contacts, { lastActivityAt: sql`greatest(coalesce(${contacts.lastActivityAt}, ${at}), ${at})` }, eq(contacts.id, e.contactId));
+    await touchEmailContact(tx, e.contactId, at, 'Sent');
     await tx.insert(outboxEvents, {
       type: 'email.sent', objectType: 'contact', recordId: e.contactId,
       payload: { activityId, emailMessageId: e.id, contactId: e.contactId, subject: sent.subject, occurredAt: at.toISOString(), actorId: e.createdBy },
@@ -535,7 +541,7 @@ export async function recordIncomingEmail(t: TenantDb, accountId: string, m: Inc
     await tx.insert(activityLinks, contactIds.map((c) => ({ activityId: id, objectType: 'contact', recordId: c })));
     if (unsubscribe) await suppressEmail(tx, from, 'unsubscribed', 'Replied "unsubscribe"');
     if (refs.length) await tx.update(emailMessages, { repliedAt: m.date }, and(eq(emailMessages.id, message.id), isNull(emailMessages.repliedAt)) as SQL);
-    await tx.update(contacts, { lastActivityAt: sql`greatest(coalesce(${contacts.lastActivityAt}, ${m.date}), ${m.date})` }, inArray(contacts.id, contactIds));
+    await touchEmailContact(tx, message.contactId, m.date, refs.length ? 'Replied' : 'Received');
     if (!refs.length || await isSuppressed(tx, from)) return true;
     await advanceDisposition(tx, { contactId: message.contactId, targetStage: 'Qualified', reason: 'email.replied' });
     await tx.insert(outboxEvents, contactIds.map((cid) => ({
@@ -557,6 +563,9 @@ export async function recordBounce(t: TenantDb, failedAddresses: string[], refs:
   const rows = await t.select(emailMessages, where as SQL);
   for (const r of rows) {
     await t.update(emailMessages, { status: 'failed', error: 'Bounced: the email could not be delivered to this address' }, eq(emailMessages.id, r.id));
+    if (r.sentAt) await t.update(contacts, { lastDisposition: 'Bounced' }, and(
+      eq(contacts.id, r.contactId), eq(contacts.lastChannel, 'email'), eq(contacts.lastActivityAt, r.sentAt), eq(contacts.lastDisposition, 'Sent'),
+    ) as SQL);
     if (r.activityId) await t.update(activities, { outcome: 'bounced' }, eq(activities.id, r.activityId));
   }
   return rows.length;

@@ -397,15 +397,17 @@ async function addEmailDisposition(t: TenantDb, rows: Row[]) {
   if (!rows.length) return;
   const result = await t.execute(sql`
     SELECT DISTINCT ON (contact_id) contact_id, CASE
-      WHEN status = 'failed' AND error LIKE 'Bounced:%' THEN 'Bounced'
-      WHEN status = 'failed' THEN 'Failed'
-      WHEN status = 'sent' AND replied_at IS NOT NULL THEN 'Replied'
-      WHEN status = 'sent' THEN 'Sent'
-      WHEN status = 'sending' THEN 'Sending' ELSE 'Queued' END AS disposition
-    FROM email_messages WHERE org_id = ${t.orgId}
+      WHEN m.status = 'failed' AND error LIKE 'Bounced:%' THEN 'Bounced'
+      WHEN m.status = 'failed' THEN 'Failed'
+      WHEN m.status = 'sent' AND replied_at IS NOT NULL THEN 'Replied'
+      WHEN m.status = 'sent' THEN 'Sent'
+      WHEN m.status = 'sending' THEN 'Sending' ELSE 'Queued' END AS disposition
+    FROM email_messages m
+    JOIN email_batches b ON b.id = m.batch_id AND b.org_id = m.org_id
+    WHERE m.org_id = ${t.orgId}
       AND contact_id IN (${sql.join(rows.map(r => sql`${r.id}`), sql`, `)})
-      AND status IN ('sent', 'failed', 'queued', 'sending')
-    ORDER BY contact_id, created_at DESC, id DESC`);
+      AND m.status IN ('sent', 'failed', 'queued', 'sending')
+    ORDER BY contact_id, coalesce(m.sent_at, b.started_at, m.created_at) DESC, m.id DESC`);
   const states = new Map(result.rows.map(r => [r.contact_id, r.disposition]));
   for (const row of rows) row.emailDisposition = states.get(row.id) ?? null;
 }

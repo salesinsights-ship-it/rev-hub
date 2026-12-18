@@ -12,7 +12,7 @@ import { SendEmailButton } from '@/components/send-email-button';
 import { ActivityItem, CALL_OUTCOME, LINKEDIN_STATUS, LogActivity, WHATSAPP_STATUS, type Activity, type ActivityType } from '@/components/activities';
 import { OBJECT_ICON } from '@/components/command-palette';
 import { Icon } from '@/components/icons';
-import { ContactChannels, ContactQuality, OutreachPanel } from '@/components/outreach';
+import { useEmailRefresh, ContactChannels, ContactQuality, OutreachPanel } from '@/components/outreach';
 import { Alert, Badge, Button, ButtonLink, Card, Dialog, EmptyState, PageHeader, Skeleton, toneFor, useFeedback } from '@/components/ui';
 import { isAdminRole, useFields, useLookups, useMe, type Field } from '@/components/lookups';
 import { api, ApiError } from '@/lib/client';
@@ -86,6 +86,8 @@ export function RecordView({ slug, id }: { slug: string; id: string }) {
     } catch (e) { setError(e instanceof ApiError && e.status === 404 ? 'This record does not exist, or your role cannot see it.' : (e as Error).message); }
   }, [slug, id, o.key, includeLinked]);
   useEffect(() => { load(); }, [load]);
+
+  useEmailRefresh(o.key === 'contact' && !!data && !editing, data?.record.emailDisposition === 'Queued' || data?.record.emailDisposition === 'Sending', load);
 
   if (error && !data) return (
     <>

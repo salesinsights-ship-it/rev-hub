@@ -233,7 +233,14 @@ function Progress({ initial }: { initial: Batch }) {
   const stalled = useRef(0);
 
   const loadRows = useCallback(() => api<Recipient[]>('GET', `/email/batches/${b.id}/recipients?${tab ? `status=${tab}&` : ''}limit=200`).then(setRows).catch(() => setRows([])), [b.id, tab]);
-  useEffect(() => { loadRows(); }, [loadRows]);
+  useEffect(() => {
+    loadRows();
+    if (typeof BroadcastChannel !== 'undefined') {
+      const channel = new BroadcastChannel('revhub-email-results');
+      channel.postMessage('refresh');
+      channel.close();
+    }
+  }, [loadRows, b.status, b.counts.sent, b.counts.failed, b.counts.replied]);
   useEffect(() => { api<EmailAccount[]>('GET', '/email/accounts').then(setAccounts).catch(() => {}); }, [b.counts.sent]);
   // While the page is open and emails are waiting, keep asking the server to send the next few.
   useEffect(() => {
@@ -246,14 +253,14 @@ function Progress({ initial }: { initial: Batch }) {
           const next = await api<Batch>('POST', `/email/batches/${b.id}/continue`);
           stalled.current = next.counts.sent === b.counts.sent && next.counts.failed === b.counts.failed ? stalled.current + 1 : 0;
           setB(next);
-          if (next.status !== 'sending') { loadRows(); return; }
+          if (next.status !== 'sending') return;
         } catch { /* try again on the next tick */ }
       }
       if (!stop) setTimeout(tick, stalled.current > 2 ? 30_000 : 3000);
     };
     const h = setTimeout(tick, 1000);
     return () => { stop = true; clearTimeout(h); };
-  }, [b.id, b.status, b.counts.sent, b.counts.failed, loadRows]);
+  }, [b.id, b.status, b.counts.sent, b.counts.failed]);
 
   const c = b.counts;
   const toSend = c.sent + c.failed + c.queued + c.sending;
@@ -269,12 +276,12 @@ function Progress({ initial }: { initial: Batch }) {
         actions={<>
           <Button icon="mail" loading={checking} onClick={async () => {
             setChecking(true);
-            try { const r = await api<{ logged: number; errors: string[] }>('POST', '/email/replies/check'); toast(r.errors.length ? r.errors[0] : r.logged ? `${plural(r.logged, 'new reply', 'new replies')} logged.` : 'No new replies.', r.errors.length ? 'danger' : 'success'); setB(await api<Batch>('GET', `/email/batches/${b.id}`)); loadRows(); }
+            try { const r = await api<{ logged: number; errors: string[] }>('POST', '/email/replies/check'); toast(r.errors.length ? r.errors[0] : r.logged ? `${plural(r.logged, 'new reply', 'new replies')} logged.` : 'No new replies.', r.errors.length ? 'danger' : 'success'); setB(await api<Batch>('GET', `/email/batches/${b.id}`)); }
             catch (e) { toast((e as Error).message, 'danger'); } finally { setChecking(false); }
           }}>Check for replies</Button>
           {b.canCancel && b.status === 'sending' && <Button variant="danger" onClick={async () => {
             if (!(await confirm({ title: 'Stop sending?', body: `${plural(c.queued, 'email')} not sent yet will not go out. Emails already sent stay sent.`, confirm: 'Stop sending', danger: true }))) return;
-            try { await api('POST', `/email/batches/${b.id}/cancel`); setB(await api<Batch>('GET', `/email/batches/${b.id}`)); toast('Sending stopped.'); loadRows(); } catch (e) { toast((e as Error).message, 'danger'); }
+            try { await api('POST', `/email/batches/${b.id}/cancel`); setB(await api<Batch>('GET', `/email/batches/${b.id}`)); toast('Sending stopped.'); } catch (e) { toast((e as Error).message, 'danger'); }
           }}>Stop sending</Button>}
         </>} />
 
