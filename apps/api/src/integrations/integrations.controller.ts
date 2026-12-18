@@ -122,9 +122,16 @@ export class IntegrationsController {
     const secret = process.env.CRON_SECRET;
     if (!secret) throw new ServiceUnavailableException('CRON_SECRET is not set');
     if (!auth || !safeEqual(auth, `Bearer ${secret}`)) throw new UnauthorizedException();
-    const integrations = await this.runner.scheduled();
+    const integrations = await this.runner.scheduled().catch(() => {
+      console.error({ event: 'cron.integrations.failed' });
+      throw new ServiceUnavailableException('Integration processing failed');
+    });
     // Bulk emails waiting for the next day's sending allowance go out here, then replies are picked up.
-    const email = await this.email.scheduled().catch((e) => ({ error: (e as Error).message }));
+    const email = await this.email.scheduled().catch(() => ({ error: 'Scheduled email processing failed' }));
+    const partial = integrations.failed > 0 || 'error' in email || email.mailboxErrors > 0;
+    const event = { event: partial ? 'cron.partial' : 'cron.completed', jobs: integrations.jobs, failures: integrations.failed };
+    if (partial) console.error(event);
+    else console.info(event);
     return { ...integrations, email };
   }
 

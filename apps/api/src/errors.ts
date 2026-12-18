@@ -23,8 +23,7 @@ export class CrmErrorFilter extends BaseExceptionFilter implements ExceptionFilt
       if (!res.headersSent) res.status(status).json({ statusCode: status, message: httpErr.message || 'Bad request' });
       return;
     }
-    const msg = e instanceof Error ? e.message.split('\n')[0] : String(e);
-    this.log.error(`Unhandled error: ${msg}`);
+    this.log.error({ event: 'request.failed', status: 500, type: e instanceof Error ? e.constructor.name : 'Unknown' });
     const res = host.switchToHttp().getResponse<Response>();
     if (!res.headersSent) {
       res.status(500).json({ statusCode: 500, message: 'Something went wrong while processing that request. Your existing data is safe.' });

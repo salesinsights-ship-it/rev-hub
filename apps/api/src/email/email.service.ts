@@ -95,7 +95,7 @@ export class EmailService {
 
   /** Starts a short sending pass after the current reply, if anything is waiting. */
   kick(budgetMs = 20_000) {
-    const p = (async () => { if (await hasSendableEmails(this.db)) await this.work(budgetMs); })().catch((e) => this.log.error(`Sending pass failed: ${(e as Error).message}`));
+    const p = (async () => { if (await hasSendableEmails(this.db)) await this.work(budgetMs); })().catch(() => this.log.error({ event: 'mail.send_pass.failed' }));
     waitUntil(p);
   }
 
@@ -154,7 +154,7 @@ export class EmailService {
       await markEmailFailed(t, e, msg, retry);
       // A sign-in failure stops this mailbox until an admin checks it, instead of failing every email in turn.
       if (/did not accept|app password|encryption key/i.test(msg)) await setEmailAccountHealth(t, account.id, false, msg);
-      this.log.warn(`Email ${e.id} not sent: ${msg}`);
+      this.log.warn({ event: 'mail.send.failed', messageId: e.id });
       return false;
     }
   }
@@ -163,7 +163,7 @@ export class EmailService {
 
   /** Starts a reply check after the current reply (at most every `minSeconds` per mailbox). */
   kickReplies(orgId?: string, minSeconds = 120) {
-    waitUntil(this.checkReplies(orgId, minSeconds).catch((e) => this.log.error(`Reply check failed: ${(e as Error).message}`)));
+    waitUntil(this.checkReplies(orgId, minSeconds).catch(() => this.log.error({ event: 'mail.reply_check.failed' })));
   }
 
   /** Reads new mail in each active mailbox and logs replies and bounces. Returns how many were logged. */
@@ -197,7 +197,7 @@ export class EmailService {
       } catch (e) {
         const msg = explainMailError(e);
         errors.push(`${a.email}: ${msg}`);
-        this.log.warn(`Reply check for ${a.email} failed: ${msg}`);
+        this.log.warn({ event: 'mail.mailbox_check.failed', accountId: a.id });
       }
     }
     return { logged, errors };
@@ -207,6 +207,6 @@ export class EmailService {
   async scheduled() {
     const sent = await this.work(150_000);
     const replies = await this.checkReplies(undefined, 0);
-    return { sent, replies: replies.logged };
+    return { sent, replies: replies.logged, mailboxErrors: replies.errors.length };
   }
 }

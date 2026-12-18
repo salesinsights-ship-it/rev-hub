@@ -4,7 +4,9 @@ import { freshDatabase } from './test-db';
 import { TenantDb } from './tenant';
 import { organizations, users, userRoles } from './schema';
 import { checkSignIn, getMe, listUsers, recordLogin } from './users';
-import { migrate } from './migrate';
+import { getDatabaseHygieneReport } from './hygiene';
+import { databaseUrl } from './client';
+import { migrate, knownEarlierMigration } from './migrate';
 
 const SURAASA = '00000000-0000-7000-8000-000000000001';
 const OTHER = '00000000-0000-7000-8000-0000000000ff';
@@ -28,6 +30,63 @@ describe('baseline migration', () => {
     const t = new TenantDb(env.db, SURAASA);
     const people = await listUsers(t);
     expect(people.map((p) => p.email).sort()).toEqual(['anisha.behera@suraasa.com', 'manish@suraasa.com', 'shrayansh.sood@suraasa.com']);
+  });
+
+  it('enforces verified TLS for remote databases and leaves local development alone', () => {
+    const remote = new URL(databaseUrl('postgres://example.invalid/crm?sslmode=disable&ssl=false&channel_binding=require'));
+    expect(remote.searchParams.get('sslmode')).toBe('verify-full');
+    expect(remote.searchParams.has('ssl')).toBe(false);
+    expect(remote.searchParams.get('channel_binding')).toBe('require');
+    expect(databaseUrl('postgres://127.0.0.1/test')).toBe('postgres://127.0.0.1/test');
+  });
+
+  it('distinguishes documented 0007 history, unknown drift and missing SQL files without rewriting evidence', async () => {
+    const name = '0007_crm_enhancements.sql';
+    const old = '41604183c1ac9f5fe5171ac4be1bd32c55692152641e2276321aafc633850859';
+    const read = (migrationsDir?: string) => getDatabaseHygieneReport(new TenantDb(env.db, SURAASA), env.db, {
+      backupConfigured: true, encryptionConfigured: true, cronConfigured: true, deploymentTarget: 'local', migrationsDir,
+    });
+    expect(knownEarlierMigration(name, old, 'unexpected')).toBe(false);
+    const original = (await env.pool.query('SELECT checksum FROM schema_migrations WHERE name=$1', [name])).rows[0].checksum;
+    const set = (sum: string) => env.pool.query('UPDATE schema_migrations SET checksum=$1 WHERE name=$2', [sum, name]);
+    try {
+      await set(old);
+      const result = await read();
+      expect(result.database.migrations.mismatchCount).toBe(0);
+      expect(result.database.migrations.items.find(m => m.name === name)).toMatchObject({ checksumMatch: false, compatible: true });
+      expect((await read('/missing-sql')).checks.find(c => c.key === 'migrations')?.severity).toBe('warning');
+      expect((await env.pool.query('SELECT checksum FROM schema_migrations WHERE name=$1', [name])).rows[0].checksum).toBe(old);
+      await set('f'.repeat(64));
+      expect((await read()).database.migrations.mismatchCount).toBe(1);
+      await expect(migrate(env.url)).rejects.toThrow(/changed after/);
+    } finally { await set(original); }
+  });
+
+  it('pilots transaction-local RLS with a restricted role and one reused connection', async () => {
+    const c = await env.pool.connect();
+    const role = 'crm_pilot_' + Date.now();
+    try {
+      await c.query('BEGIN');
+      await c.query(`CREATE ROLE ${role} NOLOGIN NOBYPASSRLS`);
+      await c.query(`GRANT USAGE ON SCHEMA public TO ${role}`);
+      await c.query(`GRANT SELECT, UPDATE ON users TO ${role}`);
+      await c.query('ALTER TABLE users ENABLE ROW LEVEL SECURITY');
+      await c.query(`CREATE POLICY tenant_pilot ON users TO ${role}
+        USING (org_id = nullif(current_setting('crm.org_id', true), ''))
+        WITH CHECK (org_id = nullif(current_setting('crm.org_id', true), ''))`);
+      await c.query(`SET LOCAL ROLE ${role}`);
+      expect((await c.query('SELECT id FROM users')).rows).toEqual([]);
+      await c.query('SAVEPOINT scoped');
+      await c.query("SELECT set_config('crm.org_id', $1, true)", [OTHER]);
+      expect((await c.query('SELECT id FROM users')).rows).toEqual([{ id: OTHER_USER }]);
+      expect((await c.query('UPDATE users SET name=name WHERE id=$1', [ANISHA])).rowCount).toBe(0);
+      await expect(c.query('UPDATE users SET org_id=$1 WHERE id=$2', [SURAASA, OTHER_USER])).rejects.toMatchObject({ code: '42501' });
+      await c.query('ROLLBACK TO SAVEPOINT scoped');
+      expect((await c.query('SELECT id FROM users')).rows).toEqual([]);
+    } finally {
+      await c.query('ROLLBACK');
+      c.release();
+    }
   });
 
   it('is safe to run again', async () => {

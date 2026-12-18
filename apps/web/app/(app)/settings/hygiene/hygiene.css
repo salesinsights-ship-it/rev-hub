@@ -1,0 +1,30 @@
+.hygiene-page {
+  display: grid;
+  gap: var(--s4);
+  grid-template-columns: minmax(0, 1fr);
+  scroll-margin-top: 90px;
+}
+.hygiene-page :is(.page-header,.page-actions,.tabs,.filter-bar) { flex-wrap: wrap; height: auto; gap: 10px; }
+.hygiene-page :is(.page-header,.card,.stat,.table-wrap,.tabs,button) { scroll-margin-block: 88px 20px; }
+.hygiene-page .page-header { position: static; }
+.hygiene-page .page-header-text { flex: 1 1 320px; }
+.hygiene-page :is(.card,.props dd,.stat .sub,.tabs,.filter-bar > *) { min-width: 0; max-width: 100%; }
+.hygiene-page :is(.stat .sub,.props dd,.badge,.af-quick-pill,td) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  height: auto;
+}
+.hygiene-page .stat .sub { overflow: visible; }
+.hygiene-page .table-wrap { overflow-x: auto; }
+.hygiene-page table { min-width: 680px; }
+.hygiene-page .stat-row { grid-template-columns: repeat(4,minmax(0,1fr)); }
+@media (max-width: 1180px) {
+  .main .hygiene-page .stat-row { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .main .hygiene-page .home-grid { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 560px) {
+  .main .hygiene-page .stat-row, .hygiene-page .props > div { grid-template-columns: minmax(0,1fr); }
+  .hygiene-page .props > div { gap: 4px; }
+  .hygiene-page .page-actions { justify-content: flex-start; }
+}

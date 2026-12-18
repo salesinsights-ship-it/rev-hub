@@ -35,6 +35,7 @@ export class IntegrationRunner {
   private readonly log = new Logger('Integrations');
   private readonly handlers = new Map<string, JobHandler>();
   private readonly matchers: EventMatcher[] = [];
+  private readonly background = new Set<Promise<void>>();
   private active: Promise<PassResult> | null = null;
 
   constructor(
@@ -56,8 +57,16 @@ export class IntegrationRunner {
 
   /** Starts a pass after the current reply without making anyone wait for it. */
   kick() {
-    const p = this.runIfNeeded().catch((e) => { this.log.error(`Background pass failed: ${(e as Error).message}`); });
-    waitUntil(p);
+    const p = this.runIfNeeded().then(() => {}, () => {
+      this.log.error({ event: 'integrations.background.failed' });
+    });
+    this.background.add(p);
+    waitUntil(p.finally(() => this.background.delete(p)));
+  }
+
+  async onModuleDestroy() {
+    // Let work triggered by the last response settle before the pool is closed.
+    await Promise.all(this.background);
   }
 
   /** A pass, but only if there is something to do (two small queries otherwise). */

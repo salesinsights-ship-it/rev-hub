@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sql } from 'drizzle-orm';
-import type { Db, PoolStats } from './client';
+import { knownEarlierMigration } from './migrate';
+import { clientTls, type Db, type PoolStats } from './client';
 import type { TenantDb } from './tenant';
 
 export interface HygieneOptions {
@@ -38,6 +39,7 @@ export interface HygieneMigrationRow {
   name: string;
   applied: boolean;
   checksumMatch: boolean | null;
+  compatible?: boolean;
   appliedAt: string | null;
 }
 
@@ -59,6 +61,7 @@ export interface HygieneReport {
     latencyMs: number;
     engine: string;
     sslActive: boolean | null;
+    backendSsl: boolean | null;
     archiveMode: string | null;
     rlsPoliciesCount: number;
     missingFkIndexesCount: number;
@@ -107,6 +110,8 @@ export function redactOperationalText(raw: string | null | undefined, maxLen = 2
   if (!raw) return 'No detail recorded';
   const cleaned = raw
     .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, 'postgresql://[redacted]')
+    .replace(/https?:\/\/[^\s'"]+/gi, '[redacted-url]')
+    .replace(/[^\s@]+@[^\s@]+/g, '[redacted-email]')
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')
     .replace(/\bv1\.[a-f0-9]{8}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[redacted-secret]')
     .replace(/(password|secret|token|key)\s*[:=]\s*[^\s,;]+/gi, '$1=[redacted]')
@@ -133,13 +138,13 @@ function inspectMigrationFiles(dir: string): { name: string; checksum: string }[
  * backup readiness, and masked operational logs. Executes inside a READ ONLY transaction with
  * a bounded local statement timeout so nothing can modify production data or lock tables.
  */
-export async function getDatabaseHygieneReport(t: TenantDb, _db: Db, opts: HygieneOptions): Promise<HygieneReport> {
+export async function getDatabaseHygieneReport(t: TenantDb, db: Db, opts: HygieneOptions): Promise<HygieneReport> {
   const started = Date.now();
   const checkedAt = new Date().toISOString();
   const migrationsDir = opts.migrationsDir ?? join(__dirname, '..', 'migrations');
 
   return t.transaction(async (tx) => {
-    await tx.execute(sql`SET TRANSACTION READ ONLY`);
+    await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY`);
     await tx.execute(sql`SET LOCAL statement_timeout = '5000'`);
 
     const orgId = t.orgId;
@@ -147,7 +152,10 @@ export async function getDatabaseHygieneReport(t: TenantDb, _db: Db, opts: Hygie
     // 1. Lightweight engine & security metadata (no credentials, hosts, or DSNs exposed)
     const metaRes = await tx.execute(sql`
       SELECT
-        substring(version() from '^PostgreSQL [0-9]+(\.[0-9]+)?') AS engine,
+        'PostgreSQL ' || split_part(current_setting('server_version'), ' ', 1) AS engine,
+        EXISTS (SELECT FROM pg_attribute WHERE attrelid = to_regclass('public.deal_line_items')
+          AND attname = 'deleted_at' AND NOT attisdropped AND NOT attnotnull
+          AND format_type(atttypid, atttypmod) = 'timestamp(3) with time zone') AS has_deleted_at,
         (SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()) AS ssl_active,
         current_setting('archive_mode', true) AS archive_mode,
         (SELECT count(*)::int FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE') AS table_count,
@@ -161,7 +169,8 @@ export async function getDatabaseHygieneReport(t: TenantDb, _db: Db, opts: Hygie
               SELECT 1 FROM pg_index i
               WHERE i.indrelid = c.conrelid
                 AND i.indisvalid
-                AND (i.indkey::smallint[])[1:array_length(c.conkey, 1)] = c.conkey
+                AND i.indpred IS NULL AND i.indnkeyatts >= cardinality(c.conkey)
+                AND (i.indkey::smallint[])[0:cardinality(c.conkey)-1] @> c.conkey
             )
         ) AS missing_fk_indexes
     `);
@@ -184,6 +193,7 @@ export async function getDatabaseHygieneReport(t: TenantDb, _db: Db, opts: Hygie
             name: f.name,
             applied: Boolean(hit),
             checksumMatch: hit ? hit.checksum === f.checksum : null,
+            compatible: !!hit && meta.has_deleted_at === true && knownEarlierMigration(f.name, hit.checksum, f.checksum),
             appliedAt: hit?.appliedAt ?? null,
           };
         })
@@ -193,8 +203,16 @@ export async function getDatabaseHygieneReport(t: TenantDb, _db: Db, opts: Hygie
           checksumMatch: null,
           appliedAt: hit.appliedAt,
         }));
+    if (diskFiles.length) {
+      const names = new Set(diskFiles.map(f => f.name));
+      for (const [name, hit] of appliedMap) if (!names.has(name)) {
+        migrationRows.push({ name, applied: true, checksumMatch: null, appliedAt: hit.appliedAt });
+      }
+    }
+    const unchecked = migrationRows.filter(m => m.applied && m.checksumMatch === null).length;
+    const compatible = migrationRows.filter(m => m.compatible).length;
     const pendingCount = migrationRows.filter((m) => !m.applied).length;
-    const mismatchCount = migrationRows.filter((m) => m.applied && m.checksumMatch === false).length;
+    const mismatchCount = migrationRows.filter((m) => m.applied && m.checksumMatch === false && !m.compatible).length;
 
     // 3. Exact org-scoped table counts
     const countsRes = await tx.execute(sql`
@@ -268,33 +286,45 @@ export async function getDatabaseHygieneReport(t: TenantDb, _db: Db, opts: Hygie
           WHERE d.org_id = ${orgId} AND d.deleted_at IS NULL AND ps.state = 'open' AND d.close_date IS NULL
         ) AS open_deals_no_close_date,
         (SELECT count(*)::int FROM outbox_events WHERE org_id = ${orgId} AND processed_at IS NULL AND created_at < now() - interval '5 minutes') AS stalled_outbox,
-        (SELECT count(*)::int FROM integration_jobs WHERE org_id = ${orgId} AND status IN ('retrying', 'dead')) AS failing_jobs,
+        (SELECT count(*)::int FROM integration_jobs WHERE org_id = ${orgId} AND (status IN ('retrying', 'dead')
+          OR (status = 'running' AND (locked_until IS NULL OR locked_until < now()))
+          OR (status = 'pending' AND run_at < now() - interval '5 minutes'))) AS failing_jobs,
         (SELECT count(*)::int FROM integration_executions WHERE org_id = ${orgId} AND status = 'failed' AND created_at >= now() - interval '30 days') AS failed_integrations,
         (SELECT count(*)::int FROM email_messages WHERE org_id = ${orgId} AND status = 'failed' AND created_at >= now() - interval '30 days') AS failed_emails,
         (SELECT count(*)::int FROM automation_executions WHERE org_id = ${orgId} AND status = 'failed' AND created_at >= now() - interval '30 days') AS failed_automations,
-        (SELECT count(*)::int FROM imports WHERE org_id = ${orgId} AND (status = 'failed' OR (status = 'running' AND created_at < now() - interval '15 minutes'))) AS failed_imports,
+        (SELECT count(*)::int FROM imports WHERE org_id = ${orgId} AND ((status = 'failed' AND created_at >= now() - interval '30 days') OR (status = 'running' AND created_at < now() - interval '15 minutes'))) AS failed_imports,
         (SELECT count(*)::int FROM email_accounts WHERE org_id = ${orgId} AND deleted_at IS NULL AND (status = 'error' OR last_error IS NOT NULL)) AS unhealthy_mailboxes
     `);
     const q = (integRes.rows[0] ?? {}) as Record<string, unknown>;
 
-    // Bounded sample items for actionable drill-down (up to 8 per active warning)
+    // Bounded sample items for actionable drill-down (up to 4 per relationship type)
     const orphanCount = n(q.orphan_leads) + n(q.orphan_contacts) + n(q.orphan_branches) + n(q.orphan_line_items);
     const orphanItems: HygieneItem[] = [];
     if (orphanCount > 0) {
       const sampleOrphans = await tx.execute(sql`
-        (SELECT id, title AS label, '/records/leads/' || id AS href, 'Lead references deleted/missing contact or branch' AS detail
+        (SELECT id, 'Review lead' AS label, '/records/leads/' || id AS href, 'Lead references deleted/missing contact or branch' AS detail
           FROM leads l WHERE l.org_id = ${orgId} AND l.deleted_at IS NULL
             AND ((l.contact_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM contacts x WHERE x.org_id = ${orgId} AND x.id = l.contact_id AND x.deleted_at IS NULL))
               OR (l.branch_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM school_branches b WHERE b.org_id = ${orgId} AND b.id = l.branch_id AND b.deleted_at IS NULL)))
           LIMIT 4)
         UNION ALL
-        (SELECT id, coalesce(nullif(btrim(concat_ws(' ', first_name, last_name)), ''), email::text, 'Contact') AS label, '/records/contacts/' || id AS href, 'Contact primary branch deleted/missing' AS detail
+        (SELECT id, 'Review contact' AS label, '/records/contacts/' || id AS href, 'Contact primary branch deleted/missing' AS detail
           FROM contacts x WHERE x.org_id = ${orgId} AND x.deleted_at IS NULL AND x.primary_branch_id IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM school_branches b WHERE b.org_id = ${orgId} AND b.id = x.primary_branch_id AND b.deleted_at IS NULL)
           LIMIT 4)
+        UNION ALL
+        (SELECT id, 'Review branch', '/records/school-branches/' || id, 'Group deleted or missing'
+          FROM school_branches b WHERE b.org_id = ${orgId} AND b.deleted_at IS NULL AND b.school_group_id IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM school_groups g WHERE g.org_id = ${orgId} AND g.id = b.school_group_id AND g.deleted_at IS NULL)
+          LIMIT 4)
+        UNION ALL
+        (SELECT id, 'Review line item', NULL, 'Deal deleted or missing'
+          FROM deal_line_items li WHERE li.org_id = ${orgId} AND li.deleted_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM deals d WHERE d.org_id = ${orgId} AND d.id = li.deal_id AND d.deleted_at IS NULL)
+          LIMIT 4)
       `);
       for (const r of sampleOrphans.rows as Record<string, unknown>[]) {
-        orphanItems.push({ id: String(r.id), label: String(r.label), href: String(r.href), detail: String(r.detail) });
+        orphanItems.push({ id: String(r.id), label: String(r.label), href: r.href ? String(r.href) : undefined, detail: String(r.detail) });
       }
     }
 
@@ -302,21 +332,21 @@ export async function getDatabaseHygieneReport(t: TenantDb, _db: Db, opts: Hygie
     const dupItems: HygieneItem[] = [];
     if (dupTotal > 0) {
       const sampleDups = await tx.execute(sql`
-        (SELECT lower(email) AS val, count(*)::int AS cnt, 'email' AS kind
+        (SELECT min(id::text) AS sample_id, count(*)::int AS cnt, 'email' AS kind
           FROM contacts WHERE org_id = ${orgId} AND deleted_at IS NULL AND email IS NOT NULL AND btrim(email::text) <> ''
           GROUP BY lower(email) HAVING count(*) > 1 ORDER BY cnt DESC LIMIT 4)
         UNION ALL
-        (SELECT k AS val, count(*)::int AS cnt, 'phone' AS kind
+        (SELECT min(id::text) AS sample_id, count(*)::int AS cnt, 'phone' AS kind
           FROM (
-            SELECT coalesce(nullif(mobile_e164, ''), nullif(phone_e164, '')) AS k
+            SELECT id, coalesce(nullif(mobile_e164, ''), nullif(phone_e164, '')) AS k
             FROM contacts WHERE org_id = ${orgId} AND deleted_at IS NULL
           ) p WHERE k IS NOT NULL GROUP BY k HAVING count(*) > 1 ORDER BY cnt DESC LIMIT 4)
       `);
       for (const r of sampleDups.rows as Record<string, unknown>[]) {
         dupItems.push({
-          id: `${String(r.kind)}:${String(r.val)}`,
-          label: `${String(r.val)} (${n(r.cnt)} records)`,
-          href: `/records/contacts?q=${encodeURIComponent(String(r.val))}`,
+          id: `${String(r.kind)}:${String(r.sample_id)}`,
+          label: `Review one of ${n(r.cnt)} records`,
+          href: `/records/contacts/${String(r.sample_id)}`,
           detail: `Shared ${String(r.kind)}`,
         });
       }
@@ -328,16 +358,16 @@ export async function getDatabaseHygieneReport(t: TenantDb, _db: Db, opts: Hygie
         key: 'migrations',
         label: 'Schema migration parity',
         category: 'schema',
-        severity: mismatchCount > 0 ? 'critical' : pendingCount > 0 ? 'high' : 'ok',
-        count: pendingCount + mismatchCount,
+        severity: mismatchCount > 0 ? 'critical' : pendingCount > 0 ? 'high' : unchecked || !diskFiles.length ? 'warning' : 'ok',
+        count: pendingCount + mismatchCount + unchecked,
         summary: mismatchCount > 0
           ? `${mismatchCount} applied migration(s) differ from SQL files on disk.`
           : pendingCount > 0
             ? `${pendingCount} migration file(s) not yet applied to this database.`
-            : diskFiles.length > 0
-              ? `${appliedMap.size} migrations applied and checksum-verified.`
-              : `${appliedMap.size} migrations recorded in database (SQL files not in serverless runtime).`,
-        actionHint: mismatchCount > 0 ? 'Inspect schema_migrations before deploying schema changes.' : pendingCount > 0 ? 'Review and apply pending migrations cleanly.' : 'Schema matches repository migrations.',
+            : unchecked || !diskFiles.length
+              ? `${unchecked} recorded migrations could not be compared with repository SQL.`
+              : `${appliedMap.size - compatible} exact checksums · ${compatible} documented earlier versions with validated schema.`,
+        actionHint: 'Compare the migration list with Git history and the deployed SQL files. Preserve applied checksums.',
       },
       {
         key: 'orphans',
@@ -397,8 +427,8 @@ export async function getDatabaseHygieneReport(t: TenantDb, _db: Db, opts: Hygie
             ? 'warning'
             : 'ok',
         count: n(q.stalled_outbox) + n(q.failing_jobs) + n(q.failed_integrations) + n(q.failed_emails) + n(q.failed_automations) + n(q.failed_imports) + n(q.unhealthy_mailboxes),
-        summary: `Stalled outbox: ${n(q.stalled_outbox)} · Retrying/dead jobs: ${n(q.failing_jobs)} · Failed 30d (integrations ${n(q.failed_integrations)}, emails ${n(q.failed_emails)}, automations ${n(q.failed_automations)}, imports ${n(q.failed_imports)})`,
-        actionHint: 'Inspect the operational error log below or open Settings -> Custom integrations / Email sending.',
+        summary: `Mailbox errors: ${n(q.unhealthy_mailboxes)} · Stalled outbox: ${n(q.stalled_outbox)} · Retrying, dead or overdue jobs: ${n(q.failing_jobs)} · Failed 30d (integrations ${n(q.failed_integrations)}, emails ${n(q.failed_emails)}, automations ${n(q.failed_automations)}, imports ${n(q.failed_imports)})`,
+        actionHint: 'Review the failed events and worker schedule. Confirm the external result before retrying a job. Historical failures remain for 30 days.',
       },
       {
         key: 'fk_indexes',
@@ -406,8 +436,8 @@ export async function getDatabaseHygieneReport(t: TenantDb, _db: Db, opts: Hygie
         category: 'schema',
         severity: missingFkCount > 0 ? 'warning' : 'ok',
         count: missingFkCount,
-        summary: `${missingFkCount} public foreign-key constraint(s) do not have a leading index matching their column order.`,
-        actionHint: 'Safe for current data volume; plan an additive index migration as row volume grows.',
+        summary: `${missingFkCount} public foreign-key constraint(s) do not have a leading index covering all key columns (partial indexes excluded).`,
+        actionHint: 'Review query plans for slow joins and parent updates before adding indexes.',
       },
       {
         key: 'backup_security',
@@ -419,6 +449,25 @@ export async function getDatabaseHygieneReport(t: TenantDb, _db: Db, opts: Hygie
         actionHint: 'Verify BACKUP_KEY (>=32 chars) and INTEGRATIONS_ENCRYPTION_KEY (>=32 chars) in server environment variables.',
       },
     ];
+
+    const sslActive = clientTls(db);
+    checks.push({
+      key: 'transport', category: 'security', label: 'Application database transport',
+      severity: sslActive === true ? 'ok' : sslActive === false && opts.deploymentTarget !== 'local' ? 'critical' : 'warning',
+      count: sslActive === true ? 0 : 1,
+      summary: sslActive === true ? 'Driver verified the TLS certificate.' : sslActive === false ? 'Driver socket is unencrypted.' : 'Driver transport is unknown.',
+      actionHint: 'Use certificate-validated TLS for the application connection. Check the proxy to database hop separately.',
+    }, {
+      key: 'scheduler', category: 'sync', label: 'Integration scheduler configuration',
+      severity: opts.deploymentTarget === 'vercel' && !opts.cronConfigured ? 'high' : 'ok',
+      count: opts.deploymentTarget === 'vercel' && !opts.cronConfigured ? 1 : 0,
+      summary: opts.deploymentTarget !== 'vercel' ? 'Vercel schedule does not apply here.' : opts.cronConfigured ? 'Cron secret configured. Execution history is external.' : 'Cron secret missing.',
+      actionHint: 'Check the last completed worker invocation and Apps Script triggers separately.',
+    }, {
+      key: 'recovery', category: 'security', label: 'Recovery evidence', severity: 'warning', count: 1,
+      summary: 'No verified backup receipt or restore drill is connected to this report.',
+      actionHint: 'Check the Drive export log and checksum, provider retention and isolated restore results.',
+    });
 
     // 5. Masked operational error logs (latest 30 across org sources, read-only)
     const logRes = await tx.execute(sql`
@@ -466,7 +515,7 @@ export async function getDatabaseHygieneReport(t: TenantDb, _db: Db, opts: Hygie
           id::text AS id,
           'import'::text AS source,
           'warning'::text AS severity,
-          'CSV import: ' || file_name AS title,
+          'CSV import failed' AS title,
           status || ' (' || rows_failed::text || ' row error(s))' AS detail,
           created_at AS at,
           '/import'::text AS href
@@ -480,7 +529,7 @@ export async function getDatabaseHygieneReport(t: TenantDb, _db: Db, opts: Hygie
           'auth'::text AS source,
           'warning'::text AS severity,
           'Failed sign-in attempt'::text AS title,
-          coalesce(email, 'Unknown account') AS detail,
+          'Account hidden' AS detail,
           at AS at,
           '/settings/users'::text AS href
         FROM login_events
@@ -494,14 +543,14 @@ export async function getDatabaseHygieneReport(t: TenantDb, _db: Db, opts: Hygie
       id: String(r.id),
       source: r.source as HygieneLogEntry['source'],
       severity: r.severity as HygieneLogEntry['severity'],
-      title: String(r.title ?? 'Event'),
+      title: redactOperationalText(String(r.title ?? 'Event')),
       detail: redactOperationalText(r.detail ? String(r.detail) : null),
       at: new Date(String(r.at)).toISOString(),
       href: r.href ? String(r.href) : undefined,
     }));
 
     const archiveMode = meta.archive_mode ? String(meta.archive_mode) : null;
-    const sslActive = meta.ssl_active === true ? true : meta.ssl_active === false ? false : null;
+    const backendSsl = meta.ssl_active === true ? true : meta.ssl_active === false ? false : null;
     const hasCritical = checks.some((ch) => ch.severity === 'critical');
     const hasHigh = checks.some((ch) => ch.severity === 'high');
     const hasWarning = checks.some((ch) => ch.severity === 'warning');
@@ -513,7 +562,7 @@ export async function getDatabaseHygieneReport(t: TenantDb, _db: Db, opts: Hygie
         connected: true,
         latencyMs: Date.now() - started,
         engine: meta.engine ? String(meta.engine) : 'PostgreSQL',
-        sslActive,
+        sslActive, backendSsl,
         archiveMode,
         rlsPoliciesCount: n(meta.rls_policies),
         missingFkIndexesCount: missingFkCount,
@@ -521,7 +570,7 @@ export async function getDatabaseHygieneReport(t: TenantDb, _db: Db, opts: Hygie
         pool: opts.pool ?? null,
         deploymentTarget: opts.deploymentTarget,
         migrations: {
-          totalFiles: migrationRows.length,
+          totalFiles: diskFiles.length,
           appliedCount: appliedMap.size,
           pendingCount,
           mismatchCount,
@@ -537,13 +586,11 @@ export async function getDatabaseHygieneReport(t: TenantDb, _db: Db, opts: Hygie
       backup: {
         endpointConfigured: opts.backupConfigured,
         lastVerifiedBackupAt: null,
-        lastRestoreTestStatus: 'Isolated unit/API test suite only; live restore not verified',
-        pitrStatus: opts.deploymentTarget === 'vercel'
-          ? 'Unknown (check Neon branch/PITR retention in provider console)'
-          : `Off locally (archive_mode=${archiveMode ?? 'unknown'})`,
+        lastRestoreTestStatus: 'No restore drill evidence connected',
+        pitrStatus: 'Unknown. Confirm the restore window with the database provider.',
         caveats: [
           'Export backups skip active auth sessions and redact scrypt passwords, OAuth tokens, API key hashes, and encrypted mailbox/integration secrets.',
-          'Password-only users must be issued temporary passwords and email/integration secrets re-entered after a CSV backup restore.',
+          'After a JSON export restore, issue temporary passwords and re-enter mailbox and integration secrets.',
           opts.deploymentTarget === 'local'
             ? 'Local PostgreSQL has no scheduled off-machine backup unless you run pg_dump or configure external storage.'
             : 'Verify Google Apps Script CRM_ADDRESS matches your production URL and run an isolated restore drill quarterly.',

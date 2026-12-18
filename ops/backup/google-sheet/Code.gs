@@ -128,10 +128,16 @@ function backUpNow() {
 
 /** Called by the nightly schedule. */
 function nightlyBackup() {
-  runBackup_('Nightly');
+  var result = runBackup_('Nightly');
+  if (!result.ok) throw new Error('Nightly export failed. Check the Backup log and trigger history.');
 }
 
 // ---- The backup --------------------------------------------------------------------------------------------------
+
+function digest_(blob) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, blob.getBytes())
+    .map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
+}
 
 function runBackup_(how) {
   var started = new Date();
@@ -179,28 +185,42 @@ function runBackup_(how) {
     var name = 'rev-hub-backup-' + Utilities.formatDate(started, TIME_ZONE, 'yyyy-MM-dd-HHmm') + '.json.gz';
     var json = JSON.stringify(backup);
     var gz = Utilities.gzip(Utilities.newBlob(json, 'application/json', name.replace(/\.gz$/, '')), name);
+    var expected = digest_(gz);
     var file = folder_().createFile(gz);
     file.setDescription('Rev Hub backup, ' + entry.total + ' rows. Restore: docs/google-sheet-backup.md');
     // Read it back and check it opens, so a broken file is reported tonight and not on the day it is needed.
-    var check = JSON.parse(Utilities.ungzip(file.getBlob().setContentType('application/x-gzip')).getDataAsString());
+    var saved = file.getBlob();
+    if (digest_(saved) !== expected) throw new Error('Drive export checksum mismatch');
+    var check = JSON.parse(Utilities.ungzip(saved.setContentType('application/x-gzip')).getDataAsString());
     if (check.format !== 'rev-hub-backup' || Object.keys(check.tables).length !== manifest.tables.length) throw new Error('The saved file did not read back correctly');
+    if (!manifest.tables.length || !check.tables.organizations || !check.tables.organizations.rows.length) throw new Error('Missing organization data');
+    manifest.tables.forEach(function (t) {
+      var table = check.tables[t.name];
+      if (!table || !Array.isArray(table.rows) || table.rows.length !== t.rows) throw new Error('Table count changed during export. Retry before retention cleanup.');
+    });
+    entry.receipt = 'Drive read-back verified ' + new Date().toISOString() + ' · ' + file.getSize() + ' bytes · SHA-256 ' + expected;
     entry.file = file.getUrl();
     entry.sizeKb = Math.round(file.getSize() / 1024);
 
-    // 2. Readable tabs. A problem here is noted but does not undo the Drive file.
-    try {
-      READABLE_TABS.forEach(function (tab) {
-        var t = backup.tables[tab[1]];
-        if (t) { var note = writeTab_(tab[0], t.rows); if (note) warnings.push(note); }
-      });
-    } catch (e) {
-      warnings.push('Readable tabs not fully updated: ' + e.message);
-    }
-
-    // The tabs now hold everything up to the moment the manifest was read: live sync carries on from there.
-    var cursors = {};
-    LIVE_TABLES.forEach(function (t) { cursors[t] = { since: manifest.generatedAt, after: '' }; });
-    PropertiesService.getScriptProperties().setProperty('SYNC_CURSORS', JSON.stringify(cursors));
+    // Only a complete, flushed tab may advance its own cursor.
+    var cursors = JSON.parse(props.getProperty('SYNC_CURSORS') || '{}');
+    var incomplete = [];
+    READABLE_TABS.forEach(function (tab) {
+      var t = backup.tables[tab[1]];
+      try {
+        if (!t) throw new Error('Missing table');
+        var note = writeTab_(tab[0], t.rows);
+        if (note) { warnings.push(note); incomplete.push(tab[1]); return; }
+        SpreadsheetApp.flush();
+        if (LIVE_TABLES.indexOf(tab[1]) >= 0) cursors[tab[1]] = { since: manifest.generatedAt, after: '' };
+      } catch (e) {
+        incomplete.push(tab[1]);
+        warnings.push(tab[0] + ' was not rebuilt. Retry the full rebuild.');
+      }
+    });
+    props.setProperty('SYNC_INCOMPLETE', JSON.stringify(incomplete));
+    props.setProperty('SYNC_CURSORS', JSON.stringify(cursors));
+    if (incomplete.length) throw new Error(warnings.join('; '));
     try { buildDashboard_(); } catch (e) { warnings.push('Dashboard not rebuilt: ' + e.message); }
 
     // 3. Old files to the bin.
@@ -208,11 +228,11 @@ function runBackup_(how) {
     if (removed) warnings.push(removed + ' old backup file(s) moved to the Drive bin');
 
     entry.status = warnings.some(function (w) { return !/moved to the Drive bin/.test(w); }) ? 'Done with warnings' : 'Done';
-    entry.notes = warnings.join('; ');
+    entry.notes = [entry.receipt].concat(warnings).join('; ');
     return { ok: true, total: entry.total };
   } catch (e) {
     entry.status = 'Failed';
-    entry.notes = String(e && e.message ? e.message : e);
+    entry.notes = entry.receipt ? entry.receipt + ' · Sheet refresh or retention failed. Review incomplete tabs and rerun.' : 'Export verification failed. Check the schedule, authorization and table counts. Retry without removing prior copies.';
     emailFailure_(entry);
     return { ok: false, error: entry.notes };
   } finally {
@@ -231,7 +251,7 @@ function getJson_(url, key) {
     if (code === 401) throw new Error('Rev Hub refused the backup key. Check that it matches BACKUP_KEY in Vercel (project "api"), then use Change the backup key.');
     if (code === 503) throw new Error('Backups are not switched on in Rev Hub yet: BACKUP_KEY is not set in Vercel (project "api"), or the API has not been redeployed since.');
     if (code === 404 && url.indexOf('/manifest') > 0) throw new Error('Rev Hub has no backup address at ' + url + '. Is the address right, and is the latest version deployed?');
-    last = 'HTTP ' + code + ': ' + res.getContentText().slice(0, 300);
+    last = 'HTTP ' + code;
     Utilities.sleep(5000 * attempt);
   }
   throw new Error('Rev Hub did not answer (' + last + ')');
@@ -423,7 +443,7 @@ function emailFailure_(e) {
       'Started: ' + Utilities.formatDate(e.started, TIME_ZONE, 'yyyy-MM-dd HH:mm') + ' (India time)',
       'Problem: ' + e.notes,
       '',
-      'The last good backup is still in the Drive folder "' + FOLDER_NAME + '".',
+      'Review previous verified files in the Drive folder "' + FOLDER_NAME + '".',
       'Backup log: ' + (ss ? ss.getUrl() : '(open the REVHUB sheet)'),
     ].join('\n'));
   } catch (err) { /* no mail quota left: the log row still shows the failure */ }
@@ -497,6 +517,8 @@ function runSync_(how) {
     var key = props.getProperty('BACKUP_KEY');
     if (!base || !key) throw new Error('Not set up yet: use REVHUB → Set up (first time)');
     var cursors = JSON.parse(props.getProperty('SYNC_CURSORS') || '{}');
+    var incomplete = JSON.parse(props.getProperty('SYNC_INCOMPLETE') || '[]');
+    if (incomplete.length) throw new Error('A tab requires a full rebuild');
     var summary = getJson_(base + '/api/backup/changes-summary', key);
     LIVE_TABLES.forEach(function (table) {
       var newest = summary.tables[table];
@@ -514,20 +536,21 @@ function runSync_(how) {
           page = got.next;
         }
         var written = upsert_(TAB_OF[table], rows);
+        SpreadsheetApp.flush();
         cursors[table] = last;
         props.setProperty('SYNC_CURSORS', JSON.stringify(cursors)); // saved per tab, so a later failure keeps this progress
         if (written) { entry.total += written; entry.per.push(TAB_OF[table] + ' ' + written); }
       } catch (e) {
-        entry.notes.push(TAB_OF[table] + ': ' + (e && e.message ? e.message : e));
+        entry.notes.push(TAB_OF[table] + ' refresh failed');
       }
     });
-    if (entry.notes.length) entry.status = 'Done with problems';
+    if (entry.notes.length) throw new Error('Partial refresh');
     props.setProperty('SYNC_FAILS', '0');
     props.setProperty('LAST_SYNC_OK', started.toISOString());
     return { ok: true, total: entry.total };
   } catch (e) {
     entry.status = 'Failed';
-    entry.notes.push(String(e && e.message ? e.message : e));
+    if (!entry.notes.length) entry.notes.push('Sync failed. Check the connection and rebuild incomplete tabs.');
     var fails = Number(props.getProperty('SYNC_FAILS') || '0') + 1;
     props.setProperty('SYNC_FAILS', String(fails));
     if (fails === ALERT_AFTER_FAILURES) emailSyncFailure_(entry.notes.join('; '));

@@ -1,3 +1,4 @@
+import { databaseUrl } from './client';
 // Nightly backup to Google Drive and a Google Sheet (docs/google-sheet-backup.md).
 //
 // The Google Apps Script in ops/backup/google-sheet asks the API for the list of tables (backupManifest), then
@@ -78,11 +79,15 @@ async function tables(db: Db): Promise<{ name: string; primaryKey: string[] }[]>
 
 export async function backupManifest(db: Db, now = new Date()): Promise<BackupManifest> {
   const list = await tables(db);
-  const out: BackupTableInfo[] = [];
-  for (const t of list) {
-    const [{ n }] = await rowsOf<{ n: string }>(db, sql`SELECT count(*)::text AS n FROM ${sql.identifier(t.name)}`);
-    out.push({ name: t.name, rows: Number(n), primaryKey: t.primaryKey, blanked: BACKUP_BLANKED_COLUMNS[t.name] ?? [] });
-  }
+  // One statement gives every count the same snapshot without a round trip per table.
+  const totals = list.length ? await rowsOf<{ name: string; n: string }>(db, sql.join(
+    list.map(t => sql`SELECT ${t.name}::text AS name, count(*)::text AS n FROM ${sql.identifier(t.name)}`),
+    sql` UNION ALL `,
+  )) : [];
+  const byName = new Map(totals.map(t => [t.name, Number(t.n)]));
+  const out: BackupTableInfo[] = list.map(t => ({
+    ...t, rows: byName.get(t.name)!, blanked: BACKUP_BLANKED_COLUMNS[t.name] ?? [],
+  }));
   const migrations = (await rowsOf<{ name: string }>(db, sql`SELECT name FROM schema_migrations ORDER BY name`)).map((m) => m.name);
   return { format: BACKUP_FORMAT, version: BACKUP_VERSION, generatedAt: now.toISOString(), migrations, tables: out, skippedTables: [...BACKUP_SKIPPED_TABLES] };
 }
@@ -204,12 +209,17 @@ export function checkBackupFile(b: unknown): asserts b is BackupFile {
  */
 export async function restoreBackup(url: string, backup: unknown, log: (m: string) => void = console.log): Promise<RestoreResult> {
   checkBackupFile(backup);
-  await refuseIfUsed(url); // before migrating, so a wrong address changes nothing at all
+  if (!backup.migrations.length || !backup.tables.organizations?.rows?.length ||
+      Object.values(backup.tables).some(t => !Array.isArray(t?.rows))) throw new Error('Incomplete export. Check table data before restoring.');
+  await refuseIfUsed(url, true); // before migrating, so a wrong address changes nothing at all
   const applied = await migrate(url, undefined, log);
-  const conn = new Client({ connectionString: url });
+  const conn = new Client({ connectionString: databaseUrl(url) });
   await conn.connect();
   try {
     const known = (await conn.query<{ name: string }>('SELECT name FROM schema_migrations ORDER BY name')).rows.map((r) => r.name);
+    if (known.some((name, i) => i < backup.migrations.length && backup.migrations[i] !== name)) {
+      throw new Error('Backup migration list is incomplete or out of order.');
+    }
     const newer = backup.migrations.filter((m) => !known.includes(m));
     if (newer.length) throw new Error(`This backup was made by a newer version of Rev Hub (${newer.join(', ')}). Restore it with that version of the code.`);
 
@@ -218,6 +228,11 @@ export async function restoreBackup(url: string, backup: unknown, log: (m: strin
     const targetTables = (await conn.query<{ name: string }>(`
       SELECT relname AS name FROM pg_class
        WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p') AND NOT relispartition AND relname <> 'schema_migrations'`)).rows.map((r) => r.name);
+    const skipped = new Set<string>(BACKUP_SKIPPED_TABLES);
+    if (Object.keys(backup.tables).some(t => skipped.has(t))) throw new Error('Export includes excluded tables.');
+    if (known.length === backup.migrations.length && targetTables.some(t => !skipped.has(t) && !Object.hasOwn(backup.tables, t))) {
+      throw new Error('Incomplete export. A required table is missing.');
+    }
     const missing = Object.keys(backup.tables).filter((t) => !targetTables.includes(t));
     if (missing.length) throw new Error(`The backup has tables this database does not: ${missing.join(', ')}`);
 
@@ -259,6 +274,8 @@ export async function restoreBackup(url: string, backup: unknown, log: (m: strin
         counts[t] = rows.length;
         if (rows.length) log(`restored ${t}: ${rows.length}`);
       }
+      const actual = await conn.query(order.map((t, i) => `SELECT $${i + 1}::text AS name, count(*)::int AS n FROM "${t}"`).join(' UNION ALL '), order);
+      if (actual.rows.some(r => counts[r.name] !== r.n)) throw new Error('Restored table counts differ from the export.');
       await conn.query('COMMIT');
     } catch (e) {
       await conn.query('ROLLBACK');
@@ -271,10 +288,15 @@ export async function restoreBackup(url: string, backup: unknown, log: (m: strin
 }
 
 /** Throws if any table holding real work exists and has rows. */
-async function refuseIfUsed(url: string) {
-  const conn = new Client({ connectionString: url });
+async function refuseIfUsed(url: string, requireNew = false) {
+  const conn = new Client({ connectionString: databaseUrl(url) });
   await conn.connect();
   try {
+    if (requireNew) {
+      const existing = await conn.query("SELECT 1 FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r','p','f') LIMIT 1");
+      if (existing.rowCount) throw new Error('The target already has data or tables. Restore only into a brand-new empty database.');
+      return;
+    }
     for (const t of WORK_TABLES) {
       const exists = (await conn.query<{ r: string | null }>('SELECT to_regclass($1)::text AS r', [`public.${t}`])).rows[0].r;
       if (!exists) continue; // brand-new database: no tables yet

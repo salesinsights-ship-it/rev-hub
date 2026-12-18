@@ -1,4 +1,5 @@
 'use client';
+import './hygiene.css';
 import { ColoredSelect } from '@/components/colored-select';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -18,7 +19,7 @@ interface HygieneCheck {
   actionHint: string;
   items?: HygieneItem[];
 }
-interface HygieneMigrationRow { name: string; applied: boolean; checksumMatch: boolean | null; appliedAt: string | null }
+interface HygieneMigrationRow { name: string; applied: boolean; checksumMatch: boolean | null; compatible?: boolean; appliedAt: string | null }
 interface HygieneLogEntry {
   id: string;
   source: 'integration' | 'automation' | 'email' | 'import' | 'auth';
@@ -36,6 +37,7 @@ interface HygieneReport {
     latencyMs: number;
     engine: string;
     sslActive: boolean | null;
+    backendSsl?: boolean | null;
     archiveMode: string | null;
     rlsPoliciesCount: number;
     missingFkIndexesCount: number;
@@ -120,8 +122,9 @@ export default function HygienePage() {
           .catch(() => null),
       ]);
       setReport(h);
-      if (r) setPing(r);
+      setPing(r);
     } catch (e) {
+      setReport(null); setPing(null);
       setError((e as Error).message);
     } finally {
       setLoading(false);
@@ -174,13 +177,13 @@ export default function HygienePage() {
   const issueChecks = report ? report.checks.filter((c) => c.severity !== 'ok').length : 0;
 
   return (
-    <>
+    <div className="hygiene-page">
       <PageHeader
         title="Database health & CRM hygiene"
         description="Read-only verification of PostgreSQL connectivity, schema migrations, record integrity, backup readiness, and masked operational failures."
         actions={
           <>
-            {report && (
+            {loading ? <Badge tone="info">Checking…</Badge> : report && (
               <Badge tone={statusTone(report.overallStatus)}>{statusLabel(report.overallStatus)}</Badge>
             )}
             <Button variant="primary" icon="refresh" loading={loading} onClick={() => void load()}>
@@ -208,37 +211,37 @@ export default function HygienePage() {
           <div className="stat-row">
             <div className="stat">
               <span className="label">Database connection</span>
-              <span className="value">{report.database.connected ? 'Connected' : 'Unavailable'}</span>
+              <span className="value">{ping && !ping.db ? 'Readiness failed' : report.database.connected ? 'Connected' : 'Unavailable'}</span>
               <span className="sub">
-                {report.database.engine} · Query {report.database.latencyMs}ms
-                {ping?.latencyMs !== null && ping?.latencyMs !== undefined ? ` · Readiness ${ping.latencyMs}ms` : ''}
+                {report.database.engine} · Report {report.database.latencyMs}ms
+                {ping?.ok && ping.db ? ` · Readiness ${ping.latencyMs ?? '—'} ms` : ''}
               </span>
             </div>
             <div className="stat">
               <span className="label">Schema migrations</span>
               <span className={`value${report.database.migrations.pendingCount || report.database.migrations.mismatchCount ? ' alert' : ''}`}>
-                {report.database.migrations.appliedCount} / {report.database.migrations.totalFiles} applied
+                {report.database.migrations.totalFiles ? report.database.migrations.appliedCount + ' / ' + report.database.migrations.totalFiles + ' applied' : 'SQL unavailable'}
               </span>
               <span className="sub">
-                {report.database.migrations.mismatchCount > 0
+                {!report.database.migrations.totalFiles ? 'Checksums unavailable' : report.database.migrations.mismatchCount > 0
                   ? `${report.database.migrations.mismatchCount} checksum mismatch`
                   : `${report.database.tableCount} tables · ${report.database.missingFkIndexesCount} FKs unindexed`}
               </span>
             </div>
             <div className="stat">
-              <span className="label">Integrity &amp; sync checks</span>
+              <span className="label">Health checks</span>
               <span className={`value${issueChecks > 0 ? ' alert' : ''}`}>
                 {issueChecks === 0 ? `${report.checks.length} / ${report.checks.length} passing` : `${issueChecks} check${issueChecks === 1 ? '' : 's'} flagged`}
               </span>
               <span className="sub">
-                {totalBusinessRecords} CRM records checked · Checked {when(report.checkedAt, true)}
+                {totalBusinessRecords.toLocaleString()} core records · Checked {when(report.checkedAt, true)}
               </span>
             </div>
             <div className="stat">
               <span className="label">Verified backup status</span>
-              <span className="value">Not verified</span>
+              <span className="value">{report.backup.lastVerifiedBackupAt ? when(report.backup.lastVerifiedBackupAt, true) : 'Unverified'}</span>
               <span className="sub">
-                Export key: {report.backup.endpointConfigured ? 'Configured' : 'Not configured'} · PITR: {report.database.archiveMode === 'on' ? 'WAL archiving' : 'Not verified'}
+                Export key: {report.backup.endpointConfigured ? 'Configured' : 'Not configured'} · PITR: {report.backup.pitrStatus}
               </span>
             </div>
           </div>
@@ -249,17 +252,21 @@ export default function HygienePage() {
                 <div><dt>Runtime environment</dt><dd>{targetLabel(report.database.deploymentTarget)}</dd></div>
                 <div>
                   <dt>Database readiness</dt>
-                  <dd><Badge tone={report.database.connected ? 'success' : 'danger'}>{report.database.connected ? 'Connected' : 'Unreachable'}</Badge></dd>
+                  <dd>{ping ? <Badge tone={ping.db && ping.ok ? 'success' : 'danger'}>{ping.db && ping.ok ? 'Ready' : 'Failed'}</Badge> : <Badge tone="neutral">Unknown</Badge>}</dd>
                 </div>
                 <div>
-                  <dt>Transport TLS / SSL</dt>
+                  <dt>API to database TLS</dt>
                   <dd>
                     {report.database.sslActive === true
-                      ? <Badge tone="success">Encrypted (SSL active)</Badge>
+                      ? <Badge tone="success">Certificate verified</Badge>
                       : report.database.sslActive === false
-                        ? <Badge tone="warning">Off (local / unencrypted socket)</Badge>
+                        ? <Badge tone={report.database.deploymentTarget === 'local' ? 'warning' : 'danger'}>Unencrypted</Badge>
                         : <Badge tone="neutral">Unknown</Badge>}
                   </dd>
+                </div>
+                <div>
+                  <dt>PostgreSQL server hop</dt>
+                  <dd>{report.database.backendSsl == null ? 'Unknown' : report.database.backendSsl ? 'TLS active' : 'No TLS seen by PostgreSQL. Check the pooler or proxy.'}</dd>
                 </div>
                 <div>
                   <dt>Connection pool</dt>
@@ -284,7 +291,7 @@ export default function HygienePage() {
                 <div>
                   <dt>Active record counts</dt>
                   <dd className="small muted">
-                    {report.counts.contacts} contacts · {report.counts.leads} leads · {report.counts.deals} deals ({report.counts.dealLineItems} line items) · {report.counts.schoolBranches} branches · {report.counts.schoolGroups} groups · {report.counts.activities} activities
+                    {report.counts.contacts.toLocaleString()} contacts · {report.counts.leads.toLocaleString()} leads · {report.counts.deals.toLocaleString()} deals ({report.counts.dealLineItems.toLocaleString()} line items) · {report.counts.schoolBranches.toLocaleString()} branches · {report.counts.schoolGroups.toLocaleString()} groups · {report.counts.activities.toLocaleString()} activities
                   </dd>
                 </div>
               </dl>
@@ -410,9 +417,9 @@ export default function HygienePage() {
                 <tbody>
                   {filteredChecks.map((c) => (
                     <tr key={c.key}>
-                      <td><strong>{c.label}</strong><div className="small muted">{c.category}</div></td>
+                      <td><strong>{c.label}</strong><div className="small muted">{c.category} · Checked {when(report.checkedAt, true)}</div></td>
                       <td><Badge tone={severityTone(c.severity)}>{severityLabel(c.severity)}</Badge></td>
-                      <td className="num">{c.count}</td>
+                      <td className="num">{c.count.toLocaleString()}</td>
                       <td>
                         <div>{c.summary}</div>
                         <div className="small muted">{c.actionHint}</div>
@@ -429,7 +436,7 @@ export default function HygienePage() {
           </Card>
 
           <Card
-            title={`Applied schema migrations (${report.database.migrations.appliedCount}/${report.database.migrations.totalFiles})`}
+            title={report.database.migrations.totalFiles ? 'Applied schema migrations (' + report.database.migrations.appliedCount + '/' + report.database.migrations.totalFiles + ')' : 'Migration files unavailable'}
             actions={
               <Button size="sm" onClick={() => setShowMigrations((s) => !s)}>
                 {showMigrations ? 'Hide list' : 'Show migrations'}
@@ -439,9 +446,9 @@ export default function HygienePage() {
             {!showMigrations ? (
               <p className="small muted">
                 Latest migration applied: {report.database.migrations.latestAppliedAt ? when(report.database.migrations.latestAppliedAt, true) : 'Unknown'}.{' '}
-                {report.database.migrations.pendingCount === 0 && report.database.migrations.mismatchCount === 0
+                {report.database.migrations.items.length > 0 && report.database.migrations.items.every(m => m.checksumMatch === true)
                   ? 'All repository SQL files match recorded SHA-256 checksums.'
-                  : 'Pending migrations or checksum differences detected — expand list to inspect.'}
+                  : 'Expand the migration list to review earlier versions, pending files or unavailable checksums.'}
               </p>
             ) : (
               <div className="table-wrap">
@@ -455,7 +462,7 @@ export default function HygienePage() {
                         <td><code>{m.name}</code></td>
                         <td><Badge tone={m.applied ? 'success' : 'warning'}>{m.applied ? 'Applied' : 'Pending'}</Badge></td>
                         <td>
-                          {m.checksumMatch === true
+                          {m.compatible ? <Badge tone="info">Earlier SQL · schema verified</Badge> : m.checksumMatch === true
                             ? <Badge tone="success">Verified</Badge>
                             : m.checksumMatch === false
                               ? <Badge tone="danger">Mismatch</Badge>
@@ -542,6 +549,7 @@ export default function HygienePage() {
                   <Badge tone={severityTone(selectedCheck.severity)}>{severityLabel(selectedCheck.severity)}</Badge>{' '}
                   <span className="small muted">Category: {selectedCheck.category} · Count: {selectedCheck.count}</span>
                 </div>
+                <p>Checked {new Date(report.checkedAt).toLocaleString()} · Read only</p>
                 <p>{selectedCheck.actionHint}</p>
                 {selectedCheck.items && selectedCheck.items.length > 0 ? (
                   <div>
@@ -570,6 +578,6 @@ export default function HygienePage() {
           )}
         </>
       )}
-    </>
+    </div>
   );
 }

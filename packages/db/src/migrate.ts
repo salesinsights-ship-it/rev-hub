@@ -1,3 +1,4 @@
+import { databaseUrl } from './client';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -13,6 +14,11 @@ const EARLIER_VERSIONS: Record<string, string[]> = {
   '0007_crm_enhancements.sql': ['41604183c1ac9f5fe5171ac4be1bd32c55692152641e2276321aafc633850859'],
 };
 
+export function knownEarlierMigration(name: string, stored: string, current: string) {
+  return current === '5523f210a5911686265f8606103f5c5327ada94612c78d5863129e02ff150151'
+    && (EARLIER_VERSIONS[name] ?? []).includes(stored);
+}
+
 /**
  * Applies migrations/NNNN_name.sql in order, once each, recording them in schema_migrations.
  * PostgreSQL can undo table changes, so each file runs inside one transaction: it either applies
@@ -20,7 +26,7 @@ const EARLIER_VERSIONS: Record<string, string[]> = {
  * Run as the database owner (the app user cannot change tables).
  */
 export async function migrate(url: string, dir = join(__dirname, '..', 'migrations'), log = console.log) {
-  const conn = new Client({ connectionString: url });
+  const conn = new Client({ connectionString: databaseUrl(url) });
   await conn.connect();
   try {
     await conn.query('SELECT pg_advisory_lock(8675309)');
@@ -37,7 +43,7 @@ export async function migrate(url: string, dir = join(__dirname, '..', 'migratio
       const body = readFileSync(join(dir, f), 'utf8').replace(/\r\n/g, '\n');
       const sum = createHash('sha256').update(body).digest('hex');
       if (done.has(f)) {
-        if (done.get(f) !== sum && !(EARLIER_VERSIONS[f] ?? []).includes(done.get(f)!)) throw new Error(`Migration ${f} was changed after it ran. Add a new file instead.`);
+        if (done.get(f) !== sum && !knownEarlierMigration(f, done.get(f)!, sum)) throw new Error(`Migration ${f} was changed after it ran. Add a new file instead.`);
         continue;
       }
       log(`applying ${f}`);

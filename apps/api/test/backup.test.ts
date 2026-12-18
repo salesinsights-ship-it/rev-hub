@@ -111,6 +111,7 @@ describe('Google Sheet backup export', () => {
   it('restores into a new empty database with the same rows', async () => {
     const backup = await downloadBackup();
     expect(JSON.stringify(backup)).not.toContain('session-token-must-not-leave');
+    await expect(restoreBackup(env.url, { ...backup, tables: {} })).rejects.toThrow(/Incomplete export/);
     const name = `crm_restore_${Date.now()}`;
     await adminQuery(`CREATE DATABASE "${name}" ENCODING 'UTF8' TEMPLATE template0`);
     const url = serverUrl(name);
@@ -122,6 +123,8 @@ describe('Google Sheet backup export', () => {
       try {
         const contacts = await db.select().from(schema.contacts);
         expect(contacts).toHaveLength(2500);
+        const orphaned = await pool.query('SELECT count(*)::int AS n FROM contacts c LEFT JOIN school_branches b ON (b.org_id,b.id)=(c.org_id,c.primary_branch_id) WHERE c.primary_branch_id IS NOT NULL AND b.id IS NULL');
+        expect(orphaned.rows[0].n).toBe(0);
         const original = await env.db.select().from(schema.contacts);
         const byId = new Map(original.map((c) => [c.id, c]));
         for (const c of contacts.slice(0, 50)) expect(c).toEqual(byId.get(c.id));

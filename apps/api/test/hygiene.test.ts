@@ -68,6 +68,12 @@ beforeAll(async () => {
     status: 'new',
   });
 
+  await env.db.insert(schema.integrationJobs).values([
+    { orgId: SURAASA, kind: 'test', payload: {}, status: 'running', lockedUntil: new Date(0) },
+    { orgId: OTHER, kind: 'test', payload: {}, status: 'dead' },
+    { orgId: SURAASA, kind: 'test', payload: {}, status: 'pending', runAt: new Date(Date.now() + 3600000) },
+  ]);
+
   // 3) Masked integration error in SURAASA + another org's error to verify org isolation
   const integId = newId();
   const otherIntegId = newId();
@@ -146,7 +152,16 @@ describe('Health and CRM Hygiene endpoints', () => {
     const dups = r.body.checks.find((c: { key: string }) => c.key === 'duplicates');
     expect(dups.count).toBe(1);
     expect(dups.severity).toBe('warning');
-    expect(dups.items[0].label).toContain('+919876543210');
+    expect(dups.items[0].href).toMatch(/^\/records\/contacts\//);
+    expect(JSON.stringify(dups)).not.toContain('+919876543210');
+    expect(r.body.database.engine).toMatch(/^PostgreSQL [0-9]+[.]/);
+    expect(r.body.database.sslActive).toBe(false);
+    expect(r.body.database.migrations.appliedCount).toBeGreaterThan(0);
+    expect(r.body.checks.find((c: { key: string }) => c.key === 'recovery').severity).toBe('warning');
+
+    const queues = r.body.checks.find((c: { key: string }) => c.key === 'async_queues');
+    expect(queues.summary).toContain('overdue jobs: 1');
+    expect(queues.severity).toBe('high');
 
     // Verify masking and cross-org isolation in logs
     const serialized = JSON.stringify(r.body);

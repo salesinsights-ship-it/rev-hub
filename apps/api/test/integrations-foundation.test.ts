@@ -5,7 +5,8 @@ import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { and, eq } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { EmailService } from '../src/email/email.service';
+import { vi, afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { TenantDb, claimJobs, createIntegration, enqueueJob, logExecution, backoffMs, schema, type JobRow } from '@crm/db';
 import { freshDatabase } from '@crm/db/src/test-db';
 import { AppModule } from '../src/app.module';
@@ -378,6 +379,22 @@ describe('events, jobs and the integrations API', () => {
     expect(audit.map((a) => a.action)).toEqual(expect.arrayContaining(['integration.create', 'integration.activate', 'integration.pause']));
   });
 
+  it('waits for a background pass before releasing database resources', async () => {
+    let finish!: () => void;
+    const pending = new Promise<null>(resolve => { finish = () => resolve(null); });
+    const run = vi.spyOn(runner, 'runIfNeeded').mockReturnValueOnce(pending);
+    try {
+      runner.kick();
+      let stopped = false;
+      const shutdown = runner.onModuleDestroy().then(() => { stopped = true; });
+      await new Promise(resolve => setImmediate(resolve));
+      expect(stopped).toBe(false);
+      finish();
+      await shutdown;
+      expect(stopped).toBe(true);
+    } finally { finish(); run.mockRestore(); }
+  });
+
   it('the scheduled route needs the cron secret', async () => {
     await srv().get('/api/integrations/cron').expect(503);
     process.env.CRON_SECRET = 'cron-secret-for-tests-1234';
@@ -385,5 +402,13 @@ describe('events, jobs and the integrations API', () => {
     await srv().get('/api/integrations/cron').set('authorization', 'Bearer wrong').expect(401);
     const r = await srv().get('/api/integrations/cron').set('authorization', 'Bearer cron-secret-for-tests-1234').expect(200);
     expect(r.body).toHaveProperty('jobs');
+    const failure = vi.spyOn(app.get(EmailService), 'scheduled').mockRejectedValueOnce(new Error('sensitive provider detail'));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const partial = await srv().get('/api/integrations/cron').set('authorization', 'Bearer cron-secret-for-tests-1234').expect(200);
+      expect(partial.body.email.error).toBe('Scheduled email processing failed');
+      expect(log).toHaveBeenCalledWith(expect.objectContaining({ event: 'cron.partial' }));
+      expect(JSON.stringify(log.mock.calls)).not.toContain('sensitive provider detail');
+    } finally { log.mockRestore(); failure.mockRestore(); }
   });
 });

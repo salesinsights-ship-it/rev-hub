@@ -43,7 +43,11 @@ const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } })
 await ctx.addCookies([await sessionFor(ADMIN)]);
 const p = await ctx.newPage();
 const pageErrors = [];
-p.on('pageerror', (e) => pageErrors.push(e.message));
+p.on('pageerror', (e) => {
+  const path = new URL(p.url()).pathname.replace(/[0-9a-f-]{36}/gi, ':id');
+  pageErrors.push(path + ' ' + e.message);
+  console.error('Browser error on', path, e.name);
+});
 const toast = (text) => p.locator('.toast', { hasText: text }).first().waitFor({ timeout: 8000 });
 
 const leadTitle = `E2E lead ${stamp}`;
@@ -407,6 +411,33 @@ await check('Contacts refreshes a queued email to Sent without reloading the pag
     await p.getByRole('columnheader', { name: 'Email disposition' }).waitFor({ timeout: 5000 });
     await p.locator('tbody tr').first().getByText('Sent', { exact: true }).waitFor({ timeout: 5000 });
   } finally { await progress.close(); await p.unroute(pattern); }
+});
+
+await check('Database hygiene is readable at desktop, tablet and mobile widths', async () => {
+  await p.goto(BASE + '/settings/hygiene');
+  await p.getByText(/PostgreSQL [0-9]+[.]/).first().waitFor({ timeout: 10000 });
+  const run = p.getByRole('button', { name: 'Run health check' });
+  await p.getByRole('button', { name: 'Show migrations' }).click();
+  for (const width of [1440, 820, 390]) {
+    await p.setViewportSize({ width, height: 850 });
+    await p.evaluate(() => window.scrollTo(0, 0));
+    await p.waitForFunction(() => document.fonts.status === 'loaded');
+    const errors = await p.locator('.hygiene-page').evaluate(el => {
+      const heading = el.querySelector('h1').getBoundingClientRect();
+      const bar = document.querySelector('.topbar')?.getBoundingClientRect();
+      return [
+        bar && heading.top < bar.bottom - 1 && 'covered heading',
+        document.documentElement.scrollWidth > innerWidth + 1 && 'page overflow',
+        ...Array.from(el.querySelectorAll('.stat, .stat .sub, .page-actions, .props dd')).map(x =>
+          x.scrollWidth > x.clientWidth + 2 && x.className),
+      ].filter(Boolean);
+    });
+    if (errors.length) throw new Error(width + 'px ' + errors.join(', '));
+  }
+  const refresh = p.waitForResponse(r => r.url().endsWith('/api/hygiene') && r.request().method() === 'GET');
+  await run.click();
+  if (!(await refresh).ok()) throw new Error('Read-only health check failed');
+  await p.setViewportSize({ width: 1440, height: 900 });
 });
 
 await check('No uncaught errors in the browser', async () => { if (pageErrors.length) throw new Error(pageErrors.join(' | ')); });
