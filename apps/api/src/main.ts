@@ -62,6 +62,7 @@ async function main() {
   });
   server.all('/api/auth/*splat', toNodeHandler(auth));
   // CSV imports send the file in the request body (up to 100,000 rows); everything else is small.
+  server.use('/api/email-templates', express.json({ limit: '3mb' }));
   server.use('/api/email/batches/:id/start', express.json({ limit: '3mb' }));
   server.use('/api/imports', express.json({ limit: '30mb' }));
   server.use('/api/quality/import-check', express.json({ limit: '30mb' }));

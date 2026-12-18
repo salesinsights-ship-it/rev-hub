@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
-import { applyFixes, checkImportDuplicates, cleaningQueue, duplicateGroups, mergeContacts, qualitySummary, verifyContact, type Actor, type QualityOptions, type TenantDb } from '@crm/db';
+import { applyFixes, checkImportDuplicates, cleaningQueue, duplicateGroups, mergeContacts, qualitySummary, verifyChannel, verifyContact, type Actor, type QualityOptions, type TenantDb } from '@crm/db';
 import { Act, Tenant } from './session.guard';
 
 /**
@@ -11,6 +11,9 @@ import { Act, Tenant } from './session.guard';
 export class QualityController {
   @Get('summary')
   summary(@Tenant() t: TenantDb, @Act() a: Actor, @Query() q: QualityOptions) { return qualitySummary(t, a, q); }
+
+  @Post('verify-channel/:id') @HttpCode(200)
+  channel(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string, @Body() b: { channel?: string; value?: string }) { return verifyChannel(t, a, id, b); }
 
   @Post('verify/:id') @HttpCode(200)
   verify(@Tenant() t: TenantDb, @Act() a: Actor, @Param('id') id: string, @Body() b: { verified?: boolean }) { return verifyContact(t, a, id, b?.verified !== false); }

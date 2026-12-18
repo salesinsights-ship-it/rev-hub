@@ -111,3 +111,19 @@ describe('email templates', () => {
     expect(plainTextToHtml('Hi <b>you</b>\nline two\n\nnew para')).toContain('<p style="margin:0 0 1em">Hi &lt;b&gt;you&lt;/b&gt;<br>line two</p><p style="margin:0 0 1em">new para</p>');
   });
 });
+
+it('stores template files, omits file data from lists and supports explicit removal', async () => {
+  const path = '/api/email-templates';
+  const file = { filename: 'Handout.pdf', base64: Buffer.from('%PDF-1.7 sample').toString('base64') };
+  const owner = as(U.rep1);
+  await api().post(path).set(owner).send({ ...intro, attachments: [{ ...file, filename: 'bad.exe' }] }).expect(400);
+  const result = await api().post(path).set(owner).send({ ...intro, name: 'Handout', attachments: [file] }).expect(201);
+  const url = path + '/' + result.body.id;
+  const row = (await api().get(path).set(owner).expect(200)).body.find((r: { id: string }) => r.id === result.body.id);
+  expect(row.attachmentCount).toBe(1);
+  expect(row.attachments).toBeUndefined();
+  await api().patch(url).set(owner).send({ subject: 'Updated' }).expect(204);
+  expect((await api().get(url).set(owner).expect(200)).body.attachments).toMatchObject([file]);
+  await api().patch(url).set(owner).send({ attachments: [] }).expect(204);
+  expect((await api().get(url).set(owner).expect(200)).body.attachments).toEqual([]);
+});

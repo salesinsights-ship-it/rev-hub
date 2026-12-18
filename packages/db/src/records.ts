@@ -28,7 +28,7 @@ export const DESIGNATIONS = ['Principal', 'School Head', 'Vice Principal', 'HR H
 export const BOARDS = ['CBSE', 'ICSE', 'IB', 'Cambridge', 'State', 'Other'] as const;
 export const LIFECYCLE = ['Subscriber', 'Lead', 'Marketing qualified', 'Sales qualified', 'Opportunity', 'Customer', 'Other'] as const;
 // The standard disposition list (admins can replace it under Custom fields). The first seven are the original values.
-export const CONTACT_DISPOSITIONS = ['New', 'Open', 'In progress', 'Connected', 'Qualified', 'Disqualified', 'Do not contact', 'Attempting', 'Interested', 'Not interested', 'Call back later', 'Wrong contact'] as const;
+export const CONTACT_DISPOSITIONS = ['New', 'Verified', 'Open', 'In progress', 'Connected', 'Qualified', 'Disqualified', 'Do not contact', 'Attempting', 'Interested', 'Not interested', 'Call back later', 'Wrong contact'] as const;
 export const SOURCES = ['Manual', 'Import', 'Scraped', 'Web form', 'Webinar', 'Referral', 'Event', 'Cold outreach', 'Partner', 'API', 'Other'] as const;
 export const CURRENCIES = ['INR', 'AED', 'USD'] as const;
 export const LEAD_STATUSES = ['new', 'attempting', 'connected', 'qualified', 'disqualified'] as const;

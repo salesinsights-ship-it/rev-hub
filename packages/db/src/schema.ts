@@ -465,6 +465,7 @@ export const reports = pgTable('reports', {
 // ---- Email templates (migration 0005) ----
 
 export const emailTemplates = pgTable('email_templates', {
+  attachments: json('attachments').$type<import('./email-files').EmailFile[]>().notNull().default([]),
   id: id().primaryKey(),
   orgId: id('org_id').notNull(),
   name: varchar('name', { length: 120 }).notNull(),

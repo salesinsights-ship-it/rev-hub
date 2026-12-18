@@ -80,7 +80,7 @@ export const bySlug = (slug: string) => OBJECTS.find((o) => o.slug === slug);
 export const byKey = (key: string) => OBJECTS.find((o) => o.key === key);
 
 export const LEAD_STATUS: Record<string, string> = { new: 'New', attempting: 'Attempting', connected: 'Connected', qualified: 'Qualified', disqualified: 'Disqualified' };
-export const CONTACT_DISPOSITIONS = ['New', 'Open', 'In progress', 'Connected', 'Qualified', 'Disqualified', 'Do not contact', 'Attempting', 'Interested', 'Not interested', 'Call back later', 'Wrong contact'] as const;
+export const CONTACT_DISPOSITIONS = ['New', 'Verified', 'Open', 'In progress', 'Connected', 'Qualified', 'Disqualified', 'Do not contact', 'Attempting', 'Interested', 'Not interested', 'Call back later', 'Wrong contact'] as const;
 
 export function money(amount: unknown, currency = 'INR') {
   if (amount === null || amount === undefined || amount === '') return '';

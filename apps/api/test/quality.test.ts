@@ -223,3 +223,26 @@ describe('dashboard numbers', () => {
     await api().get('/api/quality/summary?from=2026-12-10&to=2026-01-01').set(as(ADMIN)).expect(400);
   });
 });
+
+it('requires current channel evidence and advances only new contacts', async () => {
+  const rep = as(U.rep1);
+  const email = 'channel@verification.test';
+  const id = (await api().post('/api/records/contacts').set(rep).send({ email, leadStatus: 'New' }).expect(201)).body.id;
+  const route = '/api/quality/verify-channel/' + id;
+  await api().post(route).set(rep).send({ channel: 'email', value: 'old@example.test' }).expect(409);
+  await api().post(route).set(rep).send({ channel: 'email', value: email }).expect(200);
+  expect((await api().get('/api/records/contacts/' + id).set(rep)).body.record.leadStatus).toBe('Verified');
+  await api().post(route).set(rep).send({ channel: 'email', value: email }).expect(409);
+});
+
+it.each([['linkedin', 'connection_sent', 'connected'], ['whatsapp', 'sent', 'delivered']])('checks %s outcomes', async (type, pending, confirmed) => {
+  const rep = as(U.rep1);
+  const id = (await api().post('/api/records/contacts').set(rep).send({ firstName: type, leadStatus: 'New', mobile: type === 'linkedin' ? '+919888888800' : '+919888888801', linkedinUrl: 'linkedin.com/in/' + type }).expect(201)).body.id;
+  const status = async () => (await api().get('/api/records/contacts/' + id).set(rep)).body.record.leadStatus;
+  const log = (outcome: string) => api().post('/api/activities').set(rep).send({ type, outcome, recordType: 'contacts', recordId: id, body: 'Test' }).expect(201);
+  const activity = await log(pending);
+  expect(await status()).toBe('New');
+  if (type === 'linkedin') await api().patch('/api/activities/' + activity.body.id).set(rep).send({ outcome: confirmed }).expect(204);
+  else await log(confirmed);
+  expect(await status()).toBe('Verified');
+});

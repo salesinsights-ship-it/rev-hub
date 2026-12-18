@@ -1,3 +1,4 @@
+import { ownerInScope, scopeFor, type Actor } from './access';
 // Automatic, forward-only Contact lifecycle stage synchronization (Phase 3).
 // Never invents stages, never downgrades existing stages, skips disqualified or 'Other' contacts,
 // records property_history (changeSource = 'workflow') and audit_log, and guards against loops.
@@ -106,4 +107,65 @@ export async function syncDealContactsLifecycle(
     if (res) updated.push(contactId);
   }
   return updated;
+}
+
+export async function advanceDisposition(
+  tx: TenantDb,
+  opts: { contactId: string; targetStage: 'Verified' | 'Qualified'; channel?: 'email' | 'whatsapp' | 'linkedin'; value?: string; actor?: Actor; reason: string; actorId?: string | null },
+): Promise<string | null> {
+  const [before] = await tx
+    .select(contacts, and(eq(contacts.id, opts.contactId), isNull(contacts.deletedAt)) as SQL)
+    .for('update')
+    .limit(1);
+  if (!before) return null;
+  if (isDisqualifiedContact(before)) return null;
+  if (before.lifecycleStage === 'Other') return null;
+
+  if (opts.actor) {
+    const scope = await scopeFor(tx, opts.actor, 'contact', 'edit');
+    if (scope === 'none' || !(await ownerInScope(tx, opts.actor, scope, before.ownerId))) return null;
+  }
+  const status = (before.leadStatus ?? '').trim().toLowerCase();
+  const allowed = opts.targetStage === 'Verified' ? ['', 'new']
+    : ['', 'new', 'verified', 'open', 'attempting', 'in progress', 'connected', 'interested', 'call back later'];
+  if (!allowed.includes(status) || ['Opportunity', 'Customer'].includes(before.lifecycleStage ?? '')) return null;
+  if (opts.channel) {
+    const current = opts.channel === 'email' ? before.email : opts.channel === 'linkedin' ? before.linkedinUrl : before.mobile || before.phone;
+    if (!current || (opts.value !== undefined && current !== opts.value)) return null;
+    if (opts.channel === 'whatsapp' && before.whatsappConsent === 'opted_out') return null;
+  }
+
+  const now = new Date();
+  await tx.update(
+    contacts,
+    { leadStatus: opts.targetStage, updatedAt: now, updatedBy: opts.actorId ?? before.updatedBy ?? null },
+    eq(contacts.id, before.id),
+  );
+
+  await tx.insert(propertyHistory, {
+    objectType: 'contact',
+    recordId: before.id,
+    propertyKey: 'leadStatus',
+    oldValue: before.leadStatus ?? null,
+    newValue: opts.targetStage,
+    changedBy: opts.actorId ?? null,
+    changeSource: 'workflow',
+    changedAt: now,
+  });
+
+  await writeAudit(tx, {
+    actorType: 'system',
+    actorId: opts.actorId ?? undefined,
+    action: 'disposition.auto_update',
+    objectType: 'contact',
+    recordId: before.id,
+    details: { from: before.leadStatus ?? null, to: opts.targetStage, reason: opts.reason },
+  });
+
+  const after = { ...before, leadStatus: opts.targetStage, updatedAt: now };
+  await recordEvents(tx, eventsForChange('contact', 'updated', before, after, 'workflow', opts.actorId ?? null));
+  if (opts.targetStage === 'Qualified') {
+    await advanceContactLifecycle(tx, { contactId: before.id, reason: opts.reason, targetStage: 'Sales qualified' });
+  }
+  return opts.targetStage;
 }

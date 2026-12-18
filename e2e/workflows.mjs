@@ -245,6 +245,26 @@ await check('Contact profile shortcuts and attachment selection without sending'
   await p.getByText(/Files were not added/).waitFor({ timeout: 5000 });
 });
 
+await check('Save and reuse template attachments without modifying the original on send', async () => {
+  const draft = p.url();
+  const name = 'Handout ' + stamp;
+  await p.goto(BASE + '/email/templates/new');
+  await p.getByPlaceholder('For example: TDC introduction').fill(name);
+  await p.locator('input[maxlength="300"]').fill('School guide');
+  await p.locator('textarea.em-body').fill('Please find the guide attached.');
+  await p.locator('input[type=file]').setInputFiles({ name: 'Handout.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7 example') });
+  await p.getByRole('button', { name: 'Save template' }).click();
+  await p.locator('.em-row-title').filter({ hasText: name }).click();
+  const remove = p.getByRole('button', { name: 'Remove Handout.pdf' });
+  await remove.waitFor();
+  const editor = p.url();
+  await p.goto(draft);
+  await p.locator('select').filter({ has: p.locator('option', { hasText: name }) }).first().selectOption({ label: name });
+  await remove.click();
+  await p.goto(editor);
+  await remove.waitFor();
+});
+
 await check('Saved columns and filters survive a fresh page without browser storage', async () => {
   await p.goto(`${BASE}/records/contacts`);
   await p.locator('tbody a.row-title').first().waitFor();

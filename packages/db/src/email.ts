@@ -16,6 +16,7 @@ import type { Db } from './client';
 import { customFields } from './custom-fields';
 import { newId } from './ids';
 import { listWhere, objectDef, type ListOptions } from './records';
+import { advanceDisposition } from './lifecycle';
 import { activities, activityLinks, contacts, emailAccounts, emailBatches, emailMessages, emailSuppressions, emailTemplates, outboxEvents, users } from './schema';
 import { TenantDb } from './tenant';
 import { writeAudit } from './users';
@@ -286,9 +287,9 @@ export async function startEmailBatch(t: TenantDb, actor: Actor, id: string, inp
   const b = await loadBatch(t, actor, id);
   if (b.status !== 'draft') throw conflict('This send has already started');
   if (b.createdBy !== actor.userId) throw forbidden('Only the person who started this send can send it');
-  const attachments = emailFiles(input.attachments);
   const [tpl] = input.templateId ? await t.select(emailTemplates, and(eq(emailTemplates.id, input.templateId), isNull(emailTemplates.deletedAt)) as SQL).limit(1) : [];
   if (!tpl) throw invalid('Choose a template');
+  const attachments = emailFiles(input.attachments === undefined ? tpl.attachments : input.attachments);
   const [acct] = input.accountId ? await t.select(emailAccounts, and(eq(emailAccounts.id, input.accountId), isNull(emailAccounts.deletedAt)) as SQL).limit(1) : [];
   if (!acct) throw invalid('Choose the address to send from');
   if (acct.status !== 'active') throw invalid(`${acct.email} is not ready to send yet. An admin needs to check it under Settings, Email sending.`);
@@ -350,7 +351,7 @@ async function viewBatches(t: TenantDb, actor: Actor, rows: Omit<typeof emailBat
   const userIds = [...new Set(rows.map((r) => r.createdBy))];
   const names = new Map((userIds.length ? await t.select(users, inArray(users.id, userIds)) : []).map((u) => [u.id, u.name]));
   const tplIds = [...new Set(rows.map((r) => r.templateId).filter((v): v is string => !!v))];
-  const tpls = new Map((tplIds.length ? await t.select(emailTemplates, inArray(emailTemplates.id, tplIds)) : []).map((x) => [x.id, x.name]));
+  const tpls = new Map((tplIds.length ? await t.selectFields(emailTemplates, { id: emailTemplates.id, name: emailTemplates.name }, inArray(emailTemplates.id, tplIds)) as { id: string; name: string }[] : []).map((x) => [x.id, x.name]));
   const acctIds = [...new Set(rows.map((r) => r.accountId).filter((v): v is string => !!v))];
   const accts = new Map((acctIds.length ? await t.select(emailAccounts, inArray(emailAccounts.id, acctIds)) : []).map((x) => [x.id, x]));
   const admin = await isAdmin(t, actor);
@@ -505,19 +506,21 @@ export interface IncomingEmail {
 export async function recordIncomingEmail(t: TenantDb, accountId: string, m: IncomingEmail): Promise<{ logged: boolean; contactIds: string[] }> {
   const from = norm(m.from);
   const refs = m.inReplyTo.map((r) => r.trim()).filter(Boolean).slice(0, 50);
-  let matched = refs.length
-    ? await t.select(emailMessages, and(inArray(emailMessages.messageId, refs), eq(emailMessages.status, 'sent')) as SQL)
-    : [];
-  if (!matched.length && isEmailAddress(from)) {
-    matched = (await t.execute(sql`SELECT m.* FROM email_messages m JOIN email_batches b ON b.id = m.batch_id
-      WHERE m.org_id = ${t.orgId} AND m.status = 'sent' AND m.to_email = ${from}::citext AND b.account_id = ${accountId}
-      ORDER BY m.sent_at DESC LIMIT 20`)).rows.map((r) => {
-      const x = r as Record<string, unknown>;
-      return { id: x.id as string, contactId: x.contact_id as string, batchId: x.batch_id as string } as typeof emailMessages.$inferSelect;
-    });
+  if (!isEmailAddress(from)) return { logged: false, contactIds: [] };
+  const unsubscribe = /^\s*(re:\s*)?unsubscribe\b/i.test(m.subject) || /^\s*unsubscribe\s*$/i.test(m.text.split('\n')[0] ?? '');
+  const candidates = await t.select(emailMessages, and(
+    eq(emailMessages.status, 'sent'), eq(emailMessages.toEmail, from),
+    sql`exists (select 1 from email_batches b where b.id = ${emailMessages.batchId} and b.org_id = ${t.orgId} and b.account_id = ${accountId})`,
+    refs.length ? inArray(emailMessages.messageId, refs) : undefined,
+  ) as SQL).orderBy(desc(emailMessages.sentAt)).limit(2);
+  // Never infer a thread from an ambiguous address. A unique address alone can log mail but cannot qualify.
+  if (!candidates.length || (!refs.length && candidates.length > 1)) {
+    // A mailto unsubscribe still applies when several sends share the address.
+    if (unsubscribe && candidates.length) await suppressEmail(t, from, 'unsubscribed', 'Replied "unsubscribe"');
+    return { logged: false, contactIds: [] };
   }
-  if (!matched.length) return { logged: false, contactIds: [] };
-  const contactIds = [...new Set(matched.map((x) => x.contactId))];
+  const message = candidates.find(row => row.messageId === refs[0]) ?? candidates[0]!;
+  const contactIds = [message.contactId];
   const extId = (m.messageId || `no-id:${from}:${m.date.toISOString()}`).slice(0, 255);
   const [existing] = await t.select(activities, and(eq(activities.type, 'email'), eq(activities.externalId, extId)) as SQL).limit(1);
   if (existing) return { logged: false, contactIds };
@@ -530,8 +533,11 @@ export async function recordIncomingEmail(t: TenantDb, accountId: string, m: Inc
     }).onConflictDoNothing().returning({ id: activities.id });
     if (!(r as unknown[]).length) return false;
     await tx.insert(activityLinks, contactIds.map((c) => ({ activityId: id, objectType: 'contact', recordId: c })));
-    await tx.update(emailMessages, { repliedAt: m.date }, and(inArray(emailMessages.id, matched.map((x) => x.id)), isNull(emailMessages.repliedAt)) as SQL);
+    if (unsubscribe) await suppressEmail(tx, from, 'unsubscribed', 'Replied "unsubscribe"');
+    if (refs.length) await tx.update(emailMessages, { repliedAt: m.date }, and(eq(emailMessages.id, message.id), isNull(emailMessages.repliedAt)) as SQL);
     await tx.update(contacts, { lastActivityAt: sql`greatest(coalesce(${contacts.lastActivityAt}, ${m.date}), ${m.date})` }, inArray(contacts.id, contactIds));
+    if (!refs.length || await isSuppressed(tx, from)) return true;
+    await advanceDisposition(tx, { contactId: message.contactId, targetStage: 'Qualified', reason: 'email.replied' });
     await tx.insert(outboxEvents, contactIds.map((cid) => ({
       type: 'email.replied', objectType: 'contact', recordId: cid,
       payload: { activityId: id, contactId: cid, from, subject: m.subject, occurredAt: m.date.toISOString() },
@@ -539,8 +545,6 @@ export async function recordIncomingEmail(t: TenantDb, accountId: string, m: Inc
     return true;
   });
   if (!inserted) return { logged: false, contactIds };
-  // Someone replying "unsubscribe" (the List-Unsubscribe mailto, or by hand) is taken at their word.
-  if (/^\s*(re:\s*)?unsubscribe\b/i.test(m.subject) || /^\s*unsubscribe\s*$/i.test(m.text.split('\n')[0] ?? '')) await suppressEmail(t, from, 'unsubscribed', 'Replied "unsubscribe"');
   return { logged: true, contactIds };
 }
 
@@ -564,10 +568,10 @@ export const staleSending = (t: TenantDb) => t.select(emailMessages, and(eq(emai
 /** Cheap check from the headers alone: is this message worth reading (a reply to, or from someone we emailed)? */
 export async function incomingMatches(t: TenantDb, accountId: string, from: string, refs: string[]): Promise<boolean> {
   const r = refs.map((x) => x.trim()).filter(Boolean).slice(0, 50);
-  if (r.length && (await t.select(emailMessages, inArray(emailMessages.messageId, r)).limit(1)).length) return true;
   const f = norm(from);
   if (!isEmailAddress(f)) return false;
   const rows = await t.execute(sql`SELECT 1 FROM email_messages m JOIN email_batches b ON b.id = m.batch_id
-    WHERE m.org_id = ${t.orgId} AND m.status = 'sent' AND m.to_email = ${f}::citext AND b.account_id = ${accountId} LIMIT 1`);
+    WHERE m.org_id = ${t.orgId} AND m.status = 'sent' AND m.to_email = ${f}::citext AND b.account_id = ${accountId}
+    ${r.length ? sql`AND m.message_id IN (${sql.join(r.map(id => sql`${id}`), sql`, `)})` : sql``} LIMIT 1`);
   return rows.rows.length > 0;
 }

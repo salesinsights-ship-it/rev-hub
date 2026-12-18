@@ -42,6 +42,19 @@ export function ContactQuality({ id, record, users, canEdit, onChange }: { id: s
   const [busy, setBusy] = useState(false);
   const missing = missingChecks(record);
   const status = verificationStatus(record);
+  const confirmChannel = async (channel: string, value: string) => {
+    setBusy(true);
+    try {
+      await api('POST', `/quality/verify-channel/${id}`, { channel, value });
+      toast('Disposition changed to Verified.', 'success');
+      onChange();
+    } catch (e) { toast((e as Error).message, 'danger'); } finally { setBusy(false); }
+  };
+  const channels = [
+    ['email', 'Email', record.email],
+    ['whatsapp', 'WhatsApp', record.whatsappConsent !== 'opted_out' && (record.mobile || record.phone)],
+    ['linkedin', 'LinkedIn', record.linkedinUrl],
+  ] as const;
   const setVerified = async (verified: boolean) => {
     setBusy(true);
     try { await api('POST', `/quality/verify/${id}`, { verified }); toast(verified ? 'Contact marked verified.' : 'Verification cleared.', 'success'); onChange(); }
@@ -49,6 +62,12 @@ export function ContactQuality({ id, record, users, canEdit, onChange }: { id: s
   };
   return (
     <Card title="Data quality" actions={<Badge tone={VERIFY_TONE[status]}>{VERIFY_LABEL[status]}</Badge>}>
+      {canEdit && /^new$|^$/i.test(String(record.leadStatus ?? '')) && !['Opportunity', 'Customer', 'Other'].includes(String(record.lifecycleStage)) && channels.some(c => c[2]) && (
+        <div>
+          <p className="small">Confirm a channel you’ve checked to move this contact to Verified.</p>
+          {channels.map(([key, label, value]) => value ? <Button key={key} size="sm" loading={busy} onClick={() => confirmChannel(key, String(value))}>Confirm {label}</Button> : null)}
+        </div>
+      )}
       <ul className="checklist" aria-label="Verification checks">
         {CHECKS.map(([k, label]) => {
           const ok = !missing.includes(k);

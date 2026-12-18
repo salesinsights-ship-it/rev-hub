@@ -1,4 +1,5 @@
 'use client';
+import { EmailFiles, encodeFiles, storedFiles } from '@/components/email-files';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Badge, Button, ButtonLink, Card, EmptyState, PageHeader, Skeleton, useFeedback, type Tone } from '@/components/ui';
@@ -37,6 +38,9 @@ function Compose({ batch, onStarted }: { batch: Batch; onStarted: () => void }) 
   const [busy, setBusy] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [fileError, setFileError] = useState('');
+  const [filesFor, setFilesFor] = useState('');
+  const extraFiles = useRef<File[]>([]);
+  const templateFiles = useRef<File[]>([]);
   const [round, setRound] = useState(0);
 
   useEffect(() => {
@@ -65,8 +69,27 @@ function Compose({ batch, onStarted }: { batch: Batch; onStarted: () => void }) 
   const skippedTotal = summary ? Object.values(summary.skipped).reduce((a, b) => a + b, 0) : 0;
   const tpl = templates?.find((t) => t.id === templateId);
 
+  const loadingFiles = filesFor !== templateId;
+  useEffect(() => {
+    let active = true;
+    setFileError('');
+    templateFiles.current = [];
+    setFiles(extraFiles.current);
+    if (!templateId || !tpl?.attachmentCount) { setFilesFor(templateId); return; }
+    setFilesFor('');
+    api<EmailTemplate>('GET', `/email-templates/${templateId}`).then(detail => {
+      if (!active) return;
+      templateFiles.current = storedFiles(detail);
+      const combined = [...templateFiles.current, ...extraFiles.current];
+      setFiles(combined);
+      setFilesFor(templateId);
+    }).catch(() => { if (active) setError('Could not load template files. Select the template again.'); });
+    return () => { active = false; };
+  }, [templateId, tpl?.attachmentCount]);
+  const tooLarge = files.length > 5 || files.reduce((size, f) => size + f.size, 0) > 2097152;
+
   const send = async () => {
-    if (busy || fileError || !summary || !acct || !tpl) return;
+    if (busy || loadingFiles || tooLarge || fileError || !summary || !acct || !tpl) return;
     const ok = await confirm({
       title: `Send ${plural(willSend, 'email')} from ${acct.email}?`,
       body: (
@@ -82,12 +105,7 @@ function Compose({ batch, onStarted }: { batch: Batch; onStarted: () => void }) 
     if (!ok) return;
     setBusy(true); setError('');
     try {
-      const attachments = await Promise.all(files.map(file => new Promise<{ filename: string; base64: string }>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve({ filename: file.name, base64: String(reader.result).split(',')[1]! });
-        reader.onerror = () => reject(new ApiError(400, 'Could not read the selected file. Choose it again.'));
-        reader.readAsDataURL(file);
-      })));
+      const attachments = await encodeFiles(files);
       await api('POST', `/email/batches/${batch.id}/start`, { attachments, templateId, accountId, useOtherEmails: useOther, expectedCount: willSend });
       toast('Sending has started.');
       onStarted();
@@ -110,34 +128,16 @@ function Compose({ batch, onStarted }: { batch: Batch; onStarted: () => void }) 
               <EmptyState icon="mail" title="No email templates yet" action={<ButtonLink size="sm" icon="plus" href="/email/templates/new">New template</ButtonLink>}>Make a template first, then come back to this page.</EmptyState>
             ) : (
               <label className="field"><span>Template</span>
-                <select className="input" value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
+                <select className="input" value={templateId} disabled={busy} onChange={(e) => { setError(''); setTemplateId(e.target.value); }}>
                   <option value="">Choose a template…</option>
                   {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                 </select>
                 <span className="hint"><Link href="/email/templates" target="_blank">Manage templates</Link> (opens in a new tab)</span>
               </label>
             )}
-            <div className="rh-files">
-              <label className="rh-picker">
-                <strong>＋ Attach files</strong>
-                <span>PDF, PNG or JPG · Up to 5 files, 2 MB combined</span>
-                <input type="file" multiple disabled={busy} accept=".pdf,.jpg,.jpeg,.png" onChange={e => {
-                  const next = [...files, ...Array.from(e.target.files ?? [])];
-                  e.target.value = '';
-                  if (next.length > 5 || next.reduce((n, f) => n + f.size, 0) > 2097152 || next.some(f => !f.size || !/\.(pdf|png|jpe?g)$/i.test(f.name))) {
-                    setFileError('Choose up to 5 non-empty PDFs, PNGs or JPEGs, 2 MB total. Files were not added.');
-                    return;
-                  }
-                  setFileError(''); setFiles(next);
-                }} />
-              </label>
-              {fileError && <div role="alert">{fileError} <button type="button" className="link-btn" onClick={() => setFileError('')}>Dismiss</button></div>}
-              {files.map((file, i) => <div className="rh-file" key={i}>
-                <strong>{file.name}</strong><span>{Math.ceil(file.size / 1024)} KB</span>
-                <button type="button" className="link-btn" disabled={busy} aria-label={`Remove ${file.name}`} onClick={() => { setFiles(files.filter((_, j) => j !== i)); setFileError(''); }}>Remove</button>
-              </div>)}
-              {files.length > 0 && <small>All recipients receive the same files.</small>}
-            </div>
+            {loadingFiles && !error && <p role="status">Loading template attachments…</p>}
+            {tooLarge && <Alert>Remove files to stay within 5 files and 2 MB total.</Alert>}
+            <EmailFiles files={files} setFiles={next => { setFiles(next); extraFiles.current = next.filter(f => !templateFiles.current.includes(f)); }} fileError={fileError} setFileError={setFileError} busy={busy || loadingFiles} />
           </Card>
 
           <Card title="2. Send from">
@@ -209,7 +209,7 @@ function Compose({ batch, onStarted }: { batch: Batch; onStarted: () => void }) 
               {preview && <p className="em-footer-note">If you would rather not get these emails, <u>unsubscribe here</u>.</p>}
             </div>
           </div>
-          <Button variant="primary" icon="mail" loading={busy} disabled={!!fileError || !summary || !acct || !tpl || willSend === 0} onClick={send}>
+          <Button variant="primary" icon="mail" loading={busy} disabled={loadingFiles || tooLarge || !!fileError || !summary || !acct || !tpl || willSend === 0} onClick={send}>
             {willSend > 0 ? `Send ${plural(willSend, 'email')}` : 'Nobody to send to'}
           </Button>
         </aside>

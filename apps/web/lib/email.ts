@@ -1,5 +1,7 @@
 // Shapes the email screens share with the API.
 export interface EmailTemplate {
+  attachmentCount: number;
+  attachments?: { filename: string; contentType: string; base64: string }[];
   id: string; name: string; subject: string; body: string; createdBy: string; createdByName: string | null; updatedByName: string | null;
   createdAt: string; updatedAt: string; can: { edit: boolean; delete: boolean };
 }

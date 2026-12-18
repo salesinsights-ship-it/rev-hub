@@ -36,7 +36,7 @@ export default function EmailTemplatesPage() {
               <li key={t.id} className="em-row">
                 <Link className="em-row-main" href={`/email/templates/${t.id}`}>
                   <span className="em-row-title">{t.name}</span>
-                  <span className="em-row-meta">{t.subject}</span>
+                  <span className="em-row-meta">{t.subject}{t.attachmentCount > 0 && ` · ${t.attachmentCount} attachment${t.attachmentCount === 1 ? '' : 's'}`}</span>
                   <span className="em-row-meta">{t.updatedByName ? `Last changed by ${t.updatedByName}` : `Made by ${t.createdByName ?? 'someone'}`} · {new Date(t.updatedAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
                 </Link>
                 <div className="em-row-actions">

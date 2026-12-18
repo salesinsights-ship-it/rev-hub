@@ -1,3 +1,5 @@
+import { advanceDisposition } from './lifecycle';
+
 // Data quality for contacts: verification, a cleaning review queue, duplicate groups with merging, and the numbers for
 // the outreach and data-quality dashboard. Everything is limited to the contacts the actor's role may see, every change
 // goes through updateRecord (rules, history, audit) or an audited transaction, and nothing is hard-deleted.
@@ -42,6 +44,17 @@ export function verificationOf(c: Row): { status: Verification; missing: string[
   return { status: missing.length ? 'incomplete' : c.verifiedAt ? 'verified' : 'unverified', missing };
 }
 
+export async function verifyChannel(t: TenantDb, actor: Actor, id: string, input: { channel?: string; value?: string }) {
+  const channel = input?.channel;
+  if ((channel !== 'email' && channel !== 'whatsapp' && channel !== 'linkedin') || !input.value) throw invalid('Select a contact channel to verify');
+  await loadVisible(t, actor, objectDef('contact'), id);
+  return t.transaction(async tx => {
+    const leadStatus = await advanceDisposition(tx, { contactId: id, targetStage: 'Verified', actor, actorId: actor.userId, channel, value: input.value, reason: channel + '.confirmed' });
+    if (!leadStatus) throw conflict('Unable to verify this contact. Refresh and check the contact details and edit permissions.');
+    return { leadStatus };
+  });
+}
+
 /** A person confirms a complete contact is correct. Refused while anything is missing; editing a checked field clears it. */
 export async function verifyContact(t: TenantDb, actor: Actor, id: string, verified = true) {
   const def = objectDef('contact');
@@ -54,6 +67,7 @@ export async function verifyContact(t: TenantDb, actor: Actor, id: string, verif
   }
   const now = new Date();
   await t.transaction(async (tx) => {
+    if (verified) await advanceDisposition(tx, { contactId: id, targetStage: 'Verified', actor, actorId: actor.userId, reason: 'contact.verified' });
     await tx.update(contacts, { verifiedAt: verified ? now : null, verifiedBy: verified ? actor.userId : null, updatedBy: actor.userId }, eq(contacts.id, id));
     await tx.insert(propertyHistory, { objectType: 'contact', recordId: id, propertyKey: 'verifiedAt', oldValue: iso(c.verifiedAt), newValue: verified ? now.toISOString() : null, changedBy: actor.userId, changeSource: 'ui', changedAt: now });
     await writeAudit(tx, { actorType: 'user', actorId: actor.userId, action: verified ? 'contact.verify' : 'contact.unverify', objectType: 'contact', recordId: id, details: {} });

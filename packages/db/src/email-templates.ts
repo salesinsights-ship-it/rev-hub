@@ -9,7 +9,8 @@
 // - See and use: anyone whose role can see contacts.
 // - Create and edit: anyone whose role can log activities (task create). Manager and Read Only cannot.
 // - Delete: the person who made it, or an admin. Deleting keeps the row so past emails still name their template.
-import { and, asc, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
+import { emailFiles, type EmailFile } from './email-files';
+import { getTableColumns, and, asc, eq, inArray, isNull, ne, sql, type SQL } from 'drizzle-orm';
 import { forbidden, invalid, notFound, requireScope, scopeFor, type Actor } from './access';
 import { newId } from './ids';
 import { renderText, variablesIn } from './integrations/template';
@@ -39,8 +40,9 @@ const MAX_NAME = 120;
 const MAX_SUBJECT = 300;
 const MAX_BODY = 50_000;
 
-export interface EmailTemplateInput { name?: string; subject?: string; body?: string }
+export interface EmailTemplateInput { attachments?: unknown; name?: string; subject?: string; body?: string }
 export interface EmailTemplate {
+  attachmentCount: number; attachments?: EmailFile[];
   id: string; name: string; subject: string; body: string;
   createdBy: string; createdByName: string | null; updatedByName: string | null; createdAt: Date; updatedAt: Date;
   can: { edit: boolean; delete: boolean };
@@ -55,7 +57,8 @@ export function unknownMergeFields(...parts: string[]): string[] {
 }
 
 function checkInput(input: EmailTemplateInput, creating: boolean) {
-  const set: Partial<Record<'name' | 'subject' | 'body', string>> = {};
+  const set: Partial<Record<'name' | 'subject' | 'body', string>> & { attachments?: EmailFile[] } = {};
+  if (input.attachments !== undefined) set.attachments = emailFiles(input.attachments);
   const has = (k: keyof EmailTemplateInput) => creating || input[k] !== undefined;
   if (has('name')) {
     const v = String(input.name ?? '').trim();
@@ -92,8 +95,11 @@ async function namesOf(t: TenantDb, ids: (string | null)[]) {
   return new Map((list.length ? await t.select(users, inArray(users.id, list)) : []).map((u) => [u.id, u.name]));
 }
 
-function toTemplate(r: typeof emailTemplates.$inferSelect, names: Map<string, string>, actor: Actor, admin: boolean, writer: boolean): EmailTemplate {
+type TemplateRow = Omit<typeof emailTemplates.$inferSelect, 'attachments'> & { attachments?: EmailFile[]; attachmentCount?: number };
+function toTemplate(r: TemplateRow, names: Map<string, string>, actor: Actor, admin: boolean, writer: boolean): EmailTemplate {
   return {
+    attachmentCount: r.attachmentCount ?? r.attachments?.length ?? 0,
+    ...(r.attachments ? { attachments: r.attachments } : {}),
     id: r.id, name: r.name, subject: r.subject, body: r.body, createdBy: r.createdBy,
     createdByName: names.get(r.createdBy) ?? null, updatedByName: r.updatedBy ? names.get(r.updatedBy) ?? null : null,
     createdAt: r.createdAt, updatedAt: r.updatedAt,
@@ -103,7 +109,9 @@ function toTemplate(r: typeof emailTemplates.$inferSelect, names: Map<string, st
 
 export async function listEmailTemplates(t: TenantDb, actor: Actor): Promise<EmailTemplate[]> {
   await requireScope(t, actor, 'contact', 'view');
-  const rows = await t.select(emailTemplates, isNull(emailTemplates.deletedAt)).orderBy(asc(sql`lower(${emailTemplates.name})`)).limit(500);
+  const { attachments, ...summary } = getTableColumns(emailTemplates);
+  const rows = await t.selectFields(emailTemplates, { ...summary, attachmentCount: sql<number>`jsonb_array_length(${attachments})` },
+    isNull(emailTemplates.deletedAt)).orderBy(asc(sql`lower(${emailTemplates.name})`)).limit(500) as TemplateRow[];
   const names = await namesOf(t, rows.flatMap((r) => [r.createdBy, r.updatedBy]));
   const admin = await isAdmin(t, actor);
   const writer = await canWrite(t, actor);
@@ -129,7 +137,7 @@ export async function createEmailTemplate(t: TenantDb, actor: Actor, input: Emai
   const set = checkInput(input ?? {}, true);
   if (await nameTaken(t, set.name!)) throw invalid(`There is already a template called “${set.name}”`);
   const id = newId();
-  await t.insert(emailTemplates, { id, name: set.name!, subject: set.subject!, body: set.body!, createdBy: actor.userId });
+  await t.insert(emailTemplates, { id, attachments: set.attachments ?? [], name: set.name!, subject: set.subject!, body: set.body!, createdBy: actor.userId });
   await writeAudit(t, { actorType: 'user', actorId: actor.userId, action: 'email_template.create', objectType: 'email_template', recordId: id, details: { name: set.name } });
   return id;
 }

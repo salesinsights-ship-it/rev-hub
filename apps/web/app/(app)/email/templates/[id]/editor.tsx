@@ -1,4 +1,5 @@
 'use client';
+import { EmailFiles, encodeFiles, storedFiles } from '@/components/email-files';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { useMe } from '@/components/lookups';
@@ -17,6 +18,9 @@ export function TemplateEditor({ id }: { id: string | null }) {
   const me = useMe();
   const { toast } = useFeedback();
   const [loaded, setLoaded] = useState<EmailTemplate | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const [fileError, setFileError] = useState('');
+  const [filesChanged, setFilesChanged] = useState(false);
   const [name, setName] = useState('');
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState(id ? '' : STARTER);
@@ -35,7 +39,7 @@ export function TemplateEditor({ id }: { id: string | null }) {
   useEffect(() => { api<MergeField[]>('GET', '/email-templates/fields').then(setFields).catch(() => {}); }, []);
   useEffect(() => {
     if (!id) return;
-    api<EmailTemplate>('GET', `/email-templates/${id}`).then((t) => { setLoaded(t); setName(t.name); setSubject(t.subject); setBody(t.body); })
+    api<EmailTemplate>('GET', `/email-templates/${id}`).then((t) => { setLoaded(t); setFiles(storedFiles(t)); setFilesChanged(false); setName(t.name); setSubject(t.subject); setBody(t.body); })
       .catch((e) => setLoadError((e as Error).message));
   }, [id]);
   // Live preview, a moment after typing stops.
@@ -78,10 +82,11 @@ export function TemplateEditor({ id }: { id: string | null }) {
         description={readOnly ? 'Your role can use this template but not change it.' : 'Write the email once. Fields in double curly brackets, like {{first_name}}, are filled in for each contact when it is sent.'} />
       <div className="em-editor">
         <form className="form" onSubmit={async (e) => {
-          e.preventDefault(); setError(''); setBusy(true);
+          e.preventDefault(); if (fileError || busy || readOnly) return; setError(''); setBusy(true);
           try {
-            if (id) { await api('PATCH', `/email-templates/${id}`, { name, subject, body }); toast('Template saved.'); setDirty(false); setBusy(false); }
-            else { await api('POST', '/email-templates', { name, subject, body }); setDirty(false); toast(`“${name.trim()}” saved.`); router.push('/email/templates'); }
+            const payload = { name, subject, body, ...(filesChanged ? { attachments: await encodeFiles(files) } : {}) };
+            if (id) { await api('PATCH', `/email-templates/${id}`, payload); setFilesChanged(false); toast('Template saved.'); setDirty(false); setBusy(false); }
+            else { await api('POST', '/email-templates', payload); setDirty(false); toast(`“${name.trim()}” saved.`); router.push('/email/templates'); }
           } catch (x) { setError(x instanceof ApiError ? x.message : 'Something went wrong'); setBusy(false); }
         }}>
           <Card>
@@ -112,7 +117,13 @@ export function TemplateEditor({ id }: { id: string | null }) {
                 </span>
               </label>
               {error && <Alert>{error}</Alert>}
-              {!readOnly && <div className="form-actions"><Button variant="primary" loading={busy}>{id ? 'Save changes' : 'Save template'}</Button><Button type="button" onClick={() => router.push('/email/templates')}>Cancel</Button></div>}
+              <section aria-label="Template attachments">
+                <strong>Attachments</strong>
+                <p className="muted small">Saved with this template. Your team can remove files for an individual send.</p>
+                <EmailFiles files={files} setFiles={next => { setFiles(next); setFilesChanged(true); setDirty(true); }}
+                  busy={busy} readOnly={readOnly} fileError={fileError} setFileError={setFileError} />
+              </section>
+              {!readOnly && <div className="form-actions"><Button variant="primary" disabled={!!fileError} loading={busy}>{id ? 'Save changes' : 'Save template'}</Button><Button type="button" onClick={() => router.push('/email/templates')}>Cancel</Button></div>}
             </div>
           </Card>
         </form>

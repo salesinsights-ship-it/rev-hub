@@ -7,6 +7,7 @@
 // - Log: anyone who can see the record and whose role can add follow-ups (task create). Manager and Read Only cannot.
 // - Change or delete: the person who logged it, or an admin.
 import { and, desc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import { advanceDisposition } from './lifecycle';
 import { forbidden, invalid, notFound, ownerWhere, scopeFor, type Actor } from './access';
 import { newId } from './ids';
 import { loadVisible, objectDef } from './records';
@@ -215,6 +216,7 @@ export async function createActivity(t: TenantDb, actor: Actor, input: ActivityI
         ...(type === 'whatsapp' && set.outcome === 'opted_out' ? { whatsappConsent: 'opted_out' } : {}),
       } as never, inArray(contacts.id, [...new Set(touchIds)]));
     }
+    if (key === 'contact') await verifyOutcome(tx, actor, String(input.recordId), type, set.outcome);
     await tx.insert(outboxEvents, {
       type: 'activity.logged',
       objectType: key,
@@ -254,14 +256,27 @@ async function loadOwn(t: TenantDb, actor: Actor, id: string, action: 'edit' | '
   return a;
 }
 
+async function verifyOutcome(tx: TenantDb, actor: Actor, contactId: string, channel: string, outcome: unknown) {
+  if (channel !== 'whatsapp' && channel !== 'linkedin') return;
+  const confirmed = channel === 'whatsapp' ? ['delivered', 'read'] : ['connected'];
+  if (![...confirmed, 'replied_interested', 'replied_not_interested'].includes(String(outcome))) return;
+  await advanceDisposition(tx, { contactId, actor, actorId: actor.userId, targetStage: 'Verified', channel, reason: channel + '.' + outcome });
+}
+
 export async function updateActivity(t: TenantDb, actor: Actor, id: string, input: ActivityInput) {
   const a = await loadOwn(t, actor, id, 'edit');
   if (input?.type !== undefined && input.type !== a.type) throw invalid('The type of an activity cannot be changed; delete it and log it again');
   const { set, metadata } = checkInput(a.type as ActivityType, input ?? {}, false, (a.metadata ?? {}) as Record<string, unknown>);
   const fields = [...Object.keys(set), ...(metadata ? ['location'] : [])];
   if (!fields.length) return;
-  await t.update(activities, { ...set, ...(metadata ? { metadata } : {}), updatedAt: new Date() }, eq(activities.id, id));
-  await writeAudit(t, { actorType: 'user', actorId: actor.userId, action: `${a.type}.update`, objectType: 'activity', recordId: id, details: { fields } });
+  await t.transaction(async tx => {
+    await tx.update(activities, { ...set, ...(metadata ? { metadata } : {}), updatedAt: new Date() }, eq(activities.id, id));
+    await writeAudit(tx, { actorType: 'user', actorId: actor.userId, action: `${a.type}.update`, objectType: 'activity', recordId: id, details: { fields } });
+    if (set.outcome && set.outcome !== a.outcome) {
+      const links = await tx.select(activityLinks, and(eq(activityLinks.activityId, id), eq(activityLinks.objectType, 'contact')) as SQL);
+      for (const link of links) await verifyOutcome(tx, actor, link.recordId, a.type, set.outcome);
+    }
+  });
 }
 
 export async function deleteActivity(t: TenantDb, actor: Actor, id: string) {

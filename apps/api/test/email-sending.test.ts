@@ -74,7 +74,7 @@ beforeAll(async () => {
   await add('nobody', { firstName: 'No Email' });
   await add('left', { firstName: 'Left', email: 'left@other.test' });
   await env.db.insert(schema.emailSuppressions).values({ orgId: ORG, email: 'left@other.test', reason: 'unsubscribed', source: 'test' });
-  template = (await api().post('/api/email-templates').set(as(REP)).send({ name: 'Intro', subject: 'Hello {{school_name}}', body: 'Dear {{first_name ?? "Sir/Madam"}},\n\nRegards,\n{{sender_name}}' }).expect(201)).body.id;
+  template = (await api().post('/api/email-templates').set(as(REP)).send({ name: 'Intro', attachments: [{ filename: 'Guide.pdf', base64: Buffer.from('%PDF-1.7 example').toString('base64') }], subject: 'Hello {{school_name}}', body: 'Dear {{first_name ?? "Sir/Madam"}},\n\nRegards,\n{{sender_name}}' }).expect(201)).body.id;
 });
 afterAll(async () => { await app?.close(); await env?.drop(); });
 
@@ -127,8 +127,7 @@ describe('a bulk send', () => {
   });
 
   it('sends, with an unsubscribe link and header, and logs each email on the contact timeline', async () => {
-    await api().post(`/api/email/batches/${batch}/start`).set(as(REP)).send({ templateId: template, accountId: account, useOtherEmails: true, expectedCount: 3,
-      attachments: [{ filename: 'Guide.pdf', base64: Buffer.from('%PDF-1.7 example').toString('base64') }] }).expect(200);
+    await api().post(`/api/email/batches/${batch}/start`).set(as(REP)).send({ templateId: template, accountId: account, useOtherEmails: true, expectedCount: 3 }).expect(200);
     let view = (await api().post(`/api/email/batches/${batch}/continue`).set(as(REP)).expect(200)).body;
     for (let i = 0; i < 5 && view.status === 'sending'; i++) view = (await api().post(`/api/email/batches/${batch}/continue`).set(as(REP)).expect(200)).body;
     expect(view).toMatchObject({ status: 'done', counts: { sent: 3, skipped: 2, queued: 0 }, templateName: 'Intro', account: { email: 'sales@suraasa.com' } });
@@ -162,9 +161,13 @@ describe('a bulk send', () => {
     mailer.inbox.push(
       { ...base, uid: 1, messageId: '<reply-1@greenwood.test>', inReplyTo: [toVp.messageId], from: 'Meera@greenwood.test', fromName: 'Meera', subject: 'Re: Hello Greenwood High', text: 'Yes, please call me on Monday.\n\nOn Thu, 4 Dec 2026 at 10:00, Suraasa Sales <sales@suraasa.com> wrote:\n> Dear Meera,' },
       { ...base, uid: 2, messageId: '<private@bank.test>', inReplyTo: [], from: 'alerts@bank.test', subject: 'Your statement', text: 'secret' },
+      { ...base, uid: 4, messageId: '<unrelated@other.test>', inReplyTo: [toVp.messageId], from: 'unknown@other.test', subject: 'Unrelated', text: 'Unrelated' },
+      { ...base, uid: 5, messageId: '<auto@greenwood.test>', inReplyTo: [toOffice.messageId], from: 'office@greenwood.test', autoSubmitted: true, subject: 'Out of office', text: 'Away' },
       { ...base, uid: 3, messageId: '<bounce@google>', inReplyTo: [], from: 'mailer-daemon@googlemail.com', failedRecipients: ['office@greenwood.test'], subject: 'Delivery Status Notification (Failure)', text: `Message-ID: ${toOffice.messageId}` },
     );
     const r = await api().post('/api/email/replies/check').set(as(REP)).expect(200);
+    const qualified = await api().get(`/api/records/contacts/${C.vp}`).set(as(REP)).expect(200);
+    expect(qualified.body.record).toMatchObject({ leadStatus: 'Qualified', lifecycleStage: 'Sales qualified' });
     expect(r.body).toEqual({ logged: 1, errors: [] });
     expect(mailer.bodiesRead).toEqual([1, 3]);
     const tl = await api().get(`/api/activities?recordType=contacts&recordId=${C.vp}`).set(as(REP)).expect(200);
@@ -174,6 +177,7 @@ describe('a bulk send', () => {
     expect((await api().post('/api/email/replies/check').set(as(REP)).expect(200)).body.logged).toBe(0);
     const view = (await api().get(`/api/email/batches/${batch}`).set(as(REP)).expect(200)).body;
     expect(view.counts).toMatchObject({ replied: 1, sent: 2, failed: 1 });
+    expect((await api().get(`/api/records/contacts/${C.principal}`).set(as(REP)).expect(200)).body.record.leadStatus).not.toBe('Qualified');
     const officeTl = await api().get(`/api/activities?recordType=contacts&recordId=${C.principal}`).set(as(REP)).expect(200);
     expect(officeTl.body[0].email.bounced).toBe(true);
     for (const [contact, state] of [[C.vp, 'Replied'], [C.principal, 'Bounced']]) {
@@ -202,8 +206,11 @@ describe('a bulk send', () => {
     const ids = [];
     for (let i = 0; i < 3; i++) ids.push((await api().post('/api/records/contacts').set(as(ADMIN)).send({ firstName: `L${i}`, email: `l${i}@limit.test` }).expect(201)).body.id);
     const b = (await api().post('/api/email/batches').set(as(REP)).send({ ids }).expect(201)).body.id;
-    await api().post(`/api/email/batches/${b}/start`).set(as(REP)).send({ templateId: template, accountId: account, expectedCount: 3 }).expect(200);
+    await api().post(`/api/email/batches/${b}/start`).set(as(REP)).send({ templateId: template, accountId: account, expectedCount: 3, attachments: [] }).expect(200);
     const view = (await api().post(`/api/email/batches/${b}/continue`).set(as(REP)).expect(200)).body;
+    expect(mailer.sent[mailer.sent.length - 1]!.email.attachments ?? []).toEqual([]);
+    const stored = await api().get('/api/email-templates/' + template).set(as(REP)).expect(200);
+    expect(stored.body.attachments).toHaveLength(1);
     // 3 went out earlier today (one bounced, still counted by Gmail), so 1 more fits.
     expect(view).toMatchObject({ status: 'sending', counts: { sent: 1, queued: 2 } });
     const acct = (await api().get('/api/email/accounts').set(as(REP)).expect(200)).body[0];
