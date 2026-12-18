@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { vi, afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { freshDatabase } from './test-db';
 import { TenantDb } from './tenant';
@@ -40,6 +40,17 @@ describe('baseline migration', () => {
     expect(databaseUrl('postgres://127.0.0.1/test')).toBe('postgres://127.0.0.1/test');
   });
 
+  it('allows the local Vercel simulation without relaxing remote TLS', () => {
+    vi.stubEnv('VERCEL', '1');
+    vi.stubEnv('GITHUB_ACTIONS', 'true');
+    try {
+      expect(databaseUrl('postgres://127.0.0.1/test')).toBe('postgres://127.0.0.1/test');
+      expect(databaseUrl('postgres://example.invalid/test')).toContain('sslmode=verify-full');
+      vi.stubEnv('GITHUB_ACTIONS', undefined);
+      expect(databaseUrl('postgres://127.0.0.1/test')).toContain('sslmode=verify-full');
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it('distinguishes documented 0007 history, unknown drift and missing SQL files without rewriting evidence', async () => {
     const name = '0007_crm_enhancements.sql';
     const old = '41604183c1ac9f5fe5171ac4be1bd32c55692152641e2276321aafc633850859';
@@ -67,14 +78,19 @@ describe('baseline migration', () => {
     const role = 'crm_pilot_' + Date.now();
     try {
       await c.query('BEGIN');
-      await c.query(`CREATE ROLE ${role} NOLOGIN NOBYPASSRLS`);
-      await c.query(`GRANT USAGE ON SCHEMA public TO ${role}`);
-      await c.query(`GRANT SELECT, UPDATE ON users TO ${role}`);
+      const bypass = (await c.query('SELECT rolsuper OR rolbypassrls AS bypass FROM pg_roles WHERE rolname=current_user')).rows[0].bypass;
+      if (bypass) {
+        await c.query(`CREATE ROLE ${role} NOLOGIN NOBYPASSRLS`);
+        await c.query(`GRANT USAGE ON SCHEMA public TO ${role}`);
+        await c.query(`GRANT SELECT, UPDATE ON users TO ${role}`);
+      }
       await c.query('ALTER TABLE users ENABLE ROW LEVEL SECURITY');
-      await c.query(`CREATE POLICY tenant_pilot ON users TO ${role}
+      // The Windows setup account owns its disposable tables but cannot create roles.
+      await c.query('ALTER TABLE users FORCE ROW LEVEL SECURITY');
+      await c.query(`CREATE POLICY tenant_pilot ON users
         USING (org_id = nullif(current_setting('crm.org_id', true), ''))
         WITH CHECK (org_id = nullif(current_setting('crm.org_id', true), ''))`);
-      await c.query(`SET LOCAL ROLE ${role}`);
+      if (bypass) await c.query(`SET LOCAL ROLE ${role}`);
       expect((await c.query('SELECT id FROM users')).rows).toEqual([]);
       await c.query('SAVEPOINT scoped');
       await c.query("SELECT set_config('crm.org_id', $1, true)", [OTHER]);

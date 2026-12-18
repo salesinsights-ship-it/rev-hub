@@ -11,7 +11,9 @@ export interface DbPoolLike { totalCount: number; idleCount: number; waitingCoun
  */
 export function databaseUrl(url: string) {
   const target = new URL(url);
-  if (!process.env.VERCEL && ['localhost', '127.0.0.1', '[::1]'].includes(target.hostname)) return url;
+  // Vercel CLI sets VERCEL during the GitHub build against a loopback PostgreSQL service.
+  const local = !process.env.VERCEL || process.env.GITHUB_ACTIONS === 'true';
+  if (local && !target.searchParams.has('host') && ['localhost', '127.0.0.1', '[::1]'].includes(target.hostname)) return url;
   target.searchParams.delete('ssl');
   target.searchParams.set('sslmode', 'verify-full');
   return target.toString();
